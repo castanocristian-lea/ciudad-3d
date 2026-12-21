@@ -21,6 +21,6 @@ nodes {id:{x,y,z}} · blocks {id:{n:[4 nodos], use, variant, seed, dens, name}} 
 Cajas: {x,y,z,w,d,h,ry,color}; ry = atan2(dx,dz); frente de un place = local +z.
 
 ## Reglas
-- No commitear ni pushear salvo que el usuario lo pida. Sin GitHub todavía.
+- GitHub: repo PRIVADO castanocristian-lea/ciudad-3d (rama main). gh está en ~/.local/bin/gh. Commit local tras cada cambio; push cuando el usuario lo pida.
 - Hay UNA sola ciudad: "Govinda City". Probar ahí (no crear ciudades de prueba) y deshacer lo que se pruebe. Backups ocultos en IndexedDB: backup:govinda-2026-12-21, backup:prueba-2026-12-21.
 - Para cambios: tocar constants → model → layout → Editor/Toolbar, en ese orden; no releer archivos enteros, usar grep.
