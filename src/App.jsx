@@ -211,11 +211,12 @@ export default function App() {
           enableDamping
           keyPanSpeed={25}
           zoomToCursor
-          zoomSpeed={1.6}
+          zoomSpeed={0.5}
+          dampingFactor={0.08}
           screenSpacePanning={false}
           mouseButtons={navigating ? NAV_BUTTONS : TOOL_BUTTONS}
           maxPolarAngle={Math.PI / 2.1}
-          minDistance={10}
+          minDistance={15}
           maxDistance={5000}
         />
       </Canvas>
