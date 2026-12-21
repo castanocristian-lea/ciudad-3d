@@ -14,6 +14,7 @@ import CityPanel from './CityPanel'
 import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
 import Effects from './city/Effects'
+import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import {
   createCity,
   deleteCity,
@@ -64,6 +65,8 @@ export default function App() {
   const [shift, setShift] = useState(false)
   const [space, setSpace] = useState(false)
   const [hoverId, setHoverId] = useState(null)
+  const [found, setFound] = useState([])
+  const [fly, setFly] = useState(null)
   // La ciudad abierta: { id, doc } juntos para no guardar una en el lugar de otra
   const [open, setOpen] = useState(null)
   const history = useRef({ past: [], future: [] })
@@ -152,6 +155,7 @@ export default function App() {
     }
   }, [undo, redo])
 
+  const searchIdx = useMemo(() => (doc ? searchIndex(doc) : []), [doc])
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -197,6 +201,8 @@ export default function App() {
         <Environment time={time} />
         <Effects time={time} />
         <KeyboardPan />
+        <CameraFly target={fly} />
+        <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
             doc={doc}
@@ -234,6 +240,15 @@ export default function App() {
           maxDistance={5000}
         />
       </Canvas>
+
+      {doc && (
+        <SearchBox
+          index={searchIdx}
+          onResults={setFound}
+          onGo={(r) => setFly({ points: [r] })}
+          onShowAll={(rs) => setFly({ points: rs })}
+        />
+      )}
 
       {naming && (
         <form

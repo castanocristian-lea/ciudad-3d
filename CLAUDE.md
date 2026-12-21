@@ -15,6 +15,7 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 - `city/CityView.jsx` — dibuja el layout con InstancedMesh (`Instanced`), Terrain, Water (+ pasto exterior sin borde), Roads (faceEdge por triángulo para borrar), Sign (CanvasTexture), Label (drei Html), hits invisibles con userData.placeId.
 - `city/Editor.jsx` — eventos del mouse por herramienta (manzanas drag, calle/puente cadena con Esc/doble clic, locales con placePose mirando a la calle, parqueLibre drag, nombrar, borrar, pintar zonas, pinceles de terreno, handles de esquinas/curvas).
 - `city/Environment.jsx` — cielo degradé (shader), sol cuya sombra sigue a la cámara, reflejos con Lightformer (sin niebla, a pedido). `city/Effects.jsx` — postproceso (@react-three/postprocessing): N8AO, Bloom, SMAA, Vignette. Autos: addCars en layout.js. `city/materials.js` — materiales/geometrías compartidas.
+- `Search.jsx` — buscador arriba al centro (/ o ⌘K): searchIndex(doc) junta locales y manzanas con nombre, tipo, estilo, época y sinónimos (EXTRA); SearchPins = marcadores; CameraFly = vuelo de cámara.
 - Guardado: IndexedDB con idb-keyval (en src/storage/cities.js ): lista de ciudades + `doc:<id>`. `city/fromSeed.js` = ciudad inicial generada; `city/random.js` = azar con semilla.
 
 ## Modelo del doc (v2)
