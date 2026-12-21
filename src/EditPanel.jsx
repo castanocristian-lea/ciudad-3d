@@ -1,8 +1,9 @@
-import { DEFAULT_VARIANTS, PLACES, USES, VARIANTS, placeSize } from './city/constants'
+import { DEFAULT_VARIANTS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { setBridgeStyle, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia']
 const GREEN = ['parque', 'bosque', 'selva']
+const TRANSPORT = ['tren', 'subte', 'colectivo', 'tranvia']
 
 const pill = (on) => `rounded-full px-2.5 py-0.5 text-xs ${on ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`
 
@@ -19,15 +20,18 @@ function Chips({ items, value, onPick }) {
   )
 }
 
-// Cambia de lugar un local manteniendo su frente sobre la vereda
-function resizePlace(q, type, variant) {
+// Nuevo tipo o tamaño de un local: sigue mirando a la misma calle
+function resizePlace(q, type, variant, road) {
   const size = placeSize(type, variant)
   const w = Math.min(size.w, q.maxW ?? size.w)
-  const d = Math.min(size.d, q.maxD ?? size.d)
-  const oldD = q.d ?? PLACES[q.type].d
+  const d = size.walk ? size.d : Math.min(size.d, q.maxD ?? size.d)
   const fx = Math.sin(q.ry)
   const fz = Math.cos(q.ry)
-  const k = (oldD - d) / 2
+  if (q.sx != null) {
+    const off = size.walk ? road / 2 + SIDEWALK_W / 2 : road / 2 + SIDEWALK_W + 0.4 + d / 2
+    return { type, variant, w, d, h: size.h, x: q.sx - fx * off, z: q.sz - fz * off }
+  }
+  const k = ((q.d ?? PLACES[q.type].d) - d) / 2
   return { type, variant, w, d, h: size.h, x: q.x + fx * k, z: q.z + fz * k }
 }
 
@@ -57,22 +61,22 @@ export default function EditPanel({ doc, sel, apply }) {
   if (sel.kind === 'place') {
     const q = doc.places[sel.id]
     if (!q) return null
-    const family = SHOPS.includes(q.type) ? SHOPS : GREEN
+    const family = SHOPS.includes(q.type) ? SHOPS : TRANSPORT.includes(q.type) ? TRANSPORT : GREEN
     const types = family.map((id) => ({ id, ...PLACES[id] }))
-    const shop = SHOPS.includes(q.type)
+    const shop = !GREEN.includes(q.type)
     const pickType = (t) =>
-      apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null) : { type: t }))
+      apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null, doc.road) : { type: t }))
     return (
       <div className="px-1">
         <div className={label}>Tipo</div>
         <Chips items={types} value={q.type} onPick={pickType} />
         {VARIANTS[q.type] && (
           <>
-            <div className={label}>{q.type === 'restaurante' ? 'Cocina' : 'Tamaño'}</div>
+            <div className={label}>{q.type === 'restaurante' ? 'Cocina' : TRANSPORT.includes(q.type) ? 'Tipo de estación' : 'Tamaño'}</div>
             <Chips
               items={VARIANTS[q.type]}
               value={q.variant || DEFAULT_VARIANTS[q.type]}
-              onPick={(v) => apply((d) => updatePlace(d, sel.id, resizePlace(q, q.type, v)))}
+              onPick={(v) => apply((d) => updatePlace(d, sel.id, resizePlace(q, q.type, v, doc.road)))}
             />
           </>
         )}

@@ -45,7 +45,8 @@ function KeyboardPan() {
   return null
 }
 
-const NAV_BUTTONS = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
+// Mirar: arrastrar mueve el mapa (con Shift o clic derecho gira)
+const NAV_BUTTONS = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE }
 const TOOL_BUTTONS = { LEFT: -1, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
 
 export default function App() {
@@ -55,6 +56,7 @@ export default function App() {
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
   const [menuOpen, setMenuOpen] = useState(true)
+  const [showNames, setShowNames] = useState(() => localStorage.getItem('ciudad3d.nombres') !== 'no')
   const [naming, setNaming] = useState(null) // { kind, id, title, value }
   const [shift, setShift] = useState(false)
   const [space, setSpace] = useState(false)
@@ -207,13 +209,16 @@ export default function App() {
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water />
-            <CityView layout={layout} road={doc.road} hoverId={hoverId} />
+            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} />
           </Editor>
         )}
         <OrbitControls
           makeDefault
           enableDamping
           keyPanSpeed={25}
+          rotateSpeed={0.6}
+          panSpeed={1.2}
+          minPolarAngle={0.05}
           zoomToCursor
           zoomSpeed={0.5}
           dampingFactor={0.08}
@@ -284,6 +289,13 @@ export default function App() {
             onDelete={remove}
             onToggleNight={() => setNight((n) => !n)}
             onCollapse={() => setMenuOpen(false)}
+            showNames={showNames}
+            onToggleNames={() =>
+              setShowNames((v) => {
+                localStorage.setItem('ciudad3d.nombres', v ? 'no' : 'si')
+                return !v
+              })
+            }
           />
           <Toolbar
             tool={tool}

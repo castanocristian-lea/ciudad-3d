@@ -31,6 +31,10 @@ export const PLACES = {
   supermercado: { label: 'Súper', icon: '🛒', w: 30, d: 36, h: 7 },
   kiosco: { label: 'Kiosco', icon: '🍬', w: 4.5, d: 4.5, h: 3 },
   farmacia: { label: 'Farmacia', icon: '💊', w: 9, d: 10, h: 4.5 },
+  tren: { label: 'Tren', icon: '🚆', w: 60, d: 44, h: 18 },
+  subte: { label: 'Subte', icon: 'Ⓜ️', w: 24, d: 20, h: 7 },
+  colectivo: { label: 'Colectivo', icon: '🚌', w: 40, d: 30, h: 6 },
+  tranvia: { label: 'Tranvía', icon: '🚋', w: 40, d: 30, h: 8 },
   parque: { label: 'Plaza', icon: '⛲', free: true },
   bosque: { label: 'Bosque', icon: '🌲', free: true },
   selva: { label: 'Selva', icon: '🌴', free: true },
@@ -83,6 +87,22 @@ export const VARIANTS = {
     { id: 'mediano', label: 'Mediano', w: 10, d: 12, h: 5 },
     { id: 'grande', label: 'Grande', w: 16, d: 18, h: 6 },
   ],
+  tren: [
+    { id: 'central', label: 'Estación central', w: 60, d: 44, h: 18 },
+    { id: 'chica', label: 'Estación chica', w: 20, d: 14, h: 6 },
+  ],
+  subte: [
+    { id: 'central', label: 'Estación central', w: 24, d: 20, h: 7 },
+    { id: 'entrada', label: 'Boca de subte', w: 5, d: 3, h: 1.1, walk: true },
+  ],
+  colectivo: [
+    { id: 'central', label: 'Terminal', w: 40, d: 30, h: 6 },
+    { id: 'parada', label: 'Parada', w: 4.5, d: 1.8, h: 2.6, walk: true },
+  ],
+  tranvia: [
+    { id: 'central', label: 'Cochera central', w: 40, d: 30, h: 8 },
+    { id: 'parada', label: 'Parada', w: 14, d: 2.6, h: 2.6, walk: true },
+  ],
   restaurante: [
     { id: 'parrilla', label: 'Parrilla' },
     { id: 'pizzeria', label: 'Pizzería' },
@@ -93,13 +113,13 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Medida de un local según el tamaño elegido (si tiene tamaños)
 export function placeSize(type, variant) {
   const v = VARIANTS[type]?.find((x) => x.id === variant)
   const def = PLACES[type]
-  return v?.w ? { w: v.w, d: v.d, h: v.h } : { w: def.w, d: def.d, h: def.h }
+  return v?.w ? { w: v.w, d: v.d, h: v.h, walk: !!v.walk } : { w: def.w, d: def.d, h: def.h }
 }
 
 const useTool = (id) => ({
@@ -124,7 +144,7 @@ const placeTool = (id, hint) => ({
 })
 
 export const TOOLS = [
-  { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para girar · clic derecho para moverte · rueda para acercar' },
+  { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para moverte · clic derecho o Shift + arrastrar para girar · rueda o pellizco para acercar · flechas del teclado para moverte' },
   { id: 'manzanas', icon: '▦', label: 'Manzanas', hint: 'Arrastrá sobre el terreno para crear muchas manzanas de una vez' },
   { id: 'calle', icon: '🛣️', label: 'Calle', hint: 'Clic donde empieza y clic donde termina · con Shift apretado seguís la calle desde ahí · Esc cancela' },
   { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
@@ -135,6 +155,10 @@ export const TOOLS = [
   placeTool('supermercado', 'Elegí el tamaño, de minimercado a hipermercado, y hacé clic en una manzana (se achica si no entra)'),
   placeTool('kiosco', 'Clic en una manzana para poner un kiosco'),
   placeTool('farmacia', 'Clic en una manzana para poner una farmacia'),
+  placeTool('tren', 'Elegí central o chica y hacé clic en una manzana (se acomoda a la calle)'),
+  placeTool('subte', 'Estación central en una manzana, o boca de subte sobre la vereda'),
+  placeTool('colectivo', 'Terminal en una manzana, o parada sobre la vereda'),
+  placeTool('tranvia', 'Cochera central en una manzana, o parada sobre la vereda'),
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
   placeTool('selva', 'Clic para una selva mediana, o arrastrá para elegir el tamaño (bien tupida)'),
@@ -158,6 +182,7 @@ export const GROUPS = [
   { id: 'verde', icon: '🌳', label: 'Verde', tools: ['parque', 'parqueLibre', 'bosque', 'selva'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', tools: ['agua', 'montana', 'altura'] },
   { id: 'industria', icon: '🏭', label: 'Industria', tools: ['industria', 'parqueIndustrial'] },
+  { id: 'transporte', icon: '🚉', label: 'Transporte', tools: ['tren', 'subte', 'colectivo', 'tranvia'] },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', tools: ['cambiar'] },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', tools: ['nombrar'] },
   { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar', 'borrarZona'] },

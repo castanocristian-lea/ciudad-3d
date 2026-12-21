@@ -6,6 +6,7 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 
 ## Mapa de archivos (src/)
 - `App.jsx` — estado global: ciudades (lista + doc abierto), undo/redo (checkpoint), opciones (blockSize, brushSize, step, variants), diálogo de nombre, Canvas + OrbitControls (zoomToCursor, maxDistance 5000, far 40000).
+- `EditPanel.jsx` — contenido de la herramienta Cambiar (cambiar uso/estilo de manzana, tipo/tamaño de local o estación, estilo de puente). Locales guardan sx,sz (punto de la calle), maxW/maxD (lo que entra en la manzana).
 - `CityPanel.jsx` — parte de arriba del panel izquierdo: nombre de ciudad, nueva ciudad, noche, "Mis ciudades". El contenedor del panel está en App.jsx.
 - `Toolbar.jsx` — menú VERTICAL dentro del panel izquierdo (debajo de CityPanel): deshacer/rehacer, grupos (constants.GROUPS) que se despliegan con sus herramientas, ayuda, chips de variantes y sliders.
 - `city/constants.js` — WORLD 6000 m, SEG 600 (celda 10 m), USES (zonas de manzana), PLACES (locales sueltos con w/d/h), VARIANTS, TOOLS, TOOL_BY_ID, GROUPS. **Agregar herramientas acá primero.**
@@ -19,6 +20,13 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 ## Modelo del doc (v2)
 nodes {id:{x,y,z}} · blocks {id:{n:[4 nodos], use, variant, seed, dens, name}} · curves {"a|b": ctrl} · streets {"a|b": {a,b,bridge}} (calles sueltas) · places {pN:{type, variant, x,y,z, ry, w?,d?, name, seed}} · terrain Float32Array (SEG+1)², terrainRev · road (ancho) · v:2.
 Cajas: {x,y,z,w,d,h,ry,color}; ry = atan2(dx,dz); frente de un place = local +z.
+
+## Catálogo actual
+Manzanas: casas, edificios, comercios (con estilos), parque, colegio, universidad, hospital, industria (fábricas/galpones/tanques), parque industrial.
+Locales (en manzana, mirando a la calle): Malá Argenta (3 tamaños), restaurantes (6 cocinas), súper (mini→hiper), kiosco, farmacia.
+Transporte: tren, subte, colectivo, tranvía; cada uno "central" o chico (paradas y bocas van sobre la vereda: variante walk).
+Verde (libres): plaza, bosque, selva. Puentes: arco, plano, colgante, atirantado, piedra (calles sueltas con bridge = estilo).
+Vista: botón Nombres (localStorage ciudad3d.nombres), menú lateral escondible, Mirar = arrastrar mueve / derecho o Shift gira.
 
 ## Reglas
 - GitHub: repo PRIVADO castanocristian-lea/ciudad-3d (rama main). gh está en ~/.local/bin/gh. Commit local tras cada cambio; push cuando el usuario lo pida.

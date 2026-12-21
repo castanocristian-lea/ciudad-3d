@@ -274,7 +274,7 @@ function patchMaterial(color) {
   return patchCache.get(color)
 }
 
-export function CityView({ layout, road, hoverId }) {
+export function CityView({ layout, road, hoverId, showNames }) {
   return (
     <group>
       {layout.hits.map((h) => (
@@ -291,7 +291,7 @@ export function CityView({ layout, road, hoverId }) {
       {layout.signs.map((s, i) => (
         <Sign key={i} s={s} />
       ))}
-      {layout.labels.map((l) => (
+      {showNames && layout.labels.map((l) => (
         <Label key={l.id} l={l} />
       ))}
       <Roads roads={layout.roads} width={road} />

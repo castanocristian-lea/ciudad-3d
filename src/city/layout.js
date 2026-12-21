@@ -157,6 +157,7 @@ export function buildLayout(doc) {
     if (p.type === 'parque') freePark(rnd, p, L, id)
     else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
+    else if (STATIONS[p.type]) station(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
   }
   return L
@@ -458,6 +459,100 @@ function supermarket(rnd, p, L, id) {
     }
   }
   addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// ---------- Estaciones de transporte ----------
+const BUS_COLORS = ['#f9a825', '#1e88e5', '#43a047', '#e53935']
+const STATIONS = { tren: 1, subte: 1, colectivo: 1, tranvia: 1 }
+
+function sign(L, T, p, lz, y, w, h, text, bg, fg = '#ffffff') {
+  L.signs.push({ ...T.W(0, lz), y, ry: p.ry, w, h, text, bg, fg })
+}
+
+function station(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const big = (p.variant || 'central') === 'central'
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+
+  if (p.type === 'tren' && big) {
+    const fd = Math.min(18, d * 0.4)
+    const back = d - fd
+    const bz = -d / 2 + back / 2
+    B(0, d / 2 - fd / 2, w, fd, y, h, '#cdb89a', L.shops)
+    B(0, d / 2 + 0.05, Math.min(10, w * 0.2), 0.3, y, 7, '#3a3a3a')
+    sign(L, T, p, d / 2 + 0.2, y + h - 3, Math.min(w * 0.6, 26), 2.4, 'ESTACIÓN CENTRAL', '#1f3a5f')
+    // Bóveda sobre los andenes
+    for (let k = 0; k < 6; k++) B(0, bz, w * (1 - k * 0.15), back, y + 8 + k * 1.3, 1.3, k % 2 ? '#6b7b8c' : '#8fa1b3')
+    for (const s of [-1, 1]) for (let lz = -back / 2 + 2; lz < back / 2; lz += 6) B((s * w) / 2 - s * 0.6, bz + lz, 0.8, 0.8, y, 8, '#55606b')
+    for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
+      B(lx, bz, 3, back, y, 0.9, '#bdbdbd')
+      for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
+    }
+    B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
+    L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
+  } else if (p.type === 'tren') {
+    B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
+    L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
+    B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
+    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
+    B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
+    for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
+    sign(L, T, p, d / 2 - 0.4, y + h - 1.2, Math.min(w * 0.5, 9), 1.1, 'ESTACIÓN', '#1f3a5f')
+  } else if (p.type === 'subte' && big) {
+    B(0, 0, w, d * 0.7, y, h, '#9fc5d8', L.shops)
+    B(0, 0, w + 0.4, d * 0.7 + 0.4, y + h, 0.6, '#455a64')
+    sign(L, T, p, d * 0.35 + 0.1, y + h - 1.6, Math.min(w * 0.6, 12), 1.6, 'METRO', '#c62828')
+    B(w / 2 - 1, d / 2 - 0.5, 0.35, 0.35, y, 5, '#616161')
+    L.signs.push({ ...T.W(w / 2 - 1, d / 2 - 0.3), y: y + 4.2, ry: p.ry, w: 1.4, h: 1.4, text: 'M', bg: '#c62828', fg: '#ffffff' })
+  } else if (p.type === 'subte') {
+    B(0, 0, w, d, y, 0.12, '#2b2b2b')
+    for (const s of [-1, 1]) B((s * w) / 2, 0, 0.15, d, y, 1.1, '#9e9e9e')
+    B(0, -d / 2, w, 0.15, y, 1.1, '#9e9e9e')
+    B(w / 2 + 0.4, d / 2 - 0.2, 0.2, 0.2, y, 3.2, '#616161')
+    L.signs.push({ ...T.W(w / 2 + 0.4, d / 2), y: y + 2.4, ry: p.ry, w: 1, h: 1, text: 'M', bg: '#c62828', fg: '#ffffff' })
+  } else if (p.type === 'colectivo' && big) {
+    B(0, 0, w, d * 0.8, y + 5, 0.5, '#eceff1')
+    for (let lx = -w / 2 + 1; lx <= w / 2 - 1; lx += 8) for (const lz of [-d * 0.38, d * 0.38]) B(lx, lz, 0.4, 0.4, y, 5, '#90a4ae')
+    for (let lx = -w / 2 + 4; lx < w / 2 - 2; lx += 6) {
+      B(lx, 0, 1.4, d * 0.7, y, 0.25, '#bdbdbd')
+      if (rnd() < 0.75) {
+        const c = pick(rnd, BUS_COLORS)
+        B(lx + 3, 0, 2.5, 12, y, 3.2, c)
+        B(lx + 3, 0, 2.55, 11, y + 1.6, 1, '#263238')
+      }
+    }
+    B(-w / 2 + 5, -d / 2 + 4, 10, 7, y, 4, '#e0d7c6', L.shops)
+    sign(L, T, p, d * 0.4 + 0.1, y + 5.6, Math.min(w * 0.5, 14), 1.4, 'TERMINAL', '#f9a825', '#212121')
+  } else if (p.type === 'colectivo') {
+    B(0, -d / 2 + 0.1, w, 0.1, y, 2.3, '#90caf9')
+    B(0, 0, w + 0.3, d, y + 2.3, 0.15, '#455a64')
+    for (const s of [-1, 1]) B((s * w) / 2, -d / 2 + 0.15, 0.15, 0.15, y, 2.3, '#455a64')
+    B(0, -d / 2 + 0.5, w * 0.7, 0.45, y, 0.5, '#6d4c41')
+    B(w / 2 + 0.6, d / 2, 0.15, 0.15, y, 3, '#616161')
+    L.signs.push({ ...T.W(w / 2 + 0.6, d / 2 + 0.1), y: y + 2.2, ry: p.ry, w: 1.2, h: 0.8, text: 'BUS', bg: '#f9a825', fg: '#212121' })
+  } else if (p.type === 'tranvia' && big) {
+    B(0, -d * 0.15, w, d * 0.7, y, h, '#a1887f', L.shops)
+    L.roofs.push({ ...T.W(0, -d * 0.15), y: y + h, w: w * 1.02, d: d * 0.72, h: 4, ry: p.ry, color: '#5d4037' })
+    for (let k = 0; k < 3; k++) {
+      const lx = -w / 3 + (k * w) / 3
+      B(lx, d * 0.2 + 0.05, 5, 0.3, y, 6, '#3e2723')
+      for (const r of [-0.72, 0.72]) B(lx + r, d * 0.35, 0.12, d * 0.32, y, 0.12, '#616161')
+      if (rnd() < 0.8) {
+        B(lx, d * 0.35, 2.4, 13, y + 0.2, 3, '#c62828')
+        B(lx, d * 0.35, 2.45, 12, y + 1.6, 0.9, '#fafafa')
+      }
+    }
+    sign(L, T, p, d * 0.2 + 0.2, y + h - 1.5, Math.min(w * 0.5, 14), 1.4, 'TRANVÍAS', '#c62828')
+  } else {
+    B(0, 0, w, d, y, 0.3, '#bdbdbd')
+    B(0, -d / 2 + 0.3, w * 0.4, 0.1, y + 0.3, 2.2, '#90caf9')
+    B(0, 0, w * 0.45, d, y + 2.5, 0.15, '#c62828')
+    for (const s of [-1, 1]) B((s * w * 0.4) / 2, -d / 2 + 0.3, 0.15, 0.15, y + 0.3, 2.2, '#455a64')
+    L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: 1.4, h: 0.8, text: 'TRAM', bg: '#c62828', fg: '#ffffff' })
+  }
+  addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))
 }
 
 function freePark(rnd, p, L, id) {

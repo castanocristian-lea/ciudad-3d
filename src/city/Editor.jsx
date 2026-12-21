@@ -217,13 +217,16 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
       }
       const w = Math.max(3, Math.min(size.w, best.L - 2 * m))
-      const dd = Math.max(3, Math.min(size.d, best.depth - 2 * m))
+      const dd = size.walk ? size.d : Math.max(3, Math.min(size.d, best.depth - 2 * m))
       const along = (pt.x - best.a.x) * best.tx + (pt.z - best.a.z) * best.tz
       const sAl = Math.max(m + w / 2, Math.min(best.L - m - w / 2, along))
-      const off = m + dd / 2
+      // Paradas y bocas de subte van sobre la vereda
+      const off = size.walk ? d.road / 2 + SIDEWALK_W / 2 : m + dd / 2
       return {
         maxW: Math.max(3, best.L - 2 * m),
         maxD: Math.max(3, best.depth - 2 * m),
+        sx: best.a.x + best.tx * sAl,
+        sz: best.a.z + best.tz * sAl,
         x: best.a.x + best.tx * sAl + best.nx * off,
         z: best.a.z + best.tz * sAl + best.nz * off,
         ry: Math.atan2(-best.nx, -best.nz),
@@ -257,7 +260,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       fx = -fx
       fz = -fz
     }
-    const off = d.road / 2 + SIDEWALK_W + 0.3 + size.d / 2
+    const off = size.walk ? d.road / 2 + SIDEWALK_W / 2 : d.road / 2 + SIDEWALK_W + 0.3 + size.d / 2
     return { x: best.sx - fx * off, z: best.sz - fz * off, ry, ...size }
   }
 

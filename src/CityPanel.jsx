@@ -4,7 +4,7 @@ const btn = 'rounded-lg bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25 disabl
 const input =
   'w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400'
 
-export default function CityPanel({ cities, current, night, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse }) {
+export default function CityPanel({ cities, current, night, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames }) {
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   const [mode, setMode] = useState('vacia')
@@ -94,9 +94,12 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
           </div>
         </form>
       ) : (
-        <div className="mt-3 flex gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           <button className={btn} onClick={() => setCreating(true)}>+ Nueva ciudad</button>
           <button className={btn} onClick={onToggleNight}>{night ? '☀️ Día' : '🌙 Noche'}</button>
+          <button className={btn} onClick={onToggleNames} title={showNames ? 'Ocultar los nombres' : 'Mostrar los nombres'}>
+            {showNames ? '🏷️ Nombres' : '🚫 Nombres'}
+          </button>
         </div>
       )}
 
