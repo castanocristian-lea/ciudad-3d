@@ -4,14 +4,21 @@ import { Environment as EnvMap, Lightformer, Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import { cityUniforms, materials } from './materials'
 
-const SUN = new THREE.Color('#fff1d6')
-const MOON = new THREE.Color('#9fb4ff')
-const SUN_DIR = new THREE.Vector3(0.62, 0.55, 0.42).normalize()
-const DAY = { top: new THREE.Color('#3f7fd0'), mid: new THREE.Color('#9cc9ef'), hor: new THREE.Color('#f3e6cf') }
-const NIGHT = { top: new THREE.Color('#03060f'), mid: new THREE.Color('#0b1430'), hor: new THREE.Color('#25304f') }
+// Momentos del día: el cielo, el sol y las luces pasan suave de uno a otro
+const C = (h) => new THREE.Color(h)
+const PRESETS = {
+  dia: { top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#fff1d6'), sunI: 3.6, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.65, env: 0.55, night: 0, lamps: 0 },
+  atardecer: { top: C('#2c3f78'), mid: C('#d98c6a'), hor: C('#ffc67a'), sun: C('#ffb873'), sunI: 4.2, dir: new THREE.Vector3(0.85, 0.32, 0.5), hemi: 0.62, env: 0.5, night: 0.22, lamps: 0.5 },
+  noche: { top: C('#03060f'), mid: C('#0b1430'), hor: C('#25304f'), sun: C('#9fb4ff'), sunI: 0.35, dir: new THREE.Vector3(-0.4, 0.75, 0.3), hemi: 0.16, env: 0.06, night: 1, lamps: 1 },
+}
+const cur = {
+  top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#fff1d6'), sunI: 3.6, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.65, env: 0.55, night: 0, lamps: 0,
+}
+const NUMS = ['sunI', 'hemi', 'env', 'night', 'lamps']
+const COLS = ['top', 'mid', 'hor', 'sun']
 
 // Cielo con degradé (más claro y cálido en el horizonte)
-function Sky({ k }) {
+function Sky() {
   const mat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -29,10 +36,9 @@ function Sky({ k }) {
   )
   const ref = useRef()
   useFrame(({ camera }) => {
-    const t = k.current
-    mat.uniforms.uTop.value.copy(DAY.top).lerp(NIGHT.top, t)
-    mat.uniforms.uMid.value.copy(DAY.mid).lerp(NIGHT.mid, t)
-    mat.uniforms.uHor.value.copy(DAY.hor).lerp(NIGHT.hor, t)
+    mat.uniforms.uTop.value.copy(cur.top)
+    mat.uniforms.uMid.value.copy(cur.mid)
+    mat.uniforms.uHor.value.copy(cur.hor)
     ref.current?.position.copy(camera.position)
   })
   return (
@@ -43,30 +49,33 @@ function Sky({ k }) {
 }
 
 // Luces, cielo y reflejos. Pasa suave de día a noche; la sombra sigue a la cámara.
-export default function Environment({ night }) {
-  const k = useRef(night ? 1 : 0)
+export default function Environment({ time = 'dia' }) {
+  const night = time === 'noche'
   const sun = useRef()
   const hemi = useRef()
   const lastSize = useRef(0)
   const { scene } = useThree()
 
   useFrame(({ camera, controls }, dt) => {
-    k.current += ((night ? 1 : 0) - k.current) * Math.min(1, dt * 1.5)
-    const t = k.current
-    cityUniforms.uNight.value = t
+    const P = PRESETS[time] || PRESETS.dia
+    const a = Math.min(1, dt * 1.5)
+    for (const n of NUMS) cur[n] += (P[n] - cur[n]) * a
+    for (const c of COLS) cur[c].lerp(P[c], a)
+    cur.dir.lerp(P.dir, a).normalize()
+    cityUniforms.uNight.value = cur.night
     scene.background = null
-    scene.environmentIntensity = THREE.MathUtils.lerp(0.55, 0.06, t)
+    scene.environmentIntensity = cur.env
     const s = sun.current
     if (s) {
-      s.intensity = THREE.MathUtils.lerp(3.6, 0.35, t)
-      s.color.copy(SUN).lerp(MOON, t)
+      s.intensity = cur.sunI
+      s.color.copy(cur.sun)
       // La sombra cubre lo que se está mirando, cerca o lejos
       const target = controls?.target || new THREE.Vector3()
       const dist = camera.position.distanceTo(target)
       const size = THREE.MathUtils.clamp(dist * 0.7, 100, 1400)
       s.target.position.copy(target)
       s.target.updateMatrixWorld()
-      s.position.copy(target).addScaledVector(SUN_DIR, 2000)
+      s.position.copy(target).addScaledVector(cur.dir, 2000)
       if (Math.abs(size - lastSize.current) > size * 0.08) {
         const c = s.shadow.camera
         c.left = -size
@@ -79,13 +88,13 @@ export default function Environment({ night }) {
         lastSize.current = size
       }
     }
-    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(0.65, 0.16, t)
-    materials.lampHead.emissiveIntensity = t * 6
+    if (hemi.current) hemi.current.intensity = cur.hemi
+    materials.lampHead.emissiveIntensity = cur.lamps * 6
   })
 
   return (
     <>
-      <Sky k={k} />
+      <Sky />
       <hemisphereLight ref={hemi} args={['#dcebff', '#6b7a55', 1.0]} />
       <directionalLight ref={sun} castShadow intensity={3.2} shadow-mapSize={[4096, 4096]} shadow-bias={-0.0003} />
       {/* Reflejos suaves en vidrios y agua, sin descargar nada */}

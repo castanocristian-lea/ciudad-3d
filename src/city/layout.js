@@ -9,7 +9,7 @@ const HOUSE_COLORS = ['#f2e4c9', '#e8d5b5', '#f5efe6', '#dfe8e1', '#efd9d0', '#e
 const ROOF_COLORS = ['#8c3b2e', '#6e3b2a', '#4a4a4a', '#7a4b3a', '#5b3a30']
 const SHOP_COLORS = ['#e9c46a', '#f4a261', '#e76f51', '#9fd8cb', '#f1faee', '#ffd6a5', '#cdb4db', '#bde0fe']
 const SIGN_COLORS = ['#e63946', '#2a9d8f', '#f77f00', '#3a86ff', '#ffbe0b', '#8338ec']
-const TREE_COLORS = ['#3f7d3a', '#4d8a3f', '#356b34', '#5a9442', '#2f6230']
+const TREE_COLORS = ['#3f7d3a', '#4d8a3f', '#356b34', '#5a9442', '#2f6230', '#6a9a3c', '#7da046', '#3b6e4a', '#4f8a3a', '#447a36', '#5e8f3e', '#3a7041', '#b8a03a']
 
 export const PATCH_COLORS = {
   vacio: '#a89f7f',
@@ -108,14 +108,17 @@ export function buildLayout(doc) {
   const half = doc.road / 2
 
   // Calles (de manzanas y sueltas) y puentes
+  const ends = []
   for (const e of deriveEdges(doc).values()) {
     let pts = sampleEdge(doc, e.a, e.b)
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge })
-    addDashes(L.dashes, pts, half + 1.5)
+    addDashes(L.dashes, pts, half + 5.5)
+    if (!e.bridge) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
   }
   for (const n of Object.values(doc.nodes)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
+  addCrossings(L, ends, half)
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
@@ -339,6 +342,45 @@ function bridgeProfile(pts, L, half, style) {
   return out
 }
 
+// Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
+function addCrossings(L, ends, half) {
+  const deg = {}
+  for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
+  for (const { node, p, q } of ends) {
+    if (!q || deg[node] < 3) continue
+    let dx = q.x - p.x
+    let dz = q.z - p.z
+    const l = Math.hypot(dx, dz) || 1
+    if (l < half * 2 + 8) continue
+    dx /= l
+    dz /= l
+    const rx = dz
+    const rz = -dx
+    const ry = Math.atan2(dx, dz)
+    const at = half + 2.6
+    const y = p.y + 0.05
+    for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
+      L.boxes.push({ x: p.x + dx * at + rx * o, y, z: p.z + dz * at + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
+    }
+    // Línea de frenado del lado que llega al cruce
+    L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
+    if (deg[node] >= 4) {
+      // Semáforo en la esquina derecha de quien llega
+      const sx = p.x + dx * (half + 0.8) + rx * (half + 1.2)
+      const sz = p.z + dz * (half + 0.8) + rz * (half + 1.2)
+      const sy = p.y + SIDEWALK_H
+      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.16, d: 0.16, h: 4.6, ry, color: '#2b2e33' })
+      L.boxes.push({ x: sx - rx * 1.6, y: sy + 4.4, z: sz - rz * 1.6, w: 3.4, d: 0.12, h: 0.12, ry: ry + Math.PI / 2, color: '#2b2e33' })
+      const hx = sx - rx * 2.9
+      const hz = sz - rz * 2.9
+      L.boxes.push({ x: hx, y: sy + 3.2, z: hz, w: 0.45, d: 0.35, h: 1.25, ry, color: '#1f2226' })
+      ;['#e53935', '#fbc02d', '#43a047'].forEach((c, i) => {
+        L.boxes.push({ x: hx + dx * 0.2, y: sy + 4.1 - i * 0.38, z: hz + dz * 0.2, w: 0.24, d: 0.06, h: 0.24, ry, color: c })
+      })
+    }
+  }
+}
+
 // Autos en las calles (siempre los mismos para cada calle)
 function addCars(L, doc) {
   const half = doc.road / 2
@@ -350,7 +392,7 @@ function addCars(L, doc) {
     const acc = [0]
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
     const total = acc[acc.length - 1]
-    for (let d = 12; d < total - 12; d += range(rnd, 9, 22)) {
+    for (let d = half + 8; d < total - half - 8; d += range(rnd, 9, 22)) {
       if (rnd() < 0.45) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
       const a = pts[i - 1]
@@ -623,8 +665,8 @@ function forest(rnd, p, L, id, terrain) {
     const q = T.W(range(rnd, -0.5, 0.5) * p.w, range(rnd, -0.5, 0.5) * p.d)
     const y = heightAt(terrain, q.x, q.z)
     if (y < WATER_Y + 0.3) continue
-    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors) })
-    if (rnd() < F.bush) L.trees.push({ x: q.x + range(rnd, -2, 2), y, z: q.z + range(rnd, -2, 2), s: range(rnd, 0.4, 0.7), color: pick(rnd, F.colors) })
+    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors), kind: p.type === 'selva' ? (rnd() < 0.3 ? 'palmera' : rnd() < 0.7 ? 'redondo' : 'copa') : rnd() < 0.55 ? 'conifera' : rnd() < 0.6 ? 'redondo' : 'alamo' })
+    if (rnd() < F.bush) L.trees.push({ x: q.x + range(rnd, -2, 2), y, z: q.z + range(rnd, -2, 2), s: range(rnd, 0.4, 0.7), color: pick(rnd, F.colors), kind: 'redondo' })
   }
   L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
   if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: p.y + 25 })

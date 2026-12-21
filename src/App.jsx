@@ -53,7 +53,8 @@ const TOOL_BUTTONS = { LEFT: -1, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
 
 export default function App() {
   const [{ cities, currentId }, setState] = useState(loadInitial)
-  const [night, setNight] = useState(false)
+  const [time, setTime] = useState('dia')
+  const night = time === 'noche'
   const [tool, setTool] = useState('mirar')
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla' })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
@@ -193,8 +194,8 @@ export default function App() {
   return (
     <div className="relative h-full w-full select-none bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
       <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 2]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }}>
-        <Environment night={night} />
-        <Effects night={night} />
+        <Environment time={time} />
+        <Effects time={time} />
         <KeyboardPan />
         {doc && layout && (
           <Editor
@@ -290,7 +291,8 @@ export default function App() {
             onOpen={openCity}
             onRename={rename}
             onDelete={remove}
-            onToggleNight={() => setNight((n) => !n)}
+            time={time}
+            onToggleNight={() => setTime((t) => (t === 'dia' ? 'atardecer' : t === 'atardecer' ? 'noche' : 'dia'))}
             onCollapse={() => setMenuOpen(false)}
             showNames={showNames}
             onToggleNames={() =>

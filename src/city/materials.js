@@ -71,11 +71,63 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
   return mat
 }
 
+// Textura procedural según la posición en el mundo (pasto, vereda, asfalto, tierra)
+function withGround(mat, kind) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 gp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          gp = instanceMatrix * gp;
+        #endif
+        vGPos = (modelMatrix * gp).xyz;`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGPos;
+        float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float gNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(gHash(i), gHash(i+vec2(1,0)), f.x), mix(gHash(i+vec2(0,1)), gHash(i+vec2(1,1)), f.x), f.y); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec2 gq = vGPos.xz;
+        ${
+          kind === 'grass'
+            ? `float gn = gNoise(gq * 0.08) * 0.6 + gNoise(gq * 0.5) * 0.3 + gNoise(gq * 3.0) * 0.1;
+               diffuseColor.rgb *= 0.72 + gn * 0.5;
+               diffuseColor.rgb *= 0.96 + step(0.5, fract(dot(gq, vec2(0.7071, 0.7071)) / 6.0)) * 0.06;
+               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.08, 0.78), smoothstep(0.62, 0.8, gNoise(gq * 0.03)) * 0.5);`
+            : kind === 'tiles'
+              ? `vec2 tf = fract(gq / 1.5);
+                 float tl = 1.0 - step(0.05, tf.x) * step(0.05, tf.y);
+                 float tn = gHash(floor(gq / 1.5));
+                 diffuseColor.rgb *= (0.94 + tn * 0.1) * (1.0 - tl * 0.18);`
+              : kind === 'asphalt'
+                ? `float an = gNoise(gq * 0.6) * 0.5 + gNoise(gq * 4.0) * 0.5;
+                   diffuseColor.rgb *= 0.88 + an * 0.22;
+                   diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;`
+                : `float tn2 = gNoise(gq * 0.02) * 0.5 + gNoise(gq * 0.15) * 0.35 + gNoise(gq * 1.2) * 0.15;
+                   diffuseColor.rgb *= 0.84 + tn2 * 0.32;`
+        }`,
+      )
+  }
+  mat.customProgramCacheKey = () => `ground-${kind}`
+  return mat
+}
+export { withGround }
+
 export const materials = {
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
   shops: makeWindowMaterial({ spacing: 3.2, floor: 4.2, minY: 0.6, lit: 0.8, glass: '#33505f' }),
-  terrain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
+  terrain: withGround(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), 'terrain'),
   waterPlane: new THREE.MeshStandardMaterial({ color: '#2f6f9e', roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.9 }),
   sidewalkHover: new THREE.MeshStandardMaterial({ color: '#cfe6ff', roughness: 0.9, emissive: '#3a6ea5', emissiveIntensity: 0.35 }),
   preview: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.35, depthWrite: false }),
@@ -87,10 +139,10 @@ export const materials = {
   placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
   plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
   roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
-  asphalt: new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }),
-  sidewalk: new THREE.MeshStandardMaterial({ color: '#b9b5ad', roughness: 0.95 }),
-  grass: new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }),
-  ground: new THREE.MeshStandardMaterial({ color: '#6d8a58', roughness: 1 }),
+  asphalt: withGround(new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }), 'asphalt'),
+  sidewalk: withGround(new THREE.MeshStandardMaterial({ color: '#bcb8b0', roughness: 0.95 }), 'tiles'),
+  grass: withGround(new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }), 'grass'),
+  ground: withGround(new THREE.MeshStandardMaterial({ color: '#6d8a58', roughness: 1 }), 'terrain'),
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
@@ -108,4 +160,7 @@ export const geometries = {
   roof: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0),
   trunk: new THREE.CylinderGeometry(0.18, 0.25, 1, 6).translate(0, 0.5, 0),
   crown: new THREE.IcosahedronGeometry(1, 0),
+  crownRound: new THREE.IcosahedronGeometry(1, 1),
+  cone: new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0),
+  palm: new THREE.ConeGeometry(1, 0.35, 6).translate(0, 0.17, 0),
 }

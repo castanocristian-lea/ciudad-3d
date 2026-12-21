@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { materials, geometries } from './materials'
+import { materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 
 const noRaycast = () => null
@@ -46,7 +46,45 @@ const dashMap = (d) => ({ x: d.x, y: d.y, z: d.z, ry: d.ry, sx: 0.25, sy: 0.02, 
 const discMap = (n) => ({ x: n.x, y: BASE_Y, z: n.z, sx: n.r, sy: n.y + 0.05 - BASE_Y, sz: n.r })
 const cylMap = (c) => ({ x: c.x, y: c.y, z: c.z, sx: c.r, sy: c.h, sz: c.r, color: c.color })
 const trunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: t.s, sy: 3 * t.s, sz: t.s })
-const crownMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 2.2 * t.s, sy: 2.6 * t.s, sz: 2.2 * t.s, color: t.color })
+const crownMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 2.2 * t.s, sy: 2.6 * t.s, sz: 2.2 * t.s, ry: t.x * 0.37, color: t.color })
+// Especies: copa redonda, conífera (cono en capas), álamo (alto y fino) y palmera
+const treeKind = (t) => {
+  if (t.kind) return t.kind
+  const h = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1
+  return h < 0.5 ? 'redondo' : h < 0.68 ? 'copa' : h < 0.86 ? 'conifera' : 'alamo'
+}
+const tint = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString()
+const roundMap = (t) => ({ x: t.x, z: t.z, y: t.y + 3.6 * t.s, sx: 2.5 * t.s, sy: 2.2 * t.s, sz: 2.5 * t.s, ry: t.z, color: t.color })
+const roundTopMap = (t) => ({ x: t.x + 0.6 * t.s, z: t.z - 0.4 * t.s, y: t.y + 5.2 * t.s, sx: 1.6 * t.s, sy: 1.5 * t.s, sz: 1.6 * t.s, ry: t.x, color: tint(t.color, 1.15) })
+const coneLowMap = (t) => ({ x: t.x, z: t.z, y: t.y + 1.5 * t.s, sx: 2 * t.s, sy: 4.2 * t.s, sz: 2 * t.s, ry: t.x, color: tint(t.color, 0.8) })
+const coneTopMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 1.4 * t.s, sy: 3.6 * t.s, sz: 1.4 * t.s, ry: t.z, color: tint(t.color, 0.85) })
+const poplarMap = (t) => ({ x: t.x, z: t.z, y: t.y + 5 * t.s, sx: 1.1 * t.s, sy: 4.2 * t.s, sz: 1.1 * t.s, ry: t.x, color: tint(t.color, 1.05) })
+const palmTrunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: 0.7 * t.s, sy: 7 * t.s, sz: 0.7 * t.s })
+const palmMap = (t) => ({ x: t.x, z: t.z, y: t.y + 7 * t.s, sx: 3 * t.s, sy: 2.2 * t.s, sz: 3 * t.s, ry: t.x, color: t.color })
+const tallTrunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: t.s * 0.8, sy: 5 * t.s, sz: t.s * 0.8 })
+
+function Trees({ trees }) {
+  const g = useMemo(() => {
+    const out = { redondo: [], copa: [], conifera: [], alamo: [], palmera: [] }
+    for (const t of trees) out[treeKind(t)].push(t)
+    return out
+  }, [trees])
+  const short = useMemo(() => [...g.redondo, ...g.copa, ...g.conifera], [g])
+  return (
+    <>
+      <Instanced items={short} geometry={geometries.trunk} material={materials.trunk} map={trunkMap} />
+      <Instanced items={g.alamo} geometry={geometries.trunk} material={materials.trunk} map={tallTrunkMap} />
+      <Instanced items={g.copa} geometry={geometries.crown} material={materials.leaves} map={crownMap} />
+      <Instanced items={g.redondo} geometry={geometries.crownRound} material={materials.leaves} map={roundMap} />
+      <Instanced items={g.redondo} geometry={geometries.crownRound} material={materials.leaves} map={roundTopMap} />
+      <Instanced items={g.conifera} geometry={geometries.cone} material={materials.leaves} map={coneLowMap} />
+      <Instanced items={g.conifera} geometry={geometries.cone} material={materials.leaves} map={coneTopMap} />
+      <Instanced items={g.alamo} geometry={geometries.crownRound} material={materials.leaves} map={poplarMap} />
+      <Instanced items={g.palmera} geometry={geometries.trunk} material={materials.trunk} map={palmTrunkMap} />
+      <Instanced items={g.palmera} geometry={geometries.palm} material={materials.leaves} map={palmMap} />
+    </>
+  )
+}
 const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y, sx: 0.18, sy: 5.5, sz: 0.18 })
 const headMap = (l) => ({ x: l.x, z: l.z, y: l.y + 5.4, sx: 0.6, sy: 0.25, sz: 0.6 })
 
@@ -270,7 +308,13 @@ const BlockSlab = memo(
 
 const patchCache = new Map()
 function patchMaterial(color) {
-  if (!patchCache.has(color)) patchCache.set(color, new THREE.MeshStandardMaterial({ color, roughness: 1 }))
+  if (!patchCache.has(color)) {
+    const green = new THREE.Color(color)
+    const hsl = {}
+    green.getHSL(hsl)
+    const kind = hsl.h > 0.18 && hsl.h < 0.45 && hsl.s > 0.2 ? 'grass' : 'tiles'
+    patchCache.set(color, withGround(new THREE.MeshStandardMaterial({ color, roughness: 1 }), kind))
+  }
   return patchCache.get(color)
 }
 
@@ -306,8 +350,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       <Instanced items={layout.roofs} geometry={geometries.roof} material={materials.roof} map={boxMap} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
-      <Instanced items={layout.trees} geometry={geometries.trunk} material={materials.trunk} map={trunkMap} />
-      <Instanced items={layout.trees} geometry={geometries.crown} material={materials.leaves} map={crownMap} />
+      <Trees trees={layout.trees} />
       <Instanced items={layout.lamps} geometry={geometries.box} material={materials.pole} map={poleMap} />
       <Instanced items={layout.lamps} geometry={geometries.box} material={materials.lampHead} map={headMap} castShadow={false} />
     </group>
