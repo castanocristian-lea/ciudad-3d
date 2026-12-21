@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
+import * as THREE from 'three'
 import { MOUSE } from 'three'
 import Environment from './city/Environment'
 import Editor from './city/Editor'
@@ -12,6 +13,7 @@ import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
 import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
+import Effects from './city/Effects'
 import {
   createCity,
   deleteCity,
@@ -190,8 +192,9 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full select-none bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
-      <Canvas shadows dpr={[1, 2]} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }}>
+      <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 2]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }}>
         <Environment night={night} />
+        <Effects night={night} />
         <KeyboardPan />
         {doc && layout && (
           <Editor

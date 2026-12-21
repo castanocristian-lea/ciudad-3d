@@ -161,6 +161,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
   }
+  addCars(L, doc)
   return L
 }
 
@@ -335,6 +336,37 @@ function bridgeProfile(pts, L, half, style) {
     }
   }
   return out
+}
+
+// Autos en las calles (siempre los mismos para cada calle)
+function addCars(L, doc) {
+  const half = doc.road / 2
+  for (const r of L.roads) {
+    let h = 0
+    for (const ch of r.key) h = (h * 31 + ch.charCodeAt(0)) | 0
+    const rnd = mulberry32(h)
+    const pts = r.pts
+    const acc = [0]
+    for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
+    const total = acc[acc.length - 1]
+    for (let d = 12; d < total - 12; d += range(rnd, 9, 22)) {
+      if (rnd() < 0.45) continue
+      const i = Math.max(1, acc.findIndex((a) => a >= d))
+      const a = pts[i - 1]
+      const b = pts[i]
+      const l = len(a, b) || 1
+      const t = (d - acc[i - 1]) / l
+      const tx = (b.x - a.x) / l
+      const tz = (b.z - a.z) / l
+      const side = rnd() < 0.5 ? 1 : -1
+      const x = a.x + (b.x - a.x) * t + -tz * half * 0.45 * side
+      const z = a.z + (b.z - a.z) * t + tx * half * 0.45 * side
+      const y = a.y + (b.y - a.y) * t + 0.05
+      const ry = Math.atan2(tx, tz) + (side < 0 ? Math.PI : 0)
+      L.boxes.push({ x, y: y + 0.25, z, w: 1.9, d: 4.4, h: 0.85, ry, color: pick(rnd, CAR_COLORS) })
+      L.boxes.push({ x: x - Math.sin(ry) * 0.25, y: y + 1.1, z: z - Math.cos(ry) * 0.25, w: 1.7, d: 2.3, h: 0.65, ry, color: '#26303a' })
+    }
+  }
 }
 
 function addStreetLamps(lamps, pts, off) {

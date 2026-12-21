@@ -65,7 +65,7 @@ export const materials = {
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
   shops: makeWindowMaterial({ spacing: 3.2, floor: 4.2, minY: 0.6, lit: 0.8, glass: '#33505f' }),
   terrain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
-  waterPlane: new THREE.MeshStandardMaterial({ color: '#3f7fae', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 }),
+  waterPlane: new THREE.MeshStandardMaterial({ color: '#2f6f9e', roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.9 }),
   sidewalkHover: new THREE.MeshStandardMaterial({ color: '#cfe6ff', roughness: 0.9, emissive: '#3a6ea5', emissiveIntensity: 0.35 }),
   preview: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.35, depthWrite: false }),
   brushRing: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthTest: false }),
