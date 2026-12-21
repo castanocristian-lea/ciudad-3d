@@ -146,7 +146,7 @@ export function buildLayout(doc) {
 
   // Lugares sueltos: primero se saca lo que había en ese lugar, después se construyen
   const places = Object.entries(doc.places || {})
-  const prints = places.map(([, p]) => footprint(p))
+  const prints = places.map(([, p]) => footprint(p)).filter(Boolean)
   if (prints.length) {
     const free = (it) => !prints.some((f) => inRect(f, it.x, it.z))
     for (const k of [...LISTS, 'trees']) L[k] = L[k].filter(free)
@@ -245,10 +245,17 @@ function placeFrame(p) {
   return { W, box }
 }
 
-function footprint(p) {
-  if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
+// Medida guardada en el lugar (o la de siempre, para lugares viejos)
+function sizeOf(p) {
   const def = PLACES[p.type]
-  return { x: p.x, z: p.z, ry: p.ry, w: def.w + 4, d: def.d + 8 }
+  return { w: p.w ?? def.w, d: p.d ?? def.d, h: p.h ?? def.h }
+}
+
+function footprint(p) {
+  if (p.type === 'bosque' || p.type === 'selva') return null
+  if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
+  const { w, d } = sizeOf(p)
+  return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
 }
 
 function inRect(f, x, z) {
@@ -277,16 +284,15 @@ function addPlaceMeta(L, id, p, T, w, d, h) {
 }
 
 function shopPlace(rnd, p, L, id) {
-  const def = PLACES[p.type]
   const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type]
-  const { w, d, h } = def
+  const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
   const y = p.y
   L.shops.push(T.box(0, 0, w, d, y, h, st.facade))
   L.boxes.push(T.box(0, 0, w + 0.3, d + 0.3, y + h, 0.45, '#d8d8d8'))
   L.boxes.push(T.box(0, d / 2 + 0.9, w * 0.92, 1.8, y + 2.9, 0.22, st.awning))
   L.signs.push({ ...T.W(0, d / 2 + 0.08), y: y + h - 0.75, ry: p.ry, w: Math.min(w * 0.85, 12), h: Math.min(1.1, h * 0.3), text: st.text, bg: st.bg, fg: st.fg, sun: !!st.sun })
-  const n = st.tables || 0
+  const n = Math.min(st.tables || 0, Math.floor(w / 2.8))
   for (let k = 0; k < n; k++) {
     const lx = (k - (n - 1) / 2) * 2.8
     const lz = d / 2 + 2.3
@@ -307,19 +313,27 @@ function shopPlace(rnd, p, L, id) {
 }
 
 function supermarket(rnd, p, L, id) {
-  const { w, d, h } = PLACES.supermercado
+  const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
   const y = p.y
-  const bz = -d / 2 + 10
-  L.shops.push(T.box(0, bz, w, 20, y, h, '#f1f1f1'))
-  L.boxes.push(T.box(0, bz, w + 0.2, 20.2, y + h, 0.8, '#2e7d32'))
-  L.signs.push({ ...T.W(0, bz + 10.08), y: y + h - 1.3, ry: p.ry, w: 14, h: 1.6, text: 'SUPERMERCADO', bg: '#2e7d32', fg: '#ffffff' })
-  // Estacionamiento con autos
-  L.boxes.push(T.box(0, 10, w, 16, y, 0.06, '#4a4d52'))
-  for (const lz of [6, 14]) {
-    for (let lx = -w / 2 + 2; lx < w / 2 - 1; lx += 3) {
-      L.boxes.push(T.box(lx - 1.5, lz, 0.12, 5, y + 0.06, 0.02, '#ffffff'))
-      if (rnd() < 0.6) L.boxes.push(T.box(lx, lz, 1.9, 4.3, y + 0.06, 1.4, pick(rnd, CAR_COLORS)))
+  // Edificio al fondo; adelante, estacionamiento si hay lugar
+  const park = d >= 22 ? Math.min(d * 0.45, 34) : 0
+  const bd = d - park
+  const bz = -d / 2 + bd / 2
+  L.shops.push(T.box(0, bz, w, bd, y, h, '#f1f1f1'))
+  L.boxes.push(T.box(0, bz, w + 0.2, bd + 0.2, y + h, 0.8, '#2e7d32'))
+  const big = w >= 60
+  const text = w < 16 ? 'MINI' : big ? 'HIPERMERCADO' : 'SUPERMERCADO'
+  const sw = Math.min(w * 0.8, big ? 30 : 14)
+  L.signs.push({ ...T.W(0, bz + bd / 2 + 0.08), y: y + h - Math.min(1.3, h * 0.25), ry: p.ry, w: sw, h: sw / 8.5, text, bg: '#2e7d32', fg: '#ffffff' })
+  if (park) {
+    const pz = d / 2 - park / 2
+    L.boxes.push(T.box(0, pz, w, park, y, 0.06, '#4a4d52'))
+    for (let lz = -park / 2 + 4; lz < park / 2 - 2; lz += 8) {
+      for (let lx = -w / 2 + 2; lx < w / 2 - 1; lx += 3) {
+        L.boxes.push(T.box(lx - 1.5, pz + lz, 0.12, 5, y + 0.06, 0.02, '#ffffff'))
+        if (rnd() < 0.6) L.boxes.push(T.box(lx, pz + lz, 1.9, 4.3, y + 0.06, 1.4, pick(rnd, CAR_COLORS)))
+      }
     }
   }
   addPlaceMeta(L, id, p, T, w, d, h)

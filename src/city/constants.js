@@ -57,6 +57,17 @@ export const VARIANTS = {
     { id: 'galeria', label: 'Shopping' },
     { id: 'mercado', label: 'Mercado' },
   ],
+  supermercado: [
+    { id: 'mini', label: 'Minimercado', w: 12, d: 14, h: 4.5 },
+    { id: 'super', label: 'Súper', w: 26, d: 32, h: 6.5 },
+    { id: 'grande', label: 'Súper grande', w: 40, d: 46, h: 8 },
+    { id: 'hiper', label: 'Hipermercado', w: 70, d: 80, h: 11 },
+  ],
+  mala: [
+    { id: 'chico', label: 'Chico (take away)', w: 6, d: 8, h: 4 },
+    { id: 'mediano', label: 'Mediano', w: 10, d: 12, h: 5 },
+    { id: 'grande', label: 'Grande', w: 16, d: 18, h: 6 },
+  ],
   restaurante: [
     { id: 'parrilla', label: 'Parrilla' },
     { id: 'pizzeria', label: 'Pizzería' },
@@ -67,7 +78,14 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano' }
+
+// Medida de un local según el tamaño elegido (si tiene tamaños)
+export function placeSize(type, variant) {
+  const v = VARIANTS[type]?.find((x) => x.id === variant)
+  const def = PLACES[type]
+  return v?.w ? { w: v.w, d: v.d, h: v.h } : { w: def.w, d: def.d, h: def.h }
+}
 
 const useTool = (id) => ({
   id,
@@ -97,11 +115,11 @@ export const TOOLS = [
   { id: 'puente', icon: '🌉', label: 'Puente', hint: 'Clic en una orilla y clic en la otra · Esc cancela' },
   { id: 'calles', icon: '〰️', label: 'Esquinas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
   ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'vacio'].map(useTool),
-  placeTool('mala', 'Clic cerca de una calle para abrir un local de Malá Argenta (mira solo a la vereda)'),
-  placeTool('restaurante', 'Elegí el tipo de restaurante y hacé clic cerca de una calle'),
-  placeTool('supermercado', 'Clic cerca de una calle para poner un supermercado con estacionamiento'),
-  placeTool('kiosco', 'Clic cerca de una calle para poner un kiosco'),
-  placeTool('farmacia', 'Clic cerca de una calle para poner una farmacia'),
+  placeTool('mala', 'Elegí el tamaño y hacé clic en una manzana: se acomoda mirando a la calle y nunca se sale de la manzana'),
+  placeTool('restaurante', 'Elegí el tipo y hacé clic en una manzana (si cae sobre otro local, lo reemplaza)'),
+  placeTool('supermercado', 'Elegí el tamaño, de minimercado a hipermercado, y hacé clic en una manzana (se achica si no entra)'),
+  placeTool('kiosco', 'Clic en una manzana para poner un kiosco'),
+  placeTool('farmacia', 'Clic en una manzana para poner una farmacia'),
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
   placeTool('selva', 'Clic para una selva mediana, o arrastrá para elegir el tamaño (bien tupida)'),

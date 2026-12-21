@@ -23,7 +23,7 @@ import {
   setCurve,
   setUse,
 } from './model'
-import { PLACES, SIDEWALK_W, TOOL_BY_ID } from './constants'
+import { PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -48,6 +48,24 @@ function stripBoxes(pts, width) {
     out.push({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) + 0.1, z: (a.z + b.z) / 2, w: width, d: Math.hypot(dx, dz), h: 0.5, ry: Math.atan2(dx, dz) })
   }
   return out
+}
+
+// ¿Se tocan dos rectángulos girados? (lugares {x,z,w,d,ry})
+function rectsOverlap(a, b) {
+  const axes = (r) => [
+    [Math.cos(r.ry), -Math.sin(r.ry)],
+    [Math.sin(r.ry), Math.cos(r.ry)],
+  ]
+  const half = (r, [ax, az]) => {
+    const [ux, uz] = axes(r)[0]
+    const [vx, vz] = axes(r)[1]
+    return (Math.abs(ux * ax + uz * az) * r.w) / 2 + (Math.abs(vx * ax + vz * az) * r.d) / 2
+  }
+  for (const ax of [...axes(a), ...axes(b)]) {
+    const dist = Math.abs((b.x - a.x) * ax[0] + (b.z - a.z) * ax[1])
+    if (dist >= half(a, ax) + half(b, ax) - 0.5) return false
+  }
+  return true
 }
 
 const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.faceEdge?.[e.faceIndex] : null)
@@ -153,7 +171,66 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [placeDef, doc.nodes, doc.blocks, doc.streets, doc.curves])
 
-  const placePose = (pt) => {
+  // Manzana que está debajo de un punto (cuando el mouse cae sobre otro local)
+  const blockAt = (pt) => {
+    const d = docRef.current
+    for (const [id, b] of Object.entries(d.blocks)) {
+      const P = b.n.map((k) => d.nodes[k])
+      let inside = false
+      for (let i = 0, j = 3; i < 4; j = i++) {
+        if (P[i].z > pt.z !== P[j].z > pt.z && pt.x < ((P[j].x - P[i].x) * (pt.z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) inside = !inside
+      }
+      if (inside) return id
+    }
+    return null
+  }
+
+  // Dónde y de qué tamaño queda un local: dentro de la manzana, mirando a la calle más cercana
+  const placePose = (pt, blockId, size) => {
+    const d = docRef.current
+    const m = d.road / 2 + SIDEWALK_W + 0.4
+    const block = blockId && d.blocks[blockId]
+    if (block) {
+      const P = block.n.map((k) => d.nodes[k])
+      const cx = P.reduce((s, q) => s + q.x, 0) / 4
+      const cz = P.reduce((s, q) => s + q.z, 0) / 4
+      let best = null
+      for (let i = 0; i < 4; i++) {
+        const a = P[i]
+        const b = P[(i + 1) % 4]
+        const L = Math.hypot(b.x - a.x, b.z - a.z) || 1
+        const tx = (b.x - a.x) / L
+        const tz = (b.z - a.z) / L
+        let nx = -tz
+        let nz = tx
+        if ((cx - a.x) * nx + (cz - a.z) * nz < 0) {
+          nx = -nx
+          nz = -nz
+        }
+        const dist = (pt.x - a.x) * nx + (pt.z - a.z) * nz
+        if (!best || dist < best.dist) {
+          // Fondo: hasta las esquinas del lado opuesto
+          const c = P[(i + 2) % 4]
+          const e = P[(i + 3) % 4]
+          const depth = Math.min((c.x - a.x) * nx + (c.z - a.z) * nz, (e.x - a.x) * nx + (e.z - a.z) * nz)
+          best = { dist, a, L, tx, tz, nx, nz, depth }
+        }
+      }
+      const w = Math.max(3, Math.min(size.w, best.L - 2 * m))
+      const dd = Math.max(3, Math.min(size.d, best.depth - 2 * m))
+      const along = (pt.x - best.a.x) * best.tx + (pt.z - best.a.z) * best.tz
+      const sAl = Math.max(m + w / 2, Math.min(best.L - m - w / 2, along))
+      const off = m + dd / 2
+      return {
+        x: best.a.x + best.tx * sAl + best.nx * off,
+        z: best.a.z + best.tz * sAl + best.nz * off,
+        ry: Math.atan2(-best.nx, -best.nz),
+        w,
+        d: dd,
+        h: size.h,
+      }
+    }
+    // Fuera de una manzana: junto a la calle más cercana
     let best = null
     let bd = Infinity
     for (const [a, b] of streetSegs) {
@@ -169,8 +246,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         best = { sx, sz, dx, dz }
       }
     }
-    const d = docRef.current
-    if (!best || bd > d.road / 2 + SIDEWALK_W + placeDef.d + 25) return { x: pt.x, z: pt.z, ry: 0 }
+    if (!best || bd > d.road / 2 + SIDEWALK_W + size.d + 25) return { x: pt.x, z: pt.z, ry: 0, ...size }
     let ry = Math.atan2(-best.dz, best.dx)
     let fx = Math.sin(ry)
     let fz = Math.cos(ry)
@@ -179,8 +255,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       fx = -fx
       fz = -fz
     }
-    const off = d.road / 2 + SIDEWALK_W + 0.3 + placeDef.d / 2
-    return { x: best.sx - fx * off, z: best.sz - fz * off, ry }
+    const off = d.road / 2 + SIDEWALK_W + 0.3 + size.d / 2
+    return { x: best.sx - fx * off, z: best.sz - fz * off, ry, ...size }
   }
 
   // Punto del mouse sobre el piso (manzana, calle o terreno)
@@ -253,8 +329,16 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (placeDef) {
       const p = groundPoint(e)
       if (!p) return
+      const pose = { ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)), y: p.y }
       checkpoint()
-      commit(addPlace(docRef.current, { type: toolDef.place, variant, ...placePose(p), y: p.y }))
+      // Si cae encima de otro local, el nuevo lo reemplaza
+      let d = docRef.current
+      for (const [id, q] of Object.entries(d.places || {})) {
+        if (PLACES[q.type]?.free) continue
+        const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
+        if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
+      }
+      commit(addPlace(d, { type: toolDef.place, variant, ...pose }))
     } else if (tool === 'nombrar') {
       if (u.placeId) onName('place', u.placeId)
       else if (u.blockId) onName('block', u.blockId)
@@ -296,7 +380,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (tool === 'agua' || tool === 'montana') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
       const p = groundPoint(e)
-      if (p) setGhost({ ...placePose(p), y: p.y, w: placeDef.w, d: placeDef.d, h: placeDef.h })
+      if (p) setGhost({ ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)), y: p.y })
     }
     if (streetTool && chain) {
       const p = groundPoint(e)
