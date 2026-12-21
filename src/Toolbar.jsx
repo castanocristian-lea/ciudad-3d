@@ -44,6 +44,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
   const last = useRef({})
   useEffect(() => {
     if (toolGroup) last.current[toolGroup.id] = tool
+    if (tool === 'mirar') setOpen(null)
   }, [tool, toolGroup])
 
   const toMirar = () => {
@@ -58,7 +59,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
 
   useEffect(() => {
     const k = (e) => {
-      if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'Escape') toMirar()
       const n = '1234567890'.indexOf(e.key)
       if (n >= 0 && GROUPS[n]) openGroup(GROUPS[n])
