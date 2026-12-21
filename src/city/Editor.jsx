@@ -23,7 +23,7 @@ import {
   setCurve,
   setUse,
 } from './model'
-import { PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
+import { ERA_USES, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -280,7 +280,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const applyBlockTool = (id, first) => {
     let d = docRef.current
     if (!id || !d.blocks[id]) return
-    if (toolDef.use) d = setUse(d, id, toolDef.use, variant)
+    if (toolDef.use) d = setUse(d, id, toolDef.use, variant, ERA_USES.includes(toolDef.use) ? options.era : undefined)
     else if (tool === 'altura') {
       if (!first) return
       d = raiseBlock(d, id, shift ? -options.step : options.step)

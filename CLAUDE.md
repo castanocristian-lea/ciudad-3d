@@ -22,7 +22,7 @@ nodes {id:{x,y,z}} · blocks {id:{n:[4 nodos], use, variant, seed, dens, name}} 
 Cajas: {x,y,z,w,d,h,ry,color}; ry = atan2(dx,dz); frente de un place = local +z.
 
 ## Catálogo actual
-Manzanas: casas, edificios, comercios (con estilos), parque, colegio, universidad, hospital, industria (fábricas/galpones/tanques), parque industrial.
+Manzanas: casas, edificios, comercios (con estilos; y Época: austro/ochenta/actual/mezcla/original vía block.era + applyEra en layout.js), parque, colegio, universidad, hospital, industria (fábricas/galpones/tanques), parque industrial.
 Locales (en manzana, mirando a la calle): Malá Argenta (3 tamaños), restaurantes (6 cocinas), súper (mini→hiper), kiosco, farmacia.
 Transporte: tren, subte, colectivo, tranvía; cada uno "central" o chico (paradas y bocas van sobre la vereda: variante walk).
 Verde (libres): plaza, bosque, selva. Puentes: arco, plano, colgante, atirantado, piedra (calles sueltas con bridge = estilo).

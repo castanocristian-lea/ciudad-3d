@@ -1,7 +1,7 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, sampleEdge } from './model'
-import { PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
+import { ERA_USES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -136,6 +136,7 @@ export function buildLayout(doc) {
     const F = makeFrame(C, top)
     const mark = LISTS.map((k) => L[k].length)
     GENERATORS[block.use]?.(rnd, F, L, block)
+    if (block.era && block.era !== 'original' && ERA_USES.includes(block.use)) applyEra(L, mark, block, mulberry32(block.seed + 7))
     if (block.name) {
       let y = top
       LISTS.forEach((k, i) => {
@@ -923,6 +924,49 @@ const INDUSTRY = {
       L.boxes.push({ ...F.box(0.05, 0.95, v - 0.004, v + 0.004), x: p.x, z: p.z, y: F.y + 3, h: 0.6, color: '#c0a060' })
     }
   },
+}
+
+// ---------- Épocas ----------
+const ERA = {
+  austro: { colors: ['#e9d9a6', '#e8c48a', '#efe3c4', '#e7b9a8', '#cfdcc0', '#f1e8d0', '#d9c4a0', '#f0d9b5'], maxH: 22 },
+  ochenta: { colors: ['#b8b2a7', '#9e9a92', '#c9bfae', '#8d8578', '#a89f8d', '#cfc8b8'], maxH: 45 },
+  actual: { colors: ['#f4f4f2', '#e9ecee', '#a7c4cf', '#d8e3e8', '#b98b5e', '#2f3b45'], maxH: 120 },
+}
+const ERA_KEYS = Object.keys(ERA)
+
+// Transforma lo que generó una manzana al estilo de una época
+function applyEra(L, mark, block, rnd) {
+  const era = block.era === 'mezcla' ? ERA_KEYS[Math.floor(rnd() * ERA_KEYS.length)] : block.era
+  const E = ERA[era]
+  if (!E) return
+  const [iT, iS, iH, iR] = mark
+  // Techos: se rehacen según la época
+  L.roofs.length = iR
+  for (const [k, i0] of [['towers', iT], ['shops', iS], ['houses', iH]]) {
+    for (let j = i0; j < L[k].length; j++) {
+      const it = L[k][j]
+      if (it.w < 2.5 || it.d < 2.5) continue
+      it.color = pick(rnd, E.colors)
+      if (it.h > E.maxH) it.h = E.maxH * range(rnd, 0.75, 1)
+      const top = it.y + it.h
+      if (era === 'austro') {
+        // Cornisa clara y techo de tejas
+        L.boxes.push({ ...it, y: top - 0.9, w: it.w * 1.04, d: it.d * 1.04, h: 0.7, color: '#f6f1e6' })
+        L.boxes.push({ ...it, y: it.y + 3.4, w: it.w * 1.02, d: it.d * 1.02, h: 0.35, color: '#f6f1e6' })
+        L.roofs.push({ ...it, y: top, w: it.w * 1.06, d: it.d * 1.06, h: Math.max(2, Math.min(6, Math.min(it.w, it.d) * 0.4)), color: pick(rnd, RED_ROOFS) })
+        if (it.h > 12 && rnd() < 0.15) L.roofs.push({ ...it, x: it.x, y: top + 3, w: 2.2, d: 2.2, h: 7, color: '#3f6f5a' })
+      } else if (era === 'ochenta') {
+        // Techo plano con borde y franjas de ventanas
+        L.boxes.push({ ...it, y: top, w: it.w * 1.01, d: it.d * 1.01, h: 0.8, color: '#6f6a62' })
+        for (let yy = it.y + 3; yy < top - 2; yy += 3) L.boxes.push({ ...it, y: yy, w: it.w * 1.015, d: it.d * 1.015, h: 0.9, color: '#4a4f55' })
+      } else {
+        // Techo verde, paneles solares y detalle de madera
+        L.boxes.push({ ...it, y: top, w: it.w * 0.9, d: it.d * 0.9, h: 0.35, color: '#6a9b4e' })
+        if (rnd() < 0.5) L.boxes.push({ ...it, y: top + 0.35, w: it.w * 0.4, d: it.d * 0.3, h: 0.25, color: '#24313f' })
+        if (rnd() < 0.5) L.boxes.push({ ...it, y: it.y, w: it.w * 1.01, d: it.d * 0.4, h: Math.min(it.h, 6), color: '#b98b5e' })
+      }
+    }
+  }
 }
 
 const GENERATORS = {

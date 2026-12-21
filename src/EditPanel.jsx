@@ -1,4 +1,4 @@
-import { DEFAULT_VARIANTS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { DEFAULT_VARIANTS, ERAS, ERA_USES, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { setBridgeStyle, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia']
@@ -52,6 +52,12 @@ export default function EditPanel({ doc, sel, apply }) {
           <>
             <div className={label}>Estilo</div>
             <Chips items={VARIANTS[b.use]} value={b.variant || DEFAULT_VARIANTS[b.use]} onPick={(v) => apply((d) => setUse(d, sel.id, b.use, v))} />
+          </>
+        )}
+        {ERA_USES.includes(b.use) && (
+          <>
+            <div className={label}>Época</div>
+            <Chips items={ERAS} value={b.era || 'original'} onPick={(e) => apply((d) => setUse(d, sel.id, b.use, b.variant ?? null, e))} />
           </>
         )}
       </div>

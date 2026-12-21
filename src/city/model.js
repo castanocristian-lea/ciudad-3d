@@ -259,10 +259,11 @@ export function setCurve(doc, key, point) {
   return { ...doc, curves }
 }
 
-export function setUse(doc, id, use, variant = null) {
+export function setUse(doc, id, use, variant = null, era) {
   const b = doc.blocks[id]
-  if (!b || (b.use === use && (b.variant ?? null) === variant)) return doc
-  return { ...doc, blocks: { ...doc.blocks, [id]: { ...b, use, variant, seed: randSeed() } } }
+  const e = era === undefined ? b?.era : era
+  if (!b || (b.use === use && (b.variant ?? null) === variant && b.era === e)) return doc
+  return { ...doc, blocks: { ...doc.blocks, [id]: { ...b, use, variant, era: e, seed: randSeed() } } }
 }
 
 // ---------- Calles sueltas y puentes ----------

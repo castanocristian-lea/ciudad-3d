@@ -115,6 +115,16 @@ export const VARIANTS = {
 
 export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
+// Épocas para cualquier manzana con edificios
+export const ERAS = [
+  { id: 'mezcla', label: 'Mezcla' },
+  { id: 'austro', label: 'Austrohúngara (Praga)' },
+  { id: 'ochenta', label: 'Años 80' },
+  { id: 'actual', label: '2026' },
+  { id: 'original', label: 'Original' },
+]
+export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
+
 // Medida de un local según el tamaño elegido (si tiene tamaños)
 export function placeSize(type, variant) {
   const v = VARIANTS[type]?.find((x) => x.id === variant)

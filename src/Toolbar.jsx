@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { GROUPS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { ERAS, ERA_USES, GROUPS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 const chip = 'flex-1 rounded-lg bg-white/15 px-2 py-1 text-xs hover:bg-white/25 disabled:opacity-30'
 
@@ -99,6 +99,22 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                           {v.label}
                         </button>
                       ))}
+                    </div>
+                  )}
+                  {ERA_USES.includes(current?.use) && (
+                    <div className="mt-2 px-1">
+                      <div className="text-[11px] uppercase tracking-wide text-white/50">Época</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {ERAS.map((e) => (
+                          <button
+                            key={e.id}
+                            onClick={() => setOptions((o) => ({ ...o, era: e.id }))}
+                            className={`rounded-full px-2.5 py-0.5 text-xs ${options.era === e.id ? 'bg-amber-500 text-white' : 'bg-white/15 hover:bg-white/25'}`}
+                          >
+                            {e.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                   <div className="mt-2 space-y-2 px-1">
