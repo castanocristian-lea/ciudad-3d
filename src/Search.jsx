@@ -52,7 +52,7 @@ export function searchIndex(doc) {
   for (const [id, p] of Object.entries(doc.places || {})) {
     const def = PLACES[p.type]
     if (!def) continue
-    const kind = variantLabel(p.type, p.variant)
+    const kind = [variantLabel(p.type, p.variant), ERAS.find((e) => e.id === p.era)?.label].filter(Boolean).join(' · ')
     out.push({
       id,
       icon: def.icon,

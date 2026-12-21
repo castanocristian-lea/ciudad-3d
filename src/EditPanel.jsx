@@ -1,9 +1,12 @@
-import { DEFAULT_VARIANTS, ERAS, ERA_USES, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { setBridgeStyle, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia']
 const GREEN = ['parque', 'bosque', 'selva']
 const TRANSPORT = ['tren', 'subte', 'colectivo', 'tranvia']
+const SERVICES = ['comisaria', 'bomberos']
+const MONUMENTS = ['obelisco', 'torre', 'puerta', 'estatua', 'fuente']
+const ROADWORKS = ['senal', 'semaforo', 'luminaria', 'barrera', 'pasoNivel', 'pasoBajo']
 
 const pill = (on) => `rounded-full px-2.5 py-0.5 text-xs ${on ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`
 
@@ -67,9 +70,9 @@ export default function EditPanel({ doc, sel, apply }) {
   if (sel.kind === 'place') {
     const q = doc.places[sel.id]
     if (!q) return null
-    const family = SHOPS.includes(q.type) ? SHOPS : TRANSPORT.includes(q.type) ? TRANSPORT : GREEN
+    const family = [SHOPS, TRANSPORT, SERVICES, MONUMENTS, ROADWORKS, GREEN].find((f) => f.includes(q.type)) || [q.type]
     const types = family.map((id) => ({ id, ...PLACES[id] }))
-    const shop = !GREEN.includes(q.type)
+    const shop = !GREEN.includes(q.type) && !MONUMENTS.includes(q.type) && !ROADWORKS.includes(q.type)
     const pickType = (t) =>
       apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null, doc.road) : { type: t }))
     return (
@@ -82,8 +85,14 @@ export default function EditPanel({ doc, sel, apply }) {
             <Chips
               items={VARIANTS[q.type]}
               value={q.variant || DEFAULT_VARIANTS[q.type]}
-              onPick={(v) => apply((d) => updatePlace(d, sel.id, resizePlace(q, q.type, v, doc.road)))}
+              onPick={(v) => apply((d) => updatePlace(d, sel.id, MONUMENTS.includes(q.type) ? { variant: v } : resizePlace(q, q.type, v, doc.road)))}
             />
+          </>
+        )}
+        {ERA_PLACES.includes(q.type) && (
+          <>
+            <div className={label}>Época</div>
+            <Chips items={PLACE_ERAS} value={q.era || 'original'} onPick={(e) => apply((d) => updatePlace(d, sel.id, { era: e }))} />
           </>
         )}
       </div>

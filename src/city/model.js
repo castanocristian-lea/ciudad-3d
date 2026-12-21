@@ -291,8 +291,9 @@ export function addStreet(doc, p, q, bridge, rail) {
   const A = next.nodes[a]
   const B = next.nodes[b]
   if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
-  next.streets[edgeKey(a, b)] = rail ? { a, b, bridge: bridge || false, rail } : { a, b, bridge: bridge || false }
-  return { doc: next, end: b }
+  const key = edgeKey(a, b)
+  next.streets[key] = rail ? { a, b, bridge: bridge || false, rail } : { a, b, bridge: bridge || false }
+  return { doc: next, end: b, key }
 }
 
 export function deleteStreet(doc, key) {

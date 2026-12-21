@@ -57,7 +57,7 @@ export default function App() {
   const [time, setTime] = useState('dia')
   const night = time === 'noche'
   const [tool, setTool] = useState('mirar')
-  const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla' })
+  const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla', placeEra: 'original' })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
   const [menuOpen, setMenuOpen] = useState(true)
   const [showNames, setShowNames] = useState(() => localStorage.getItem('ciudad3d.nombres') !== 'no')

@@ -24,7 +24,7 @@ import {
   setUse,
   setLane,
 } from './model'
-import { ERA_USES, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -408,8 +408,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!p) return
       const pt = snapPoint(p)
       if (!chain) return setChain(pt)
+      // Calles y vías con el mismo sistema: kind = calle / tranviaCalle / tranvia / tren
+      const kind = tool === 'puente' ? 'puente' : variant || (tool === 'via' ? 'tranviaCalle' : 'calle')
+      const tram = kind === 'tranviaCalle' || kind === 'tranvia'
       // Tranvía sobre calles que ya existen: se ponen rieles en esas calles (no una vía aparte)
-      const path = tool === 'via' && (variant || 'tren') === 'tranvia' ? streetPath(docRef.current, chain, pt) : null
+      const path = tram ? streetPath(docRef.current, chain, pt) : null
       if (path) {
         checkpoint()
         let nd = docRef.current
@@ -422,7 +425,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
         return
       }
-      const r = addStreet(docRef.current, chain, pt, tool === 'puente' ? variant || 'arco' : false, tool === 'via' ? variant || 'tren' : undefined)
+      const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
+      const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail)
+      if (kind === 'tranviaCalle' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)
@@ -446,7 +451,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
       const newId = `p${d.nextId}`
-      commit(addPlace(d, { type: toolDef.place, variant, ...pose }))
+      commit(addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) }))
       // Estaciones y comisarías: pedir el nombre enseguida
       if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente'].includes(toolDef.place)) onName('place', newId)
     } else if (tool === 'carril') {

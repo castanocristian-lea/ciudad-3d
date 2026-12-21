@@ -167,6 +167,7 @@ export function buildLayout(doc) {
   }
   for (const [id, p] of places) {
     const rnd = mulberry32(p.seed)
+    const pmark = p.era && p.era !== 'original' ? [L.towers.length, L.shops.length, L.houses.length, L.roofs.length, L.boxes.length] : null
     if (p.type === 'parque') freePark(rnd, p, L, id)
     else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
@@ -176,6 +177,7 @@ export function buildLayout(doc) {
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
+    if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
   addCars(L, doc, prints)
   return L
@@ -1746,6 +1748,45 @@ function applyEra(L, mark, block, rnd) {
         if (rnd() < 0.5) L.boxes.push({ ...it, y: top + 0.35, w: it.w * 0.4, d: it.d * 0.3, h: 0.25, color: '#24313f' })
         if (rnd() < 0.5) L.boxes.push({ ...it, y: it.y, w: it.w * 1.01, d: it.d * 0.4, h: Math.min(it.h, 6), color: '#b98b5e' })
       }
+    }
+  }
+}
+
+// Época de un local suelto (estación, comisaría, bomberos, súper…): las paredes grandes toman
+// los colores de la época y se les agrega techo/cornisa como a las manzanas
+const PLACE_KEEP = new Set(['#c62828', '#d32f2f', '#e53935', '#b71c1c', '#1565c0', '#0d47a1', '#ffffff', '#f5f5f5'])
+function applyPlaceEra(L, mark, p, rnd) {
+  const E = ERA[p.era]
+  if (!E) return
+  const [iT, iS, iH, iR, iB] = mark
+  const wall = pick(rnd, E.colors)
+  const vols = []
+  for (const [k, i0] of [['towers', iT], ['shops', iS], ['houses', iH], ['boxes', iB]]) {
+    const end = L[k].length
+    for (let j = i0; j < end; j++) {
+      const it = L[k][j]
+      // Solo volúmenes de edificio (no carteles, autos, postes ni andenes)
+      if (it.w < 4 || it.d < 4 || it.h < 3 || it.keep) continue
+      if (k === 'boxes' && PLACE_KEEP.has((it.color || '').toLowerCase())) continue
+      it.color = wall
+      vols.push(it)
+    }
+  }
+  // Los techos originales se reemplazan por los de la época
+  if (vols.length) L.roofs.length = iR
+  for (const it of vols) {
+    const top = it.y + it.h
+    if (p.era === 'austro') {
+      L.boxes.push({ ...it, y: top - 0.9, w: it.w * 1.04, d: it.d * 1.04, h: 0.7, color: '#f6f1e6' })
+      L.boxes.push({ ...it, y: it.y + 3.4, w: it.w * 1.02, d: it.d * 1.02, h: 0.35, color: '#f6f1e6' })
+      L.roofs.push({ ...it, y: top, w: it.w * 1.06, d: it.d * 1.06, h: Math.max(2, Math.min(6, Math.min(it.w, it.d) * 0.35)), color: pick(rnd, RED_ROOFS) })
+    } else if (p.era === 'ochenta') {
+      L.boxes.push({ ...it, y: top, w: it.w * 1.01, d: it.d * 1.01, h: 0.8, color: '#6f6a62' })
+      for (let yy = it.y + 2.5; yy < top - 1.5; yy += 3) L.boxes.push({ ...it, y: yy, w: it.w * 1.015, d: it.d * 1.015, h: 0.9, color: '#4a4f55' })
+    } else {
+      L.boxes.push({ ...it, y: it.y + 1, w: it.w * 1.02, d: it.d * 1.02, h: Math.max(1, it.h - 2), color: '#8fb8cf' })
+      L.boxes.push({ ...it, y: top, w: it.w * 0.9, d: it.d * 0.9, h: 0.35, color: '#6a9b4e' })
+      if (rnd() < 0.6) L.boxes.push({ ...it, y: top + 0.35, w: it.w * 0.4, d: it.d * 0.3, h: 0.25, color: '#24313f' })
     }
   }
 }
