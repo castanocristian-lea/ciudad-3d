@@ -26,7 +26,7 @@ Manzanas: casas, edificios, comercios (con estilos; y Época: austro/ochenta/act
 Locales (en manzana, mirando a la calle): Malá Argenta (3 tamaños), restaurantes (6 cocinas), súper (mini→hiper), kiosco, farmacia.
 Transporte: tren, subte, colectivo, tranvía; cada uno "central" o chico (paradas y bocas van sobre la vereda: variante walk).
 Verde (libres): plaza, bosque, selva. Puentes: arco, plano, colgante, atirantado, piedra (calles sueltas con bridge = estilo).
-Detalle: detailBlock en layout.js (puertas, balcones, toldos, chimeneas, postigos, cornisas, zócalos); ventanas con marco/alféizar en materials.makeWindowMaterial; withGround = textura procedural (grass/tiles/asphalt/terrain); árboles por especie (Trees en CityView: redondo, copa, conífera, álamo, palmera; t.kind opcional); addCrossings = sendas + semáforos (cruces de 3+/4+ calles).
+Detalle: detailBlock en layout.js (puertas, balcones, toldos, chimeneas, postigos, cornisas, zócalos); ventanas con marco/alféizar en materials.makeWindowMaterial; agua: waterMat (Fresnel con color de cielo, olas por normal map procedural, color por profundidad); terreno colorea por pendiente/altura; MountainTrees siembra bosques en laderas (no en manzanas/calles); withGround = textura procedural (grass/tiles/asphalt/terrain); árboles por especie (Trees en CityView: redondo, copa, conífera, álamo, palmera; t.kind opcional); addCrossings = sendas + semáforos (cruces de 3+/4+ calles).
 Vista: botón de momento del día (Día → Atardecer → Noche, PRESETS en Environment.jsx), botón Nombres (localStorage ciudad3d.nombres), menú lateral escondible, Mirar = arrastrar mueve / derecho o Shift gira.
 
 ## Reglas

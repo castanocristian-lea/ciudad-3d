@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Environment as EnvMap, Lightformer, Stars } from '@react-three/drei'
 import * as THREE from 'three'
-import { cityUniforms, materials } from './materials'
+import { cityUniforms, materials, waterUniforms } from './materials'
 
 // Momentos del día: el cielo, el sol y las luces pasan suave de uno a otro
 const C = (h) => new THREE.Color(h)
@@ -63,6 +63,7 @@ export default function Environment({ time = 'dia' }) {
     for (const c of COLS) cur[c].lerp(P[c], a)
     cur.dir.lerp(P.dir, a).normalize()
     cityUniforms.uNight.value = cur.night
+    waterUniforms.uSky.value.copy(cur.hor).lerp(cur.mid, 0.5)
     scene.background = null
     scene.environmentIntensity = cur.env
     const s = sun.current

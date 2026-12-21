@@ -1,8 +1,10 @@
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
 import { materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
+import { heightAt } from './model'
 
 const noRaycast = () => null
 
@@ -54,16 +56,15 @@ const treeKind = (t) => {
   return h < 0.5 ? 'redondo' : h < 0.68 ? 'copa' : h < 0.86 ? 'conifera' : 'alamo'
 }
 const tint = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString()
-const roundMap = (t) => ({ x: t.x, z: t.z, y: t.y + 3.6 * t.s, sx: 2.5 * t.s, sy: 2.2 * t.s, sz: 2.5 * t.s, ry: t.z, color: t.color })
-const roundTopMap = (t) => ({ x: t.x + 0.6 * t.s, z: t.z - 0.4 * t.s, y: t.y + 5.2 * t.s, sx: 1.6 * t.s, sy: 1.5 * t.s, sz: 1.6 * t.s, ry: t.x, color: tint(t.color, 1.15) })
-const coneLowMap = (t) => ({ x: t.x, z: t.z, y: t.y + 1.5 * t.s, sx: 2 * t.s, sy: 4.2 * t.s, sz: 2 * t.s, ry: t.x, color: tint(t.color, 0.8) })
+const roundMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4.2 * t.s, sx: 2.9 * t.s, sy: 2.6 * t.s, sz: 2.9 * t.s, ry: t.z, color: t.color })
+const coneLowMap = (t) => ({ x: t.x, z: t.z, y: t.y + 1.2 * t.s, sx: 2.1 * t.s, sy: 7.5 * t.s, sz: 2.1 * t.s, ry: t.x, color: tint(t.color, 0.78) })
 const coneTopMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 1.4 * t.s, sy: 3.6 * t.s, sz: 1.4 * t.s, ry: t.z, color: tint(t.color, 0.85) })
 const poplarMap = (t) => ({ x: t.x, z: t.z, y: t.y + 5 * t.s, sx: 1.1 * t.s, sy: 4.2 * t.s, sz: 1.1 * t.s, ry: t.x, color: tint(t.color, 1.05) })
 const palmTrunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: 0.7 * t.s, sy: 7 * t.s, sz: 0.7 * t.s })
 const palmMap = (t) => ({ x: t.x, z: t.z, y: t.y + 7 * t.s, sx: 3 * t.s, sy: 2.2 * t.s, sz: 3 * t.s, ry: t.x, color: t.color })
 const tallTrunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: t.s * 0.8, sy: 5 * t.s, sz: t.s * 0.8 })
 
-function Trees({ trees }) {
+export function Trees({ trees }) {
   const g = useMemo(() => {
     const out = { redondo: [], copa: [], conifera: [], alamo: [], palmera: [] }
     for (const t of trees) out[treeKind(t)].push(t)
@@ -76,9 +77,7 @@ function Trees({ trees }) {
       <Instanced items={g.alamo} geometry={geometries.trunk} material={materials.trunk} map={tallTrunkMap} />
       <Instanced items={g.copa} geometry={geometries.crown} material={materials.leaves} map={crownMap} />
       <Instanced items={g.redondo} geometry={geometries.crownRound} material={materials.leaves} map={roundMap} />
-      <Instanced items={g.redondo} geometry={geometries.crownRound} material={materials.leaves} map={roundTopMap} />
       <Instanced items={g.conifera} geometry={geometries.cone} material={materials.leaves} map={coneLowMap} />
-      <Instanced items={g.conifera} geometry={geometries.cone} material={materials.leaves} map={coneTopMap} />
       <Instanced items={g.alamo} geometry={geometries.crownRound} material={materials.leaves} map={poplarMap} />
       <Instanced items={g.palmera} geometry={geometries.trunk} material={materials.trunk} map={palmTrunkMap} />
       <Instanced items={g.palmera} geometry={geometries.palm} material={materials.leaves} map={palmMap} />
@@ -89,12 +88,22 @@ const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y, sx: 0.18, sy: 5.5, sz: 0.18 })
 const headMap = (l) => ({ x: l.x, z: l.z, y: l.y + 5.4, sx: 0.6, sy: 0.25, sz: 0.6 })
 
 // ---------- Terreno y agua ----------
-const LOW = new THREE.Color('#c9b98a')
-const GRASS = new THREE.Color('#6d8a58')
-const ROCK = new THREE.Color('#7f776c')
-const SNOW = new THREE.Color('#f1f1f1')
+const SAND = new THREE.Color('#d2c290')
+const DEEP = new THREE.Color('#1d4b5c')
+const SHALLOW = new THREE.Color('#5aa39a')
+const MEADOW = new THREE.Color('#6f9154')
+const GRASS = new THREE.Color('#5c7f45')
+const FORESTG = new THREE.Color('#3f5f34')
+const DIRT = new THREE.Color('#8a7656')
+const ROCK = new THREE.Color('#7a7268')
+const ROCK2 = new THREE.Color('#5e5852')
+const SNOW = new THREE.Color('#f4f6f8')
 const tmp = new THREE.Color()
-
+const tmp2 = new THREE.Color()
+const hh = (x, z) => {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453
+  return s - Math.floor(s)
+}
 export function Terrain({ terrain, rev }) {
   const geo = useMemo(() => {
     const g = new THREE.PlaneGeometry(WORLD, WORLD, SEG, SEG)
@@ -105,23 +114,119 @@ export function Terrain({ terrain, rev }) {
   useLayoutEffect(() => {
     const pos = geo.attributes.position
     const col = geo.attributes.color
+    for (let i = 0; i < pos.count; i++) pos.setY(i, terrain[i])
+    pos.needsUpdate = true
+    geo.computeVertexNormals()
+    const nrm = geo.attributes.normal
     for (let i = 0; i < pos.count; i++) {
       const h = terrain[i]
-      pos.setY(i, h)
-      if (h < 0.05) tmp.copy(GRASS).lerp(LOW, Math.min(1, (0.05 - h) / 0.8))
-      else if (h < 25) tmp.copy(GRASS).lerp(ROCK, h / 25)
-      else tmp.copy(ROCK).lerp(SNOW, Math.min(1, Math.max(0, (h - 55) / 25)))
+      const slope = 1 - nrm.getY(i)
+      const n = hh(pos.getX(i), pos.getZ(i))
+      if (h < WATER_Y) {
+        // Fondo: arena cerca de la orilla, verde agua y después profundo
+        tmp.copy(SAND).lerp(SHALLOW, Math.min(1, (WATER_Y - h) / 2.5)).lerp(DEEP, Math.min(1, Math.max(0, (WATER_Y - h - 2) / 10)))
+      } else if (h < WATER_Y + 0.8) {
+        tmp.copy(SAND).lerp(MEADOW, (h - WATER_Y) / 0.8)
+      } else {
+        // Pasto en lo bajo, bosque oscuro en la ladera, tierra y roca arriba o donde es empinado
+        tmp.copy(MEADOW).lerp(GRASS, Math.min(1, h / 8))
+        tmp.lerp(FORESTG, Math.min(1, Math.max(0, (h - 6) / 18)) * 0.8)
+        tmp.lerp(DIRT, Math.min(1, Math.max(0, (h - 28) / 12)) * 0.7)
+        tmp2.copy(ROCK).lerp(ROCK2, n)
+        tmp.lerp(tmp2, Math.min(1, Math.max(Math.max(0, (h - 34) / 14), (slope - 0.18) * 4)))
+        const snow = Math.min(1, Math.max(0, (h - 52 + n * 6) / 8)) * (1 - Math.min(1, Math.max(0, (slope - 0.35) * 3)))
+        tmp.lerp(SNOW, snow)
+      }
+      tmp.multiplyScalar(0.94 + n * 0.12)
       col.setXYZ(i, tmp.r, tmp.g, tmp.b)
     }
-    pos.needsUpdate = true
     col.needsUpdate = true
-    geo.computeVertexNormals()
     geo.computeBoundingSphere()
   }, [geo, terrain, rev])
-  return <mesh geometry={geo} material={materials.terrain} receiveShadow raycast={noRaycast} />
+  return <mesh geometry={geo} material={materials.terrain} receiveShadow castShadow raycast={noRaycast} />
 }
 
-export function Water() {
+// Normal map de olas hecho en el momento (sin descargar nada), repetible sin costuras
+function makeWaveNormals(size = 256) {
+  const H = new Float32Array(size * size)
+  const waves = []
+  let s = 7
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  for (let k = 0; k < 14; k++) waves.push({ fx: Math.round(r() * 8 - 4) || 1, fy: Math.round(r() * 8 - 4), a: 1 / (1 + k * 0.4), p: r() * 6.28 })
+  for (let k = 0; k < 10; k++) waves.push({ fx: Math.round(r() * 30 - 15) || 2, fy: Math.round(r() * 30 - 15), a: 0.18, p: r() * 6.28 })
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      let h = 0
+      for (const w of waves) h += w.a * Math.sin(((w.fx * x + w.fy * y) / size) * Math.PI * 2 + w.p)
+      H[y * size + x] = h
+    }
+  const data = new Uint8Array(size * size * 4)
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const dx = H[y * size + ((x + 1) % size)] - H[y * size + ((x - 1 + size) % size)]
+      const dy = H[((y + 1) % size) * size + x] - H[((y - 1 + size) % size) * size + x]
+      const v = new THREE.Vector3(-dx * 0.6, -dy * 0.6, 1).normalize()
+      const i = (y * size + x) * 4
+      data[i] = (v.x * 0.5 + 0.5) * 255
+      data[i + 1] = (v.y * 0.5 + 0.5) * 255
+      data[i + 2] = (v.z * 0.5 + 0.5) * 255
+      data[i + 3] = 255
+    }
+  const t = new THREE.DataTexture(data, size, size)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.needsUpdate = true
+  return t
+}
+
+// Árboles en las laderas, salvo donde hay manzanas o calles
+export function MountainTrees({ terrain, rev, slabs, roads }) {
+  const trees = useMemo(() => {
+    const G = 40
+    const blocked = new Set()
+    const mark = (x, z) => blocked.add(`${Math.floor(x / G)},${Math.floor(z / G)}`)
+    for (const s of slabs) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (const p of s.ring) {
+        x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z)
+      }
+      for (let x = x0 - 20; x <= x1 + 20; x += G / 2) for (let z = z0 - 20; z <= z1 + 20; z += G / 2) mark(x, z)
+    }
+    for (const r of roads) for (const p of r.pts) for (const ox of [-15, 15]) for (const oz of [-15, 15]) mark(p.x + ox, p.z + oz)
+    const out = []
+    const step = 11
+    const C = ['#3b6b34', '#2f5a2e', '#466f37', '#355f3a', '#4f7a3a', '#2b5230']
+    for (let x = -WORLD / 2 + 20; x < WORLD / 2 - 20; x += step) {
+      for (let z = -WORLD / 2 + 20; z < WORLD / 2 - 20; z += step) {
+        const jx = x + (hh(x, z) - 0.5) * step
+        const jz = z + (hh(z, x) - 0.5) * step
+        const h = heightAt(terrain, jx, jz)
+        if (h < 2.5 || h > 50) continue
+        const sl = Math.hypot(heightAt(terrain, jx + 4, jz) - heightAt(terrain, jx - 4, jz), heightAt(terrain, jx, jz + 4) - heightAt(terrain, jx, jz - 4)) / 8
+        if (sl > 0.75) continue
+        // Manchas de bosque: ruido suave por zonas
+        const patch = Math.sin(jx * 0.011) * Math.cos(jz * 0.013) + Math.sin((jx + jz) * 0.006) * 0.8
+        const dens = Math.min(0.85, 0.25 + patch * 0.4 + (h < 35 ? 0.2 : -(h - 35) / 20))
+        if (hh(jx * 1.7, jz * 0.3) > dens) continue
+        if (blocked.has(`${Math.floor(jx / G)},${Math.floor(jz / G)}`)) continue
+        const k = hh(jx, jz * 1.3)
+        out.push({
+          x: jx,
+          y: h - 0.2,
+          z: jz,
+          s: 0.8 + k * 0.9 - (h > 38 ? 0.25 : 0),
+          color: C[Math.floor(k * C.length)],
+          kind: h > 22 || k < 0.45 ? 'conifera' : k < 0.8 ? 'redondo' : 'alamo',
+        })
+        if (out.length > 22000) return out
+      }
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [terrain, rev, slabs.length, roads.length])
+  return <Trees trees={trees} />
+}
+
+export function Water({ terrain, rev }) {
   // Pasto alrededor del mapa, para que no se vea el borde
   const F = 30000
   const side = (F - WORLD) / 2
@@ -131,11 +236,53 @@ export function Water() {
     [-(WORLD / 2 + side / 2), 0, side, WORLD],
     [WORLD / 2 + side / 2, 0, side, WORLD],
   ]
+  const normals = useMemo(() => {
+    const a = makeWaveNormals()
+    a.repeat.set(WORLD / 60, WORLD / 60)
+    const b = a.clone()
+    b.repeat.set(WORLD / 23, WORLD / 23)
+    b.needsUpdate = true
+    return [a, b]
+  }, [])
+  const mat = useMemo(() => {
+    const m = materials.waterPlane
+    m.normalMap = normals[0]
+    m.normalScale.set(0.45, 0.45)
+    m.clearcoatNormalMap = normals[1]
+    m.clearcoatNormalScale = new THREE.Vector2(0.6, 0.6)
+    m.needsUpdate = true
+    return m
+  }, [normals])
+  useFrame((_, dt) => {
+    normals[0].offset.x += dt * 0.004
+    normals[0].offset.y += dt * 0.0025
+    normals[1].offset.x -= dt * 0.006
+    normals[1].offset.y += dt * 0.005
+  })
+  // Color según profundidad: verde agua en la orilla, azul profundo lejos
+  const geo = useMemo(() => {
+    const n = 300
+    const g = new THREE.PlaneGeometry(WORLD, WORLD, n, n)
+    g.rotateX(-Math.PI / 2)
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3))
+    return g
+  }, [])
+  useLayoutEffect(() => {
+    const pos = geo.attributes.position
+    const col = geo.attributes.color
+    const shallow = new THREE.Color('#4f9c9a')
+    const deep = new THREE.Color('#1c4f6e')
+    const c = new THREE.Color()
+    for (let i = 0; i < pos.count; i++) {
+      const depth = WATER_Y - heightAt(terrain, pos.getX(i), pos.getZ(i))
+      c.copy(shallow).lerp(deep, Math.min(1, Math.max(0, depth / 2)))
+      col.setXYZ(i, c.r, c.g, c.b)
+    }
+    col.needsUpdate = true
+  }, [geo, terrain, rev])
   return (
     <>
-      <mesh rotation-x={-Math.PI / 2} position-y={WATER_Y} material={materials.waterPlane} raycast={noRaycast}>
-        <planeGeometry args={[WORLD, WORLD]} />
-      </mesh>
+      <mesh geometry={geo} position-y={WATER_Y} material={mat} receiveShadow raycast={noRaycast} />
       {strips.map(([x, z, w, d], i) => (
         <mesh key={i} rotation-x={-Math.PI / 2} position={[x, 0, z]} material={materials.ground} receiveShadow raycast={noRaycast}>
           <planeGeometry args={[w, d]} />

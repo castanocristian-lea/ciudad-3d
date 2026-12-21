@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 } }
@@ -123,12 +124,32 @@ function withGround(mat, kind) {
 }
 export { withGround }
 
+// Agua: refleja el color del cielo cuando se la mira de costado (Fresnel) y brilla con el sol
+export const waterUniforms = { uSky: { value: new THREE.Color('#bcd8f0') } }
+function waterMat(opts) {
+  const m = new THREE.MeshPhysicalMaterial(opts)
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uSky = waterUniforms.uSky
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSky;')
+      .replace(
+        '#include <opaque_fragment>',
+        `float wFr = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+        outgoingLight = mix(outgoingLight, uSky, wFr * 0.75);
+        diffuseColor.a = mix(diffuseColor.a, 1.0, wFr);
+        #include <opaque_fragment>`,
+      )
+  }
+  m.customProgramCacheKey = () => 'water-fresnel'
+  return m
+}
+
 export const materials = {
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
   shops: makeWindowMaterial({ spacing: 3.2, floor: 4.2, minY: 0.6, lit: 0.8, glass: '#33505f' }),
   terrain: withGround(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), 'terrain'),
-  waterPlane: new THREE.MeshStandardMaterial({ color: '#2f6f9e', roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.9 }),
+  waterPlane: waterMat({ vertexColors: true, color: '#ffffff', roughness: 0.12, metalness: 0.0, transparent: true, opacity: 0.82, clearcoat: 1, clearcoatRoughness: 0.05, ior: 1.33, reflectivity: 0.6, specularIntensity: 1, envMapIntensity: 1.4 }),
   sidewalkHover: new THREE.MeshStandardMaterial({ color: '#cfe6ff', roughness: 0.9, emissive: '#3a6ea5', emissiveIntensity: 0.35 }),
   preview: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.35, depthWrite: false }),
   brushRing: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthTest: false }),
@@ -147,20 +168,67 @@ export const materials = {
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
-  leaves: new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }),
+  leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),
   water: new THREE.MeshStandardMaterial({ color: '#4f8fbf', roughness: 0.1, metalness: 0.2 }),
   stone: new THREE.MeshStandardMaterial({ color: '#cfc8ba', roughness: 0.9 }),
 }
 
 // Geometrías con la base en y = 0 para poder escalarlas por altura
+// Oscurece la parte de abajo de la copa (sombra propia) y aclara la de arriba
+function shaded(g, lo = 0.55, hi = 1.12) {
+  g = g.index ? g.toNonIndexed() : g
+  g.computeBoundingBox()
+  const { min, max } = g.boundingBox
+  const pos = g.attributes.position
+  const col = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const t = (pos.getY(i) - min.y) / (max.y - min.y || 1)
+    const k = lo + (hi - lo) * Math.pow(t, 0.8)
+    col[i * 3] = k * 0.97
+    col[i * 3 + 1] = k
+    col[i * 3 + 2] = k * 0.92
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.computeVertexNormals()
+  return g
+}
+
+// Copa hecha de varias bolas irregulares (parece follaje y no una pelota)
+function clump(n, seed) {
+  let s = seed
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  const parts = []
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.IcosahedronGeometry(i === 0 ? 0.75 : 0.45 + r() * 0.25, 1)
+    const p = g.attributes.position
+    for (let j = 0; j < p.count; j++) {
+      const k = 0.88 + r() * 0.24
+      p.setXYZ(j, p.getX(j) * k, p.getY(j) * k, p.getZ(j) * k)
+    }
+    const a = (i / n) * Math.PI * 2 + r()
+    const rad = i === 0 ? 0 : 0.45 + r() * 0.2
+    g.translate(Math.cos(a) * rad, i === 0 ? 0 : (r() - 0.35) * 0.6, Math.sin(a) * rad)
+    parts.push(g.toNonIndexed())
+  }
+  const g = mergeGeometries(parts)
+  g.scale(1 / 1.2, 1 / 1.2, 1 / 1.2)
+  return shaded(g)
+}
+
+// Conífera de tres pisos
+function conifer() {
+  const parts = [0, 0.3, 0.58].map((y, i) => new THREE.ConeGeometry(1 - i * 0.28, 0.5 - i * 0.05, 9, 1).translate(0, y + 0.25, 0).toNonIndexed())
+  return shaded(mergeGeometries(parts), 0.5, 1.1)
+}
+
 export const geometries = {
   box: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
   disc: new THREE.CylinderGeometry(1, 1, 1, 24).translate(0, 0.5, 0),
   sphere: new THREE.SphereGeometry(1, 12, 8),
   roof: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0),
   trunk: new THREE.CylinderGeometry(0.18, 0.25, 1, 6).translate(0, 0.5, 0),
-  crown: new THREE.IcosahedronGeometry(1, 0),
-  crownRound: new THREE.IcosahedronGeometry(1, 1),
-  cone: new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0),
-  palm: new THREE.ConeGeometry(1, 0.35, 6).translate(0, 0.17, 0),
+  crown: clump(3, 5),
+  crownRound: clump(5, 11),
+  cone: conifer(),
+  palm: shaded(new THREE.ConeGeometry(1, 0.35, 8, 1).translate(0, 0.17, 0), 0.7, 1.15),
 }

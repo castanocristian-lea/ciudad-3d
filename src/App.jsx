@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { MOUSE } from 'three'
 import Environment from './city/Environment'
 import Editor from './city/Editor'
-import { CityView, Terrain, Water } from './city/CityView'
+import { CityView, MountainTrees, Terrain, Water } from './city/CityView'
 import { buildLayout } from './city/layout'
 import { emptyDoc, setName, upgradeDoc } from './city/model'
 import { fromSeed } from './city/fromSeed'
@@ -212,7 +212,8 @@ export default function App() {
             onPick={setPicked}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
-            <Water />
+            <Water terrain={doc.terrain} rev={doc.terrainRev} />
+            {layout && <MountainTrees terrain={doc.terrain} rev={doc.terrainRev} slabs={layout.slabs} roads={layout.roads} />}
             <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} />
           </Editor>
         )}
