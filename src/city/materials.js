@@ -168,6 +168,8 @@ export const materials = {
   tramBed: withGround(new THREE.MeshStandardMaterial({ color: '#6c8f52', roughness: 1 }), 'grass'),
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
+  carBody: new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.45 }),
+  carDetail: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
   leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),
@@ -223,7 +225,95 @@ function conifer() {
   return shaded(mergeGeometries(parts), 0.5, 1.1)
 }
 
+// ---------- Autos ----------
+// Perfil lateral (x = largo, y = alto) que se extruye a lo ancho con bordes redondeados.
+// A-B = parabrisas, C-D = luneta: el vidrio se dibuja entre esos puntos.
+const CAR_KINDS = {
+  sedan: { L: 4.5, W: 1.82, wy: 0.33, wx: 1.38, pts: [[-2.25, 0.3], [2.25, 0.3], [2.25, 0.74], [1.25, 0.95], [0.55, 1.42], [-0.85, 1.42], [-1.55, 1.0], [-2.25, 0.92]], A: 3, B: 4, C: 5, D: 6 },
+  hatch: { L: 3.9, W: 1.74, wy: 0.31, wx: 1.25, pts: [[-1.95, 0.3], [1.95, 0.3], [1.95, 0.72], [1.2, 0.9], [0.4, 1.45], [-1.55, 1.45], [-1.95, 1.15], [-1.95, 0.7]], A: 3, B: 4, C: 5, D: 6 },
+  suv: { L: 4.7, W: 1.95, wy: 0.4, wx: 1.45, pts: [[-2.35, 0.42], [2.35, 0.42], [2.35, 1.0], [1.45, 1.16], [0.75, 1.78], [-2.05, 1.8], [-2.35, 1.5], [-2.35, 0.95]], A: 3, B: 4, C: 5, D: 6 },
+  van: { L: 5.2, W: 2.0, wy: 0.38, wx: 1.7, pts: [[-2.6, 0.38], [2.6, 0.38], [2.6, 0.95], [2.25, 1.25], [1.55, 2.2], [-2.5, 2.22], [-2.6, 2.0], [-2.6, 0.95]], A: 3, B: 4, C: 5, D: 6 },
+}
+export const CAR_KIND_LIST = Object.keys(CAR_KINDS)
+const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+function painted(g, color) {
+  const c = new THREE.Color(color)
+  const n = g.attributes.position.count
+  const arr = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3)
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+  return g.index ? g.toNonIndexed() : g
+}
+function carGeometries(kind) {
+  const K = CAR_KINDS[kind]
+  const bev = 0.1
+  const shape = new THREE.Shape(K.pts.map(([x, y]) => new THREE.Vector2(x, y)))
+  const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: 2, curveSegments: 4 })
+  body.translate(0, 0, -(K.W - bev * 2) / 2)
+  const P = K.pts
+  const glassPts = [lerp2(P[K.A], P[K.B], 0.06), lerp2(P[K.A], P[K.B], 0.88), lerp2(P[K.D], P[K.C], 0.88), lerp2(P[K.D], P[K.C], 0.06)]
+  const glass = new THREE.ExtrudeGeometry(new THREE.Shape(glassPts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: K.W + 0.02, bevelEnabled: false })
+  glass.translate(0, 0, -(K.W + 0.02) / 2)
+  const parts = [painted(glass, '#1d2731')]
+  // Parante del medio
+  const mid = (P[K.B][0] + P[K.C][0]) / 2 - 0.15
+  parts.push(painted(new THREE.BoxGeometry(0.12, P[K.B][1] - P[K.A][1] - 0.05, K.W + 0.04).translate(mid, (P[K.A][1] + P[K.B][1]) / 2, 0), '#15191e'))
+  // Ruedas con taza
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      const z = sz * (K.W / 2 - 0.12)
+      parts.push(painted(new THREE.CylinderGeometry(K.wy, K.wy, 0.26, 14).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#17191b'))
+      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.55, K.wy * 0.55, 0.28, 10).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#b9bec4'))
+    }
+  // Paragolpes, faros y luces traseras
+  const fy = P[2][1]
+  for (const sx of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(0.16, 0.22, K.W - 0.06).translate(sx * (K.L / 2 + 0.01), P[0][1] + 0.12, 0), '#2a2d31'))
+  for (const sz of [-1, 1]) {
+    parts.push(painted(new THREE.BoxGeometry(0.06, 0.14, 0.38).translate(K.L / 2 + 0.03, fy - 0.16, sz * (K.W / 2 - 0.32)), '#fff3cf'))
+    parts.push(painted(new THREE.BoxGeometry(0.06, 0.16, 0.36).translate(-K.L / 2 - 0.03, P[7][1] - 0.18, sz * (K.W / 2 - 0.3)), '#c0261d'))
+    // Espejos
+    parts.push(painted(new THREE.BoxGeometry(0.18, 0.12, 0.16).translate(P[K.A][0] - 0.1, P[K.A][1] + 0.08, sz * (K.W / 2 + 0.07)), '#15191e'))
+  }
+  // Patente
+  parts.push(painted(new THREE.BoxGeometry(0.04, 0.12, 0.5).translate(-K.L / 2 - 0.04, P[0][1] + 0.3, 0), '#f2f2f2'))
+  const detail = mergeGeometries(parts.map((g) => g.toNonIndexed ? (g.index ? g.toNonIndexed() : g) : g))
+  // El frente del auto mira a +z (igual que las cajas)
+  for (const g of [body, detail]) {
+    g.rotateY(-Math.PI / 2)
+    g.computeVertexNormals()
+  }
+  return { body, detail }
+}
+export const carGeos = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, carGeometries(k)]))
+
+// Farol: poste fino con base y farola tipo linterna
+const lampPole = mergeGeometries([
+  new THREE.CylinderGeometry(0.24, 0.3, 0.5, 8).translate(0, 0.25, 0),
+  new THREE.CylinderGeometry(0.07, 0.12, 5.1, 8).translate(0, 2.95, 0),
+  new THREE.CylinderGeometry(0.22, 0.1, 0.25, 6).translate(0, 5.45, 0),
+  new THREE.ConeGeometry(0.45, 0.4, 6).translate(0, 6.3, 0),
+  new THREE.SphereGeometry(0.08, 6, 4).translate(0, 6.55, 0),
+].map((g) => (g.index ? g.toNonIndexed() : g)))
+const lampLantern = new THREE.CylinderGeometry(0.36, 0.22, 0.6, 6).translate(0, 5.85, 0)
+
+// Techo a cuatro aguas con cumbrera (largo en x)
+function hipRoof(r = 0.24) {
+  const v = [
+    [-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-r, 1, 0], [r, 1, 0],
+  ]
+  const tris = [[3, 2, 5], [3, 5, 4], [1, 0, 4], [1, 4, 5], [2, 1, 5], [0, 3, 4], [0, 1, 2], [0, 2, 3]]
+  const pos = []
+  for (const t of tris) for (const i of t) pos.push(...v[i])
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  return g
+}
+
 export const geometries = {
+  lampPole,
+  lampLantern,
+  hipRoof: hipRoof(),
   box: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
   disc: new THREE.CylinderGeometry(1, 1, 1, 24).translate(0, 0.5, 0),
   sphere: new THREE.SphereGeometry(1, 12, 8),

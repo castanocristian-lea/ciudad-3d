@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { materials, geometries, withGround } from './materials'
+import { CAR_KIND_LIST, carGeos, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt } from './model'
 
@@ -84,8 +84,43 @@ export function Trees({ trees }) {
     </>
   )
 }
-const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y, sx: 0.18, sy: 5.5, sz: 0.18 })
-const headMap = (l) => ({ x: l.x, z: l.z, y: l.y + 5.4, sx: 0.6, sy: 0.25, sz: 0.6 })
+const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y })
+const headMap = (l) => ({ x: l.x, z: l.z, y: l.y })
+const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, color: c.color })
+const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry })
+
+// Autos con forma: carrocería (color de cada auto) + vidrios, ruedas y luces
+function Cars({ cars }) {
+  const g = useMemo(() => {
+    const out = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []]))
+    for (const c of cars) (out[c.kind] || out.sedan).push(c)
+    return out
+  }, [cars])
+  return CAR_KIND_LIST.map((k) => (
+    <group key={k}>
+      <Instanced items={g[k]} geometry={carGeos[k].body} material={materials.carBody} map={carMap} />
+      <Instanced items={g[k]} geometry={carGeos[k].detail} material={materials.carDetail} map={plainMap} castShadow={false} />
+    </group>
+  ))
+}
+
+// Techos: a cuatro aguas (cumbrera sobre el lado largo) o pirámide si es casi cuadrado
+const squareish = (r) => Math.abs(r.w - r.d) < 0.15 * Math.max(r.w, r.d)
+const hipMap = (b) => (b.d > b.w ? { x: b.x, y: b.y, z: b.z, ry: (b.ry || 0) + Math.PI / 2, sx: b.d, sy: b.h, sz: b.w, color: b.color } : boxMap(b))
+function Roofs({ roofs }) {
+  const [pyr, hip] = useMemo(() => {
+    const a = []
+    const b = []
+    for (const r of roofs) (squareish(r) ? a : b).push(r)
+    return [a, b]
+  }, [roofs])
+  return (
+    <>
+      <Instanced items={pyr} geometry={geometries.roof} material={materials.roof} map={boxMap} />
+      <Instanced items={hip} geometry={geometries.hipRoof} material={materials.roof} map={hipMap} />
+    </>
+  )
+}
 
 // ---------- Terreno y agua ----------
 const SAND = new THREE.Color('#d2c290')
@@ -510,12 +545,13 @@ export function CityView({ layout, road, hoverId, showNames }) {
       <Instanced items={layout.towers} geometry={geometries.box} material={materials.towers} map={boxMap} />
       <Instanced items={layout.shops} geometry={geometries.box} material={materials.shops} map={boxMap} />
       <Instanced items={layout.houses} geometry={geometries.box} material={materials.houses} map={boxMap} />
-      <Instanced items={layout.roofs} geometry={geometries.roof} material={materials.roof} map={boxMap} />
+      <Roofs roofs={layout.roofs} />
+      <Cars cars={layout.cars} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
       <Trees trees={layout.trees} />
-      <Instanced items={layout.lamps} geometry={geometries.box} material={materials.pole} map={poleMap} />
-      <Instanced items={layout.lamps} geometry={geometries.box} material={materials.lampHead} map={headMap} castShadow={false} />
+      <Instanced items={layout.lamps} geometry={geometries.lampPole} material={materials.pole} map={poleMap} />
+      <Instanced items={layout.lamps} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} />
     </group>
   )
 }

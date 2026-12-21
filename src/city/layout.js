@@ -25,7 +25,7 @@ const PASTEL_COLORS = ['#e8d8b0', '#d9b8a0', '#cfd8c0', '#e6c9c9', '#d8d0e8', '#
 const MODERN_COLORS = ['#f4f4f2', '#e6e6e3', '#cfd2d4', '#3c4044', '#b9a690', '#8a8f94']
 const OFFICE_COLORS = ['#8e9aa6', '#6e7c8a', '#a7b1ba', '#55606b', '#9aa7a3']
 const RED_ROOFS = ['#a0482e', '#8c3b2e', '#b5553a', '#94442f']
-const CAR_COLORS = ['#c0392b', '#2c3e50', '#ecf0f1', '#7f8c8d', '#2980b9', '#f1c40f', '#27ae60', '#111111']
+const CAR_COLORS = ['#b3261e', '#1f2f45', '#e9ecef', '#e9ecef', '#8a9198', '#8a9198', '#1d5c96', '#e0b000', '#2e6b3f', '#141414', '#141414', '#6b2737', '#c46a1b']
 
 const len = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
 
@@ -104,6 +104,7 @@ export function buildLayout(doc) {
     signs: [],
     hits: [],
     labels: [],
+    cars: [],
   }
   const half = doc.road / 2
 
@@ -130,7 +131,10 @@ export function buildLayout(doc) {
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
-  addCrossings(L, ends, half)
+  // Época de cada esquina según las manzanas que la tocan (para los semáforos)
+  const nodeEra = {}
+  for (const b of Object.values(doc.blocks)) if (TL[b.era]) for (const n of b.n) nodeEra[n] ||= b.era
+  addCrossings(L, ends, half, nodeEra)
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
@@ -529,7 +533,7 @@ function addLane(L, pts, half, lane) {
 }
 
 // Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
-function addCrossings(L, ends, half) {
+function addCrossings(L, ends, half, nodeEra) {
   const deg = {}
   for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
   for (const { node, p, q } of ends) {
@@ -551,19 +555,16 @@ function addCrossings(L, ends, half) {
     // Línea de frenado del lado que llega al cruce
     L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
     if (deg[node] >= 4) {
-      // Semáforo en la esquina derecha de quien llega
+      // Semáforo en la esquina derecha de quien llega; el brazo cruza hacia el medio de la calle
+      const era = nodeEra?.[node]
       const sx = p.x + dx * (half + 0.8) + rx * (half + 1.2)
       const sz = p.z + dz * (half + 0.8) + rz * (half + 1.2)
       const sy = p.y + SIDEWALK_H
-      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.5, d: 0.5, h: 0.25, ry, color: '#7a7f85' })
-      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.28, d: 0.28, h: 4.6, ry, color: '#2b2e33' })
-      L.boxes.push({ x: sx - rx * 1.6, y: sy + 4.4, z: sz - rz * 1.6, w: 3.4, d: 0.2, h: 0.2, ry: ry + Math.PI / 2, color: '#2b2e33' })
-      const hx = sx - rx * 2.9
-      const hz = sz - rz * 2.9
-      L.boxes.push({ x: hx, y: sy + 3.2, z: hz, w: 0.45, d: 0.35, h: 1.25, ry, color: '#1f2226' })
-      ;['#e53935', '#fbc02d', '#43a047'].forEach((c, i) => {
-        L.boxes.push({ x: hx + dx * 0.2, y: sy + 4.1 - i * 0.38, z: hz + dz * 0.2, w: 0.24, d: 0.06, h: 0.24, ry, color: c })
-      })
+      const arm = trafficPost(L, sx, sy, sz, ry, -rx, -rz, era)
+      const face = ry + Math.PI
+      if (arm) trafficHead(L, sx - rx * (arm - 0.3), sy + 3.15, sz - rz * (arm - 0.3), face, false, era)
+      // Siempre una luz más chica sobre el poste, a la altura de la vista
+      trafficHead(L, sx + dx * 0.32, sy + (arm ? 2.2 : 3.0), sz + dz * 0.32, face, !!arm, era)
     }
   }
 }
@@ -597,11 +598,8 @@ function addCars(L, doc, prints = []) {
       const y = a.y + (b.y - a.y) * t + 0.05
       const ry = Math.atan2(tx, tz) + (side < 0 ? Math.PI : 0)
       if (prints.some((f) => inRect(f, x, z))) continue
-      L.boxes.push({ x, y: y + 0.25, z, w: 1.9, d: 4.4, h: 0.85, ry, color: pick(rnd, CAR_COLORS) })
-      L.boxes.push({ x: x - Math.sin(ry) * 0.25, y: y + 1.1, z: z - Math.cos(ry) * 0.25, w: 1.7, d: 2.3, h: 0.65, ry, color: '#26303a' })
-      // Ruedas y luces traseras
-      for (const o of [-1.4, 1.4]) L.boxes.push({ x: x + Math.sin(ry) * o, y, z: z + Math.cos(ry) * o, w: 2.0, d: 0.7, h: 0.55, ry, color: '#1b1d20' })
-      L.boxes.push({ x: x - Math.sin(ry) * 2.21, y: y + 0.75, z: z - Math.cos(ry) * 2.21, w: 1.6, d: 0.04, h: 0.18, ry, color: '#b3261e' })
+      const k = rnd()
+      L.cars.push({ x, y, z, ry, color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van' })
     }
   }
 }
@@ -1024,17 +1022,46 @@ const SIGNS = {
 }
 const POST = '#5f6368'
 
-function trafficHead(L, x, y, z, ry, small = false) {
+// Semáforos por época: austrohúngara (hierro verde con visera y remate dorado), 80 (caja amarilla),
+// 2026 (negro con marco blanco y LED), original (negro simple)
+const TL = {
+  austro: { pole: '#2f4a3a', head: '#2f4a3a', visor: true, base: '#3b5a48', arm: 0 },
+  ochenta: { pole: '#8a8f94', head: '#d9a400', visor: false, base: '#7a7f85', arm: 2.4 },
+  actual: { pole: '#3a3f45', head: '#17191b', back: '#f2f2f2', base: '#5a5f65', arm: 3.6 },
+  original: { pole: '#2b2e33', head: '#1f2226', base: '#7a7f85', arm: 3.2 },
+}
+const tlStyle = (era) => TL[era] || TL.original
+
+function trafficHead(L, x, y, z, ry, small = false, era) {
+  const S = tlStyle(era)
   const s = small ? 0.7 : 1
-  L.boxes.push({ x, y, z, w: 0.45 * s, d: 0.4 * s, h: 1.25 * s, ry, color: '#1f2226' })
+  if (S.back) L.boxes.push({ x, y: y - 0.12 * s, z, w: 0.8 * s, d: 0.08, h: 1.5 * s, ry, color: S.back })
+  L.boxes.push({ x, y, z, w: 0.45 * s, d: 0.4 * s, h: 1.25 * s, ry, color: S.head })
   ;['#e53935', '#fbc02d', '#43a047'].forEach((c, i) => {
     if (small && i === 1) return
     for (const sd of [1, -1]) {
       const ox = Math.sin(ry) * 0.21 * s * sd
       const oz = Math.cos(ry) * 0.21 * s * sd
       L.boxes.push({ x: x + ox, y: y + (1.0 - i * 0.38) * s, z: z + oz, w: 0.26 * s, d: 0.04, h: 0.24 * s, ry, color: c })
+      // Viseras sobre cada luz
+      if (S.visor) L.boxes.push({ x: x + ox * 1.5, y: y + (1.2 - i * 0.38) * s, z: z + oz * 1.5, w: 0.3 * s, d: 0.16, h: 0.04, ry, color: S.head })
     }
   })
+  if (era === 'austro') L.boxes.push({ x, y: y + 1.25 * s, z, w: 0.3 * s, d: 0.3 * s, h: 0.25, ry, color: '#c9a23a' })
+}
+
+// Poste de semáforo con base; si la época lleva brazo, el brazo va hacia (ax, az)
+function trafficPost(L, x, y, z, ry, ax, az, era, h = 4.6) {
+  const S = tlStyle(era)
+  L.boxes.push({ x, y, z, w: 0.55, d: 0.55, h: era === 'austro' ? 0.6 : 0.25, ry, color: S.base })
+  if (era === 'austro') {
+    L.boxes.push({ x, y: y + 0.6, z, w: 0.38, d: 0.38, h: 0.3, ry, color: S.pole })
+    L.boxes.push({ x, y: y + 2.2, z, w: 0.3, d: 0.3, h: 0.12, ry, color: '#c9a23a' })
+  }
+  L.boxes.push({ x, y, z, w: 0.24, d: 0.24, h, ry, color: S.pole })
+  const armRy = Math.atan2(ax, az) + Math.PI / 2
+  if (S.arm) L.boxes.push({ x: x + ax * S.arm / 2, y: y + h - 0.25, z: z + az * S.arm / 2, w: S.arm + 0.2, d: 0.16, h: 0.16, ry: armRy, color: S.pole })
+  return S.arm
 }
 
 const ROADWORKS = {
@@ -1062,26 +1089,29 @@ const ROADWORKS = {
     const T = placeFrame(p)
     const y = p.y
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
-    B(0, 0, 0.5, 0.5, y, 0.25, '#7a7f85')
-    const ry = p.ry + Math.PI / 2
+    const era = p.era
+    const S = tlStyle(era)
+    const ry = p.ry
+    const q = T.W(0, 0)
     if (p.variant === 'peatonal') {
-      B(0, 0, 0.16, 0.16, y, 2.4, '#2b2e33')
-      const q = T.W(0, 0.25)
-      L.boxes.push({ ...q, y: y + 2.4, w: 0.35, d: 0.3, h: 0.8, ry: p.ry, color: '#1f2226' })
-      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.75, w: 0.22, d: 0.03, h: 0.22, ry: p.ry, color: '#e53935' })
-      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.48, w: 0.22, d: 0.03, h: 0.22, ry: p.ry, color: '#43a047' })
-      L.boxes.push({ ...T.W(0.3, 0), y: y + 1.1, w: 0.15, d: 0.2, h: 0.25, ry: p.ry, color: '#fbc02d' })
-    } else if (p.variant === 'poste') {
-      B(0, 0, 0.2, 0.2, y, 3.2, '#2b2e33')
-      const q = T.W(0, 0)
-      trafficHead(L, q.x, y + 3.2, q.z, ry)
+      trafficPost(L, q.x, y, q.z, ry, 0, 0, era === 'austro' ? era : 'original', 2.4)
+      const h = T.W(0, 0.25)
+      if (S.back) L.boxes.push({ ...h, y: y + 2.3, w: 0.5, d: 0.26, h: 1.0, ry, color: S.back })
+      L.boxes.push({ ...h, y: y + 2.4, w: 0.35, d: 0.3, h: 0.8, ry, color: S.head })
+      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.75, w: 0.22, d: 0.03, h: 0.22, ry, color: '#e53935' })
+      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.48, w: 0.22, d: 0.03, h: 0.22, ry, color: '#43a047' })
+      L.boxes.push({ ...T.W(0.3, 0), y: y + 1.1, w: 0.15, d: 0.2, h: 0.25, ry, color: era === 'ochenta' ? '#d9a400' : '#fbc02d' })
+    } else if (p.variant === 'poste' || !S.arm) {
+      trafficPost(L, q.x, y, q.z, ry, 0, 0, era, 3.2)
+      trafficHead(L, q.x, y + 3.2, q.z, ry + Math.PI / 2, false, era)
     } else {
-      B(0, 0, 0.3, 0.3, y, 6, '#2b2e33')
-      B(0, 2.8, 0.14, 5.6, y + 5.75, 0.14, '#2b2e33')
-      const q = T.W(0, 5.4)
-      trafficHead(L, q.x, y + 4.4, q.z, ry)
-      const r = T.W(0, 0)
-      trafficHead(L, r.x, y + 2.6, r.z, ry, true)
+      // Con brazo sobre la calle (hacia el frente del lugar)
+      const fx = Math.sin(p.ry)
+      const fz = Math.cos(p.ry)
+      const arm = trafficPost(L, q.x, y, q.z, ry, fx, fz, era, 6)
+      const h = T.W(0, arm - 0.3)
+      trafficHead(L, h.x, y + 4.5, h.z, ry + Math.PI / 2, false, era)
+      trafficHead(L, q.x, y + 2.6, q.z, ry + Math.PI / 2, true, era)
     }
     addPlaceMeta(L, id, p, T, 1, 1, 5)
   },

@@ -225,7 +225,7 @@ export const ERAS = [
 ]
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)
-export const ERA_PLACES = ['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'supermercado', 'mala', 'restaurante', 'kiosco', 'farmacia']
+export const ERA_PLACES = ['semaforo', 'tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'supermercado', 'mala', 'restaurante', 'kiosco', 'farmacia']
 export const PLACE_ERAS = ERAS.filter((e) => e.id !== 'mezcla')
 
 // Medida de un local según el tamaño elegido (si tiene tamaños)
