@@ -91,8 +91,8 @@ const placeTool = (id, hint) => ({
 export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para girar · clic derecho para moverte · rueda para acercar' },
   { id: 'manzanas', icon: '▦', label: 'Manzanas', hint: 'Arrastrá sobre el terreno para crear muchas manzanas de una vez' },
-  { id: 'calle', icon: '🛣️', label: 'Calle', hint: 'Clic para empezar y clic en cada punto para seguir la calle · doble clic o Esc para terminar' },
-  { id: 'puente', icon: '🌉', label: 'Puente', hint: 'Clic en una orilla y clic en la otra · doble clic o Esc para terminar' },
+  { id: 'calle', icon: '🛣️', label: 'Calle', hint: 'Clic donde empieza y clic donde termina · con Shift apretado seguís la calle desde ahí · Esc cancela' },
+  { id: 'puente', icon: '🌉', label: 'Puente', hint: 'Clic en una orilla y clic en la otra · Esc cancela' },
   { id: 'calles', icon: '〰️', label: 'Esquinas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
   ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'vacio'].map(useTool),
   placeTool('mala', 'Clic cerca de una calle para abrir un local de Malá Argenta (mira solo a la vereda)'),

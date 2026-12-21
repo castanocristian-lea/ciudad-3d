@@ -235,7 +235,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         commit(r.doc)
       }
-      setChain({ id: r.end, ...r.doc.nodes[r.end] })
+      // Con Shift se sigue la misma calle; si no, termina acá
+      if (shift) setChain({ id: r.end, ...r.doc.nodes[r.end] })
+      else {
+        setChain(null)
+        setLineEnd(null)
+      }
     } else if (placeDef) {
       const p = groundPoint(e)
       if (!p) return
