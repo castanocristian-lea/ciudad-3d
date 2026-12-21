@@ -1,6 +1,6 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, heightAt, sampleEdge } from './model'
+import { deriveEdges, heightAt, nodeY, sampleEdge } from './model'
 import { ERA_USES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -111,26 +111,36 @@ export function buildLayout(doc) {
   // Calles (de manzanas y sueltas) y puentes
   const ends = []
   const roadNodes = new Set()
+  const nodeR = {}
+  L.cuts = []
   for (const e of deriveEdges(doc).values()) {
+    const lvA = doc.nodes[e.a].lv || 0
+    const lvB = doc.nodes[e.b].lv || 0
+    const hw = ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
-    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain)
+    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB)
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge, rail: e.rail })
+    // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
+    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw })
+    for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (e.rail) {
       addRailTrack(L, pts, e.rail)
       continue
     }
     roadNodes.add(e.a).add(e.b)
-    if (e.lane) addLane(L, pts, half, e.lane)
-    if (!e.bridge) {
-      const tl = pathLen(pts)
-      if (tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
+    const tl = pathLen(pts)
+    if (ROAD_W[e.kind]) {
+      addHighway(L, pts, hw, e.kind)
+      continue
     }
+    if (e.lane) addLane(L, pts, half, e.lane)
+    if (!e.bridge && tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
     addDashes(L.dashes, pts, half + 5.5)
-    if (!e.bridge) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
+    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
   }
-  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
+  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
   for (const b of Object.values(doc.blocks)) if (TL[b.era]) for (const n of b.n) nodeEra[n] ||= b.era
@@ -186,6 +196,7 @@ export function buildLayout(doc) {
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
+    else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
@@ -391,7 +402,7 @@ function spans(pts, d0, d1) {
 const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
 
 // Calles y vías sueltas siguen el relieve (lomas y bajadas) en vez de ir en línea recta
-function followTerrain(pts, terrain) {
+function followTerrain(pts, terrain, lvA = 0, lvB = 0) {
   if (!terrain) return pts
   const out = []
   for (let i = 0; i < pts.length - 1; i++) {
@@ -416,6 +427,8 @@ function followTerrain(pts, terrain) {
     for (const o of [-6, -3, 0, 3, 6]) h = Math.max(h, heightAt(terrain, p.x + nx * o, p.z + nz * o))
     return h
   })
+  // Bajo nivel / elevada: el nivel se reparte a lo largo (eso arma la rampa)
+  for (let i = 1; i < raw.length - 1; i++) raw[i] += lvA + (lvB - lvA) * (i / (raw.length - 1))
   raw[0] = pts[0].y
   raw[raw.length - 1] = pts[pts.length - 1].y
   // Suavizado para que no salte; nunca queda debajo del pasto
@@ -427,7 +440,123 @@ function followTerrain(pts, terrain) {
   })
   sm[0] = raw[0]
   sm[sm.length - 1] = raw[raw.length - 1]
+  if (lvA || lvB) return out.map((p, i) => ({ ...p, y: sm[i] }))
   return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + (i && i < out.length - 1 ? 0.25 : 0) }))
+}
+
+// ---------- Niveles: trinchera, viaducto y autopistas ----------
+const ROAD_W = { autopista: 27, autovia: 21 }
+const CONCRETE_W = '#a9a59c'
+
+// Recorre la calle: donde va bajo tierra abre la trinchera (muros + hueco en el terreno);
+// donde va en el aire pone pilares y barandas. Devuelve true si algún tramo quedó elevado.
+function levelWork(L, pts, hw, terrain) {
+  if (!terrain) return false
+  let up = false
+  let acc = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const l = len(a, b)
+    if (l < 0.01) continue
+    const tx = (b.x - a.x) / l
+    const tz = (b.z - a.z) / l
+    const ry = Math.atan2(tx, tz)
+    const n = Math.max(1, Math.ceil(l / 6))
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n
+      const t1 = (k + 1) / n
+      const mx = a.x + (b.x - a.x) * (t0 + t1) / 2
+      const mz = a.z + (b.z - a.z) * (t0 + t1) / 2
+      const my = a.y + (b.y - a.y) * (t0 + t1) / 2
+      const sl = l / n
+      const g = Math.max(WATER_Y, heightAt(terrain, mx, mz))
+      if (my < g - 0.4) {
+        // Trinchera: hueco en el terreno y muros de contención con baranda arriba
+        L.cuts.push({ x: mx, z: mz, w: hw * 2 + 1.6, d: sl + 0.6, ry })
+        for (const sd of [-1, 1]) {
+          const ox = tz * (hw + 0.5) * sd
+          const oz = -tx * (hw + 0.5) * sd
+          L.boxes.push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
+          L.boxes.push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
+        }
+      } else if (my > g + 2.2) {
+        up = true
+        for (const sd of [-1, 1]) {
+          const ox = tz * (hw + 0.15) * sd
+          const oz = -tx * (hw + 0.15) * sd
+          L.boxes.push({ x: mx + ox, y: my - 1.2, z: mz + oz, w: 0.4, d: sl + 0.05, h: 2.2, ry, color: CONCRETE_W, keep: true })
+        }
+        // Pilares cada ~24 m
+        if (Math.floor((acc + sl * (k + 0.5)) / 24) !== Math.floor((acc + sl * (k - 0.5)) / 24)) {
+          const ph = my - 1.2 - g
+          L.boxes.push({ x: mx, y: g, z: mz, w: Math.min(hw * 1.2, 9), d: 2, h: ph, ry, color: '#b7b3aa', keep: true })
+          L.boxes.push({ x: mx, y: my - 2, z: mz, w: hw * 2 + 0.6, d: 2.4, h: 0.8, ry, color: '#a39f96', keep: true })
+        }
+      }
+    }
+    acc += l
+  }
+  return up
+}
+
+// Línea punteada corrida a un costado del eje
+function dashedAt(L, pts, off, skip, every = 9) {
+  const total = pathLen(pts)
+  for (const sp of spans(pts, skip, total - skip).out) {
+    for (let d = 0; d < sp.l; d += every) {
+      const t = d / sp.l
+      L.dashes.push({ x: sp.a.x + (sp.b.x - sp.a.x) * t + sp.rx * off, y: sp.a.y + (sp.b.y - sp.a.y) * t + 0.07, z: sp.a.z + (sp.b.z - sp.a.z) * t + sp.rz * off, ry: sp.ry })
+    }
+  }
+}
+
+// Autopista: barrera New Jersey en el medio, 3 carriles por lado, guardarraíl y columnas de luz.
+// Autovía: cantero verde con árboles, 2 carriles por lado.
+const HW = { autopista: { med: 0.9, n: 3 }, autovia: { med: 2.2, n: 2 } }
+function addHighway(L, pts, hw, kind) {
+  const H = HW[kind]
+  const total = pathLen(pts)
+  const lw = (hw - H.med - 0.8) / H.n
+  const out = spans(pts, 2, total - 2).out
+  for (const sp of out) {
+    if (kind === 'autopista') {
+      strip(L, sp, 0, 0.7, 0.04, 0.5, '#c9c5bc')
+      strip(L, sp, 0, 0.35, 0.54, 0.45, '#d6d2c9')
+    } else {
+      strip(L, sp, 0, H.med * 2, 0.04, 0.22, '#d1ccc0')
+      strip(L, sp, 0, H.med * 2 - 0.4, 0.26, 0.04, '#5f8f4a')
+    }
+    for (const sd of [-1, 1]) {
+      strip(L, sp, sd * (H.med + 0.3), 0.14, 0.045, 0.012, '#f1d25a')
+      strip(L, sp, sd * (hw - 0.6), 0.16, 0.045, 0.012, '#e6e3da')
+      strip(L, sp, sd * (hw - 0.15), 0.12, 0.55, 0.3, '#b8bec4')
+    }
+  }
+  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), 4)
+  // Luces en el medio (autopista) o árboles en el cantero (autovía)
+  let next = 10
+  let acc = 0
+  for (const sp of out) {
+    while (next < acc + sp.l) {
+      const t = (next - acc) / sp.l
+      const x = sp.a.x + (sp.b.x - sp.a.x) * t
+      const z = sp.a.z + (sp.b.z - sp.a.z) * t
+      const y = sp.a.y + (sp.b.y - sp.a.y) * t
+      if (kind === 'autopista') {
+        L.boxes.push({ x, y: y + 1, z, w: 0.25, d: 0.25, h: 10, ry: sp.ry, color: '#8a9096', keep: true })
+        for (const sd of [-1, 1]) {
+          L.boxes.push({ x: x + sp.rx * 1.6 * sd, y: y + 10.8, z: z + sp.rz * 1.6 * sd, w: 3.4, d: 0.15, h: 0.15, ry: sp.ry + Math.PI / 2, color: '#8a9096', keep: true })
+          L.lamps.push({ x: x + sp.rx * 3.2 * sd, y: y + 5.2, z: z + sp.rz * 3.2 * sd })
+        }
+        next += 45
+      } else {
+        L.trees.push({ x, y: y + 0.26, z, s: 0.6, color: pick(mulberry32(Math.round(x * 7 + z)), STREET_TREE), kind: 'redondo' })
+        next += 14
+      }
+    }
+    acc += sp.l
+  }
 }
 
 // Caja larga a lo largo de un tramo, corrida "off" hacia un costado
@@ -574,6 +703,7 @@ function addCars(L, doc, prints = []) {
   const half = doc.road / 2
   for (const r of L.roads) {
     if (r.rail) continue
+    const H = HW[r.kind]
     let h = 0
     for (const ch of r.key) h = (h * 31 + ch.charCodeAt(0)) | 0
     const rnd = mulberry32(h)
@@ -581,7 +711,8 @@ function addCars(L, doc, prints = []) {
     const acc = [0]
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
     const total = acc[acc.length - 1]
-    for (let d = half + 8; d < total - half - 8; d += range(rnd, 7, 16)) {
+    const rh = r.half || half
+    for (let d = rh + 8; d < total - rh - 8; d += range(rnd, 7, 16)) {
       if (rnd() < 0.4) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
       const a = pts[i - 1]
@@ -592,7 +723,7 @@ function addCars(L, doc, prints = []) {
       const tz = (b.z - a.z) / l
       const side = rnd() < 0.5 ? 1 : -1
       // Algunos van por el carril, otros estacionados junto al cordón
-      const off = rnd() < 0.5 ? half - 1.3 : half * 0.45
+      const off = H ? H.med + 0.8 + ((r.half - H.med - 0.8) / H.n) * (Math.floor(rnd() * H.n) + 0.5) : rnd() < 0.5 ? half - 1.3 : half * 0.45
       const x = a.x + (b.x - a.x) * t + -tz * off * side
       const z = a.z + (b.z - a.z) * t + tx * off * side
       const y = a.y + (b.y - a.y) * t + 0.05
@@ -1873,7 +2004,7 @@ function applyPlaceEra(L, mark, p, rnd) {
 }
 
 // Vereda: árboles con cantero, bancos y cestos (no en las esquinas)
-const SIDEWALK_LIFE = { casas: 1, edificios: 1, comercios: 1, colegio: 1, universidad: 1, hospital: 1, parque: 0.4, carcel: 0, industria: 0.3 }
+const SIDEWALK_LIFE = { zoologico: 0.6, casas: 1, edificios: 1, comercios: 1, colegio: 1, universidad: 1, hospital: 1, parque: 0.4, carcel: 0, industria: 0.3 }
 const STREET_TREE = ['#4f7f3a', '#5a8a3f', '#467536', '#6b9a46']
 function addSidewalkLife(L, ring, corners, y, block, rnd) {
   const C = corners.map((i) => ring[i])
@@ -2099,8 +2230,220 @@ function prison(rnd, F, L) {
   for (const [u0, u1, v0, v1] of [[0.15, 0.85, 0.735, 0.74], [0.15, 0.85, 0.94, 0.945], [0.145, 0.15, 0.74, 0.94], [0.85, 0.855, 0.74, 0.94]]) L.boxes.push({ ...F.box(u0, u1, v0, v1), h: 3.5, color: '#b0b6ba' })
 }
 
+// ---------- Aeropuerto ----------
+const AIRLINES = ['#c62828', '#1565c0', '#2e7d32', '#ef6c00', '#6a1b9a', '#00838f']
+// Avión de línea: fuselaje, alas en flecha, motores, cola y franja de color (frente = +z local)
+function plane(L, x, y, z, ry, k = 1, color = '#c62828') {
+  const T = placeFrame({ x, z, ry })
+  const B = (lx, lz, w, d, by, h, c, dr = 0) => L.boxes.push({ ...T.box(lx * k, lz * k, w * k, d * k, y + by * k, h * k, c), ry: ry + dr })
+  B(0, 0, 3.8, 30, 1.6, 3.8, '#f4f5f7')
+  B(0, 15.6, 3.0, 2.4, 2.0, 3.0, '#f4f5f7')
+  B(0, 17.2, 1.8, 1.4, 2.4, 1.8, '#f4f5f7')
+  B(0, 16.6, 3.1, 0.6, 3.8, 0.9, '#22303c')
+  B(0, -16, 2.6, 3, 2.3, 2.8, '#f4f5f7')
+  B(1.92, 0, 0.05, 24, 4.1, 0.35, '#22303c')
+  B(-1.92, 0, 0.05, 24, 4.1, 0.35, '#22303c')
+  B(1.93, 0, 0.05, 28, 2.6, 0.5, color)
+  B(-1.93, 0, 0.05, 28, 2.6, 0.5, color)
+  for (const sd of [-1, 1]) {
+    B(sd * 7, -1, 11, 4.2, 2.0, 0.45, '#e3e5e8', sd * 0.35)
+    B(sd * 13, -4.2, 5, 2.4, 2.05, 0.35, '#e3e5e8', sd * 0.5)
+    B(sd * 6.5, 1.6, 2.2, 4.2, 0.4, 2.2, '#c4c8cc')
+    B(sd * 6.5, 3.75, 2.0, 0.1, 0.5, 2.0, '#2b2f33')
+    B(sd * 3.6, -15.5, 6, 2.4, 3.4, 0.3, '#e3e5e8', sd * 0.3)
+    B(sd * 1.4, 3, 0.4, 0.4, 0, 1.6, '#3a3d40')
+  }
+  B(0, -15.6, 0.45, 4.5, 4.0, 6, color)
+  B(0, 11, 0.4, 0.4, 0, 1.6, '#3a3d40')
+}
+
+function airport(rnd, p, L, id) {
+  const T = placeFrame(p)
+  const y = p.y
+  const W = p.w || 560
+  const D = p.d || 240
+  const big = W > 400
+  const B = (lx, lz, w, d, by, h, c) => L.boxes.push(T.box(lx, lz, w, d, y + by, h, c))
+  // Pasto del predio
+  B(0, 0, W, D, 0, 0.12, '#6e9450')
+  // Pista: asfalto, eje punteado, cabeceras con "piano" y bordes
+  const rz = -D * 0.3
+  const rw = big ? 45 : 30
+  const rl = W * 0.92
+  B(0, rz, rl, rw, 0.12, 0.08, '#3a3c40')
+  for (let x = -rl / 2 + 30; x < rl / 2 - 30; x += 18) B(x, rz, 9, 0.9, 0.2, 0.02, '#f2f2f2')
+  for (const sd of [-1, 1]) {
+    B(0, rz + sd * (rw / 2 - 1), rl - 4, 0.6, 0.2, 0.02, '#f2f2f2')
+    for (let k = -4; k <= 4; k++) B(sd * (rl / 2 - 12), rz + k * (rw / 10), 16, 1.6, 0.2, 0.02, '#f2f2f2')
+    // Luces de pista
+    for (let x = -rl / 2; x <= rl / 2; x += 30) L.boxes.push({ ...T.box(x, rz + sd * (rw / 2 + 1.5), 0.5, 0.5, y + 0.12, 0.5, '#ffd54f') })
+  }
+  // Calle de rodaje y conexiones
+  const tz = rz + rw / 2 + 28
+  B(0, tz, rl * 0.85, 18, 0.12, 0.08, '#45474c')
+  for (let x = -rl * 0.4; x < rl * 0.4; x += 15) B(x, tz, 6, 0.4, 0.2, 0.02, '#f1c40f')
+  for (const x of [-rl * 0.42, 0, rl * 0.42]) B(x, (rz + tz) / 2, 18, tz - rz, 0.12, 0.08, '#45474c')
+  // Plataforma de aviones
+  const az0 = tz + 9
+  const az1 = D * 0.32
+  B(0, (az0 + az1) / 2, W * 0.62, az1 - az0, 0.12, 0.1, '#a9a7a2')
+  // Terminal de vidrio con techo ondulado
+  const tw = W * (big ? 0.5 : 0.36)
+  const termZ = az1 + 14
+  L.shops.push(T.box(0, termZ, tw, 26, y + 0.1, big ? 16 : 10, '#dfe4e8'))
+  B(0, termZ, tw + 1, 27, (big ? 16 : 10) + 0.1, 0.6, '#c9d3da')
+  for (let k = 0; k < 6; k++) B(-tw / 2 + tw * (k + 0.5) / 6, termZ, tw / 6 - 0.5, 28, (big ? 16.7 : 10.7), 0.8 + (k % 2) * 0.8, '#e9edf0')
+  B(0, termZ - 13.2, tw - 4, 0.2, 1, (big ? 13 : 8), '#7fa6bd')
+  L.signs.push({ ...T.W(0, termZ + 13.3), y: y + (big ? 12 : 7.5), ry: p.ry, w: Math.min(tw * 0.5, 40), h: 3, text: (p.name || 'AEROPUERTO').toUpperCase(), bg: '#1e3a5f', fg: '#ffffff' })
+  // Mangas hacia los aviones
+  const gates = big ? 5 : 2
+  for (let g = 0; g < gates; g++) {
+    const gx = -tw / 2 + tw * (g + 0.5) / gates
+    B(gx, termZ - 13 - 9, 3, 18, 4, 3, '#cfd4d8')
+    plane(L, T.W(gx, termZ - 13 - 18 - 17).x, y + 0.2, T.W(gx, termZ - 13 - 18 - 17).z, p.ry, big ? 1.1 : 0.85, pick(rnd, AIRLINES))
+  }
+  // Un avión despegando en la pista y otro rodando
+  const a1 = T.W(-rl * 0.25, rz)
+  plane(L, a1.x, y + 0.2, a1.z, p.ry + Math.PI / 2, big ? 1.1 : 0.85, pick(rnd, AIRLINES))
+  const a2 = T.W(rl * 0.3, tz)
+  plane(L, a2.x, y + 0.2, a2.z, p.ry - Math.PI / 2, 0.85, pick(rnd, AIRLINES))
+  // Torre de control
+  const tc = T.W(tw / 2 + 30, termZ - 6)
+  L.cyls.push({ ...tc, y: y + 0.1, r: 2.6, h: big ? 38 : 24, color: '#e2e2de' })
+  L.cyls.push({ ...tc, y: y + (big ? 38 : 24), r: 5.2, h: 4.5, color: '#3f6f8f' })
+  L.cyls.push({ ...tc, y: y + (big ? 42.5 : 28.5), r: 5.6, h: 0.8, color: '#d6d6d2' })
+  L.boxes.push({ ...tc, y: y + (big ? 43.3 : 29.3), w: 0.2, d: 0.2, h: 6, ry: p.ry, color: '#c62828' })
+  // Hangares
+  const hn = big ? 3 : 2
+  for (let k = 0; k < hn; k++) {
+    const hx = -W / 2 + 40 + k * 52
+    L.shops.push(T.box(hx, az1 - 10, 46, 40, y + 0.1, 13, '#b9bcbf'))
+    L.roofs.push(T.box(hx, az1 - 10, 47, 41, y + 13.1, 6, '#8d949b'))
+    B(hx, az1 - 30.2, 38, 0.3, 0.2, 11, '#6f767d')
+  }
+  // Estacionamiento con autos frente a la terminal
+  const pz = termZ + 13 + 20
+  B(0, pz, tw * 0.9, 34, 0.12, 0.08, '#4a4c50')
+  for (let x = -tw * 0.42; x < tw * 0.42; x += 3.2) for (const zz of [-10, 2, 10]) if (rnd() < 0.7) {
+    const q = T.W(x, pz + zz)
+    const k = rnd()
+    L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+  }
+  addPlaceMeta(L, id, p, T, W, D, 30)
+}
+
+// ---------- Zoológico ----------
+function animal(L, kind, x, y, z, ry, rnd) {
+  const T = placeFrame({ x, z, ry })
+  const B = (lx, lz, w, d, by, h, c) => L.boxes.push(T.box(lx, lz, w, d, y + by, h, c))
+  const legs = (w, d, h, c, t = 0.25) => {
+    for (const lx of [-w / 2 + t, w / 2 - t]) for (const lz of [-d / 2 + t, d / 2 - t]) B(lx, lz, t * 1.5, t * 1.5, 0, h, c)
+  }
+  if (kind === 'elefante') {
+    const g = '#8e8f94'
+    legs(2.2, 3.4, 1.5, g, 0.35)
+    B(0, 0, 2.3, 3.6, 1.3, 2.1, g)
+    B(0, 2.1, 1.5, 1.3, 2.0, 1.5, g)
+    B(0, 2.85, 0.38, 0.38, 0.6, 1.8, '#7f8085')
+    for (const sd of [-1, 1]) {
+      B(sd * 0.95, 1.8, 0.15, 1.2, 1.9, 1.4, '#7f8085')
+      B(sd * 0.45, 2.75, 0.14, 0.9, 1.9, 0.14, '#f3efe3')
+    }
+    B(0, -1.9, 0.12, 0.3, 1.4, 1.2, g)
+  } else if (kind === 'jirafa') {
+    const c = '#d9a441'
+    legs(1.0, 2.1, 2.3, c, 0.14)
+    B(0, 0, 1.05, 2.2, 2.2, 1.1, c)
+    B(0, 0.9, 0.42, 0.42, 3.0, 2.8, c)
+    B(0, 1.15, 0.45, 0.95, 5.7, 0.5, c)
+    B(0, 1.0, 0.1, 0.1, 6.2, 0.35, '#5a3a1e')
+    for (let k = 0; k < 6; k++) B(k % 2 ? 0.53 : -0.53, -0.8 + k * 0.32, 0.03, 0.28, 2.4 + (k % 3) * 0.25, 0.28, '#7a4a22')
+  } else if (kind === 'cebra') {
+    legs(0.8, 1.9, 0.95, '#f2f2f2', 0.12)
+    B(0, 0, 0.82, 1.9, 0.9, 0.85, '#f2f2f2')
+    for (let k = 0; k < 5; k++) B(0, -0.75 + k * 0.38, 0.86, 0.12, 0.88, 0.89, '#1b1b1b')
+    B(0, 0.95, 0.32, 0.42, 1.25, 0.75, '#f2f2f2')
+    B(0, 1.2, 0.34, 0.7, 1.75, 0.38, '#f2f2f2')
+    B(0, 1.0, 0.08, 0.5, 1.95, 0.2, '#1b1b1b')
+  } else if (kind === 'leon') {
+    const c = '#c8964a'
+    legs(0.9, 1.9, 0.75, c, 0.13)
+    B(0, 0, 0.9, 1.9, 0.7, 0.85, c)
+    B(0, 1.05, 1.05, 0.75, 0.75, 1.05, '#7a4a22')
+    B(0, 1.5, 0.5, 0.3, 0.95, 0.5, c)
+    B(0, -1.15, 0.12, 0.6, 1.1, 0.12, c)
+  } else if (kind === 'pinguino') {
+    B(0, 0, 0.42, 0.36, 0, 0.72, '#1d1f22')
+    B(0, 0.17, 0.3, 0.06, 0.08, 0.52, '#f4f4f4')
+    B(0, 0.22, 0.08, 0.12, 0.6, 0.06, '#f39c12')
+  } else if (kind === 'oso') {
+    const c = '#5a3d2b'
+    legs(1.1, 2.0, 0.8, c, 0.18)
+    B(0, 0, 1.2, 2.1, 0.75, 1.2, c)
+    B(0, 1.25, 0.8, 0.8, 1.15, 0.75, c)
+    B(0, 1.7, 0.35, 0.3, 1.25, 0.3, '#3a281c')
+  }
+}
+
+function zoo(rnd, F, L) {
+  const y = F.y
+  L.boxes.push({ ...F.box(0, 1, 0, 1), h: 0.08, color: '#6b9a4e' })
+  // Caminos
+  L.boxes.push({ ...F.box(0.46, 0.54, 0, 1), y: y + 0.08, h: 0.06, color: '#d8c9a3' })
+  L.boxes.push({ ...F.box(0, 1, 0.46, 0.54), y: y + 0.08, h: 0.06, color: '#d8c9a3' })
+  // Cerco de madera alrededor
+  const t = 0.6 / Math.min(F.lenU, F.lenV)
+  for (const [u0, u1, v0, v1] of [[0, 0.42, 0, t], [0.58, 1, 0, t], [0, 1, 1 - t, 1], [0, t, 0, 1], [1 - t, 1, 0, 1]]) L.boxes.push({ ...F.box(u0, u1, v0, v1), y: y + 0.08, h: 1.8, color: '#6a5039' })
+  // Portal de entrada con cartel
+  for (const u of [0.42, 0.58]) {
+    const b = F.box(u - 0.015, u + 0.015, 0, 0.04)
+    L.boxes.push({ ...b, w: 1.2, d: 1.2, h: 6, color: '#7a5a3e' })
+  }
+  const g = F.box(0.42, 0.58, 0, 0.04)
+  L.boxes.push({ ...g, y: y + 5.4, d: 1.2, h: 1.4, color: '#7a5a3e' })
+  L.roofs.push({ ...g, y: y + 6.8, w: g.w + 2, d: 3, h: 2.2, color: '#3f6f3a' })
+  const gp = F.P(0.5, 0)
+  L.signs.push({ x: gp.x, y: y + 5.6, z: gp.z, ry: g.ry + Math.PI / 2, w: Math.min(g.w * 0.9, 12), h: 1.2, text: 'ZOOLÓGICO', bg: '#2e5d34', fg: '#fff3c4' })
+  // Recintos: sabana, elefantes, leones, pingüinos
+  const R = [
+    { u: [0.06, 0.42], v: [0.06, 0.42], ground: '#d8c27a', animals: ['jirafa', 'jirafa', 'cebra', 'cebra', 'cebra', 'cebra'] },
+    { u: [0.58, 0.94], v: [0.06, 0.42], ground: '#a99a82', animals: ['elefante', 'elefante', 'elefante'], pond: true },
+    { u: [0.06, 0.42], v: [0.58, 0.94], ground: '#c9a86a', animals: ['leon', 'leon', 'leon', 'oso'], rocks: true },
+    { u: [0.58, 0.94], v: [0.58, 0.94], ground: '#dfe8ee', animals: Array(12).fill('pinguino'), pool: true },
+  ]
+  for (const r of R) {
+    const b = F.box(r.u[0], r.u[1], r.v[0], r.v[1])
+    L.boxes.push({ ...b, y: y + 0.08, h: 0.1, color: r.ground })
+    const tu = 0.25 / F.lenU
+    const tv = 0.25 / F.lenV
+    for (const [u0, u1, v0, v1] of [[r.u[0], r.u[1], r.v[0], r.v[0] + tv], [r.u[0], r.u[1], r.v[1] - tv, r.v[1]], [r.u[0], r.u[0] + tu, r.v[0], r.v[1]], [r.u[1] - tu, r.u[1], r.v[0], r.v[1]]])
+      L.boxes.push({ ...F.box(u0, u1, v0, v1), y: y + 0.08, h: 1.3, color: '#5f6b5a' })
+    const mu = (r.u[0] + r.u[1]) / 2
+    const mv = (r.v[0] + r.v[1]) / 2
+    if (r.pond || r.pool) L.boxes.push({ ...F.box(mu - 0.08, mu + 0.12, mv - 0.08, mv + 0.12), y: y + 0.1, h: 0.12, color: '#4f9cc4' })
+    if (r.pool) L.boxes.push({ ...F.box(mu - 0.02, mu + 0.06, mv - 0.02, mv + 0.06), y: y + 0.1, h: 0.5, color: '#f4f6f8' })
+    if (r.rocks) for (let k = 0; k < 4; k++) {
+      const q = F.P(range(rnd, r.u[0] + 0.05, r.u[1] - 0.05), range(rnd, r.v[0] + 0.05, r.v[1] - 0.05))
+      L.boxes.push({ ...q, y: y + 0.1, w: range(rnd, 2, 4), d: range(rnd, 2, 4), h: range(rnd, 0.8, 2.2), ry: rnd() * 3, color: '#8d8579' })
+    }
+    for (const a of r.animals) {
+      let q
+      if (a === 'pinguino') q = F.P(range(rnd, mu - 0.01, mu + 0.05), range(rnd, mv - 0.01, mv + 0.05))
+      else q = F.P(range(rnd, r.u[0] + 0.06, r.u[1] - 0.06), range(rnd, r.v[0] + 0.06, r.v[1] - 0.06))
+      animal(L, a, q.x, y + (a === 'pinguino' ? 0.6 : 0.18), q.z, rnd() * Math.PI * 2, rnd)
+    }
+    for (let k = 0; k < 3; k++) tree(rnd, L, F.P(range(rnd, r.u[0] + 0.03, r.u[1] - 0.03), range(rnd, r.v[0] + 0.03, r.v[1] - 0.03)), y, range(rnd, 0.7, 1.1))
+  }
+  // Árboles y bancos sobre los caminos, y un kiosco en el centro
+  for (let k = 0; k < 10; k++) tree(rnd, L, F.P(range(rnd, 0.43, 0.57), range(rnd, 0.06, 0.94)), y, range(rnd, 0.6, 0.9))
+  const c = F.box(0.47, 0.53, 0.47, 0.53)
+  L.shops.push({ ...c, y: y + 0.1, w: 5, d: 5, h: 3.2, color: '#e8d7b5' })
+  L.roofs.push({ ...c, y: y + 3.3, w: 6.4, d: 6.4, h: 2, color: '#b0442f' })
+}
+
 const GENERATORS = {
   carcel: prison,
+  zoologico: zoo,
   industria(rnd, F, L, block) {
     yard(F, L)
     const v = block.variant || 'mezcla'

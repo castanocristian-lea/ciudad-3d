@@ -24,7 +24,7 @@ import {
   setUse,
   setLane,
 } from './model'
-import { ERA_PLACES, ERA_USES, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, LEVEL_Y, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -129,7 +129,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
   const blockTools = !!toolDef.use || tool === 'altura'
   const pickTools = tool === 'borrar' || tool === 'nombrar' || tool === 'cambiar'
-  const streetTool = tool === 'calle' || tool === 'puente' || tool === 'via'
+  const streetTool = tool === 'calle' || tool === 'puente' || tool === 'via' || tool === 'bajoNivel' || tool === 'elevado'
   const active = !navigating && tool !== 'mirar'
 
   // Terminar el arrastre aunque se suelte fuera de la ciudad
@@ -412,7 +412,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!chain) return setChain(pt)
       // Calles y vías con el mismo sistema: kind = calle / tranviaCalle / tranvia / tren
       const kind = tool === 'puente' ? 'puente' : variant || (tool === 'via' ? 'tranviaCalle' : 'calle')
-      const tram = kind === 'tranviaCalle' || kind === 'tranvia'
+      // Nivel: bajo tierra (trinchera), a nivel o elevada (viaducto); las rampas salen solas al conectar
+      const lv = tool === 'bajoNivel' ? LEVEL_Y.bajo : tool === 'elevado' ? LEVEL_Y.alto : tool === 'puente' ? 0 : LEVEL_Y[options.level || 'nivel']
+      const tram = (kind === 'tranviaCalle' || kind === 'tranvia') && !lv
       // Tranvía sobre calles que ya existen: se ponen rieles en esas calles (no una vía aparte)
       const path = tram ? streetPath(docRef.current, chain, pt) : null
       if (path) {
@@ -428,7 +430,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         return
       }
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
-      const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail)
+      const road = kind === 'autopista' || kind === 'autovia' ? kind : undefined
+      const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
       if (kind === 'tranviaCalle' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (r.doc !== docRef.current) {
         checkpoint()
@@ -455,7 +458,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const newId = `p${d.nextId}`
       commit(addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) }))
       // Estaciones y comisarías: pedir el nombre enseguida
-      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente'].includes(toolDef.place)) onName('place', newId)
+      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'aeropuerto'].includes(toolDef.place)) onName('place', newId)
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return

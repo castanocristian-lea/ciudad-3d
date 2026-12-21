@@ -6,6 +6,7 @@ const GREEN = ['parque', 'bosque', 'selva']
 const TRANSPORT = ['tren', 'subte', 'colectivo', 'tranvia']
 const SERVICES = ['comisaria', 'bomberos']
 const MONUMENTS = ['obelisco', 'torre', 'puerta', 'estatua', 'fuente']
+const AIR = ['aeropuerto']
 const ROADWORKS = ['senal', 'semaforo', 'luminaria', 'barrera', 'pasoNivel', 'pasoBajo']
 
 const pill = (on) => `rounded-full px-2.5 py-0.5 text-xs ${on ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`
@@ -70,7 +71,7 @@ export default function EditPanel({ doc, sel, apply }) {
   if (sel.kind === 'place') {
     const q = doc.places[sel.id]
     if (!q) return null
-    const family = [SHOPS, TRANSPORT, SERVICES, MONUMENTS, ROADWORKS, GREEN].find((f) => f.includes(q.type)) || [q.type]
+    const family = [SHOPS, TRANSPORT, SERVICES, MONUMENTS, ROADWORKS, GREEN, AIR].find((f) => f.includes(q.type)) || [q.type]
     const types = family.map((id) => ({ id, ...PLACES[id] }))
     const shop = !GREEN.includes(q.type) && !MONUMENTS.includes(q.type) && !ROADWORKS.includes(q.type)
     const pickType = (t) =>

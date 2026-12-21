@@ -4,6 +4,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 } }
 
+// Huecos en el terreno y el agua (trincheras de calles bajo nivel): máscara sobre todo el mapa
+export const CUT_N = 2048
+export const cutUniforms = {
+  uCut: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(CUT_N * CUT_N), CUT_N, CUT_N, THREE.RedFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t })() },
+  uCutOn: { value: 0 },
+}
+const CUT_GLSL = `uniform sampler2D uCut; uniform float uCutOn;`
+const CUT_TEST = (pos) => `if (uCutOn > 0.5 && texture2D(uCut, ${pos}.xz / 6000.0 + 0.5).r > 0.5) discard;`
+
 // Material con ventanas dibujadas por shader según la posición en el mundo,
 // así no se estiran aunque el edificio sea alto o ancho.
 export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit = 0.45, glass = '#2b3a4a' } = {}) {
@@ -75,6 +84,8 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
 // Textura procedural según la posición en el mundo (pasto, vereda, asfalto, tierra)
 function withGround(mat, kind) {
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCut = cutUniforms.uCut
+    shader.uniforms.uCutOn = cutUniforms.uCutOn
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
       .replace(
@@ -91,6 +102,7 @@ function withGround(mat, kind) {
         '#include <common>',
         `#include <common>
         varying vec3 vGPos;
+        ${CUT_GLSL}
         float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(gHash(i), gHash(i+vec2(1,0)), f.x), mix(gHash(i+vec2(0,1)), gHash(i+vec2(1,1)), f.x), f.y); }`,
@@ -99,6 +111,7 @@ function withGround(mat, kind) {
         '#include <color_fragment>',
         `#include <color_fragment>
         vec2 gq = vGPos.xz;
+        ${kind === 'terrain' ? CUT_TEST('vGPos') : ''}
         ${
           kind === 'grass'
             ? `float gn = gNoise(gq * 0.08) * 0.6 + gNoise(gq * 0.5) * 0.3 + gNoise(gq * 3.0) * 0.1;
@@ -130,8 +143,14 @@ function waterMat(opts) {
   const m = new THREE.MeshPhysicalMaterial(opts)
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uSky = waterUniforms.uSky
+    shader.uniforms.uCut = cutUniforms.uCut
+    shader.uniforms.uCutOn = cutUniforms.uCutOn
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSky;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSky;\nvarying vec3 vWPos;\n' + CUT_GLSL)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + CUT_TEST('vWPos'))
       .replace(
         '#include <opaque_fragment>',
         `float wFr = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);

@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, carGeos, materials, geometries, withGround } from './materials'
+import { CAR_KIND_LIST, CUT_N, carGeos, cutUniforms, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt } from './model'
 
@@ -329,15 +329,47 @@ export function Water({ terrain, rev }) {
 
 // ---------- Calles ----------
 // Calles comunes, vías de tren (balasto) y de tranvía (sobre pasto)
-function RoadSets({ roads, road }) {
+// Pinta en la máscara los huecos de las trincheras (terreno y agua no se dibujan ahí)
+function useCuts(cuts) {
+  useLayoutEffect(() => {
+    const tex = cutUniforms.uCut.value
+    const data = tex.image.data
+    data.fill(0)
+    const k = CUT_N / WORLD
+    for (const c of cuts || []) {
+      const co = Math.cos(c.ry)
+      const si = Math.sin(c.ry)
+      const r = Math.hypot(c.w, c.d) / 2
+      const x0 = Math.max(0, Math.floor((c.x - r + WORLD / 2) * k))
+      const x1 = Math.min(CUT_N - 1, Math.ceil((c.x + r + WORLD / 2) * k))
+      const z0 = Math.max(0, Math.floor((c.z - r + WORLD / 2) * k))
+      const z1 = Math.min(CUT_N - 1, Math.ceil((c.z + r + WORLD / 2) * k))
+      for (let iz = z0; iz <= z1; iz++)
+        for (let ix = x0; ix <= x1; ix++) {
+          const dx = (ix + 0.5) / k - WORLD / 2 - c.x
+          const dz = (iz + 0.5) / k - WORLD / 2 - c.z
+          if (Math.abs(dx * co - dz * si) < c.w / 2 && Math.abs(dx * si + dz * co) < c.d / 2) data[iz * CUT_N + ix] = 255
+        }
+    }
+    tex.needsUpdate = true
+    cutUniforms.uCutOn.value = cuts?.length ? 1 : 0
+  }, [cuts])
+}
+
+function RoadSets({ roads, road, cuts }) {
+  useCuts(cuts)
   const sets = useMemo(() => ({
-    calles: roads.filter((r) => !r.rail),
+    calles: roads.filter((r) => !r.rail && !r.kind),
+    autopista: roads.filter((r) => r.kind === 'autopista'),
+    autovia: roads.filter((r) => r.kind === 'autovia'),
     tren: roads.filter((r) => r.rail === 'tren'),
     tranvia: roads.filter((r) => r.rail === 'tranvia'),
   }), [roads])
   return (
     <>
       <Roads roads={sets.calles} width={road} />
+      {sets.autopista.length > 0 && <Roads roads={sets.autopista} width={27} />}
+      {sets.autovia.length > 0 && <Roads roads={sets.autovia} width={21} />}
       {sets.tren.length > 0 && <Roads roads={sets.tren} width={10.5} material={materials.ballast} />}
       {sets.tranvia.length > 0 && <Roads roads={sets.tranvia} width={7} material={materials.tramBed} lift={0.01} />}
     </>
@@ -536,7 +568,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       {showNames && layout.labels.map((l) => (
         <Label key={l.id} l={l} />
       ))}
-      <RoadSets roads={layout.roads} road={road} />
+      <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
       <Instanced items={layout.discs} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Instanced items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} />
       {layout.slabs.map((s) => (

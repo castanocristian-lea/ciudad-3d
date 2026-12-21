@@ -143,7 +143,7 @@ export function deriveEdges(doc) {
   for (const [key, s] of Object.entries(doc.streets || {})) {
     const e = edges.get(key)
     if (e) e.bridge = s.bridge || e.bridge
-    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail })
+    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind })
   }
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)
@@ -153,9 +153,14 @@ export function deriveEdges(doc) {
 }
 
 // Puntos a lo largo de una calle, de la esquina a a la b
+// Altura real de una esquina: terreno + nivel (bajo nivel negativo, elevada positivo)
+export const nodeY = (n) => n.y + (n.lv || 0)
+
 export function sampleEdge(doc, a, b) {
-  const A = doc.nodes[a]
-  const B = doc.nodes[b]
+  const A0 = doc.nodes[a]
+  const B0 = doc.nodes[b]
+  const A = { x: A0.x, y: nodeY(A0), z: A0.z }
+  const B = { x: B0.x, y: nodeY(B0), z: B0.z }
   const c = doc.curves[edgeKey(a, b)]
   if (!c) return [{ ...A }, { ...B }]
   const pts = []
@@ -173,8 +178,8 @@ export function sampleEdge(doc, a, b) {
 }
 
 export function edgeMidpoint(doc, a, b) {
-  const A = doc.nodes[a]
-  const B = doc.nodes[b]
+  const A = { ...doc.nodes[a], y: nodeY(doc.nodes[a]) }
+  const B = { ...doc.nodes[b], y: nodeY(doc.nodes[b]) }
   const c = doc.curves[edgeKey(a, b)]
   if (!c) return { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2, z: (A.z + B.z) / 2 }
   return { x: 0.25 * A.x + 0.5 * c.x + 0.25 * B.x, y: (A.y + B.y) / 2, z: 0.25 * A.z + 0.5 * c.z + 0.25 * B.z }
@@ -276,13 +281,13 @@ export function setUse(doc, id, use, variant = null, era) {
 
 // ---------- Calles sueltas y puentes ----------
 // p y q: { id? , x, z }. Devuelve la ciudad nueva y la esquina donde terminó (para seguir la calle)
-export function addStreet(doc, p, q, bridge, rail) {
+export function addStreet(doc, p, q, bridge, rail, extra = {}) {
   const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets } }
   const node = (pt) => {
     let id = pt.id && next.nodes[pt.id] ? pt.id : nearestNode(next.nodes, pt.x, pt.z, 8)
     if (!id) {
       id = `n${next.nextId++}`
-      next.nodes[id] = { x: pt.x, y: Math.max(0, heightAt(doc.terrain, pt.x, pt.z)), z: pt.z }
+      next.nodes[id] = { x: pt.x, y: Math.max(0, heightAt(doc.terrain, pt.x, pt.z)), z: pt.z, ...(extra.lv ? { lv: extra.lv } : {}) }
     }
     return id
   }
@@ -292,7 +297,7 @@ export function addStreet(doc, p, q, bridge, rail) {
   const B = next.nodes[b]
   if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
   const key = edgeKey(a, b)
-  next.streets[key] = rail ? { a, b, bridge: bridge || false, rail } : { a, b, bridge: bridge || false }
+  next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}) }
   return { doc: next, end: b, key }
 }
 

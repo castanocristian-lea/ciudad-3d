@@ -36,6 +36,8 @@ const EXTRA = {
   universidad: 'facultad',
   carcel: 'prision penal',
   industria: 'fabrica',
+  zoologico: 'zoo animales jirafa elefante leon',
+  aeropuerto: 'avion aviones vuelos pista',
 }
 
 export const norm = (s) =>
