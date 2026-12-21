@@ -11,6 +11,7 @@ import { fromSeed } from './city/fromSeed'
 import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
 import Toolbar from './Toolbar'
+import EditPanel from './EditPanel'
 import {
   createCity,
   deleteCity,
@@ -52,6 +53,8 @@ export default function App() {
   const [night, setNight] = useState(false)
   const [tool, setTool] = useState('mirar')
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS })
+  const [picked, setPicked] = useState(null) // lo elegido con Cambiar
+  const [menuOpen, setMenuOpen] = useState(true)
   const [naming, setNaming] = useState(null) // { kind, id, title, value }
   const [shift, setShift] = useState(false)
   const [space, setSpace] = useState(false)
@@ -200,6 +203,7 @@ export default function App() {
             hoverId={hoverId}
             setHoverId={setHoverId}
             onName={askName}
+            onPick={setPicked}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water />
@@ -259,7 +263,16 @@ export default function App() {
       )}
 
       {/* Menú lateral: la ciudad arriba y las herramientas abajo */}
-      <div className="pointer-events-none absolute inset-y-0 left-0 flex p-3">
+      {!menuOpen && (
+        <button
+          onClick={() => setMenuOpen(true)}
+          title="Mostrar el menú"
+          className="absolute left-3 top-3 flex items-center gap-2 rounded-xl bg-black/55 px-3 py-2 text-sm text-white shadow-xl backdrop-blur hover:bg-black/70"
+        >
+          ☰ <span className="font-semibold">{current?.name}</span>
+        </button>
+      )}
+      <div className={`pointer-events-none absolute inset-y-0 left-0 flex p-3 ${menuOpen ? '' : 'hidden'}`}>
         <div className="pointer-events-auto flex max-h-full w-72 flex-col overflow-hidden rounded-2xl bg-black/55 text-white shadow-xl backdrop-blur">
           <CityPanel
             cities={cities}
@@ -270,16 +283,32 @@ export default function App() {
             onRename={rename}
             onDelete={remove}
             onToggleNight={() => setNight((n) => !n)}
+            onCollapse={() => setMenuOpen(false)}
           />
           <Toolbar
             tool={tool}
-            setTool={setTool}
+            setTool={(t) => {
+              setTool(t)
+              setPicked(null)
+            }}
             options={options}
             setOptions={setOptions}
             canUndo={history.current.past.length > 0}
             canRedo={history.current.future.length > 0}
             onUndo={undo}
             onRedo={redo}
+            extra={
+              doc && (
+                <EditPanel
+                  doc={doc}
+                  sel={picked}
+                  apply={(fn) => {
+                    checkpoint()
+                    setDoc(fn(doc))
+                  }}
+                />
+              )
+            }
           />
         </div>
       </div>

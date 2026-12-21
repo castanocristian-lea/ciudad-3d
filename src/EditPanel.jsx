@@ -1,0 +1,91 @@
+import { DEFAULT_VARIANTS, PLACES, USES, VARIANTS, placeSize } from './city/constants'
+import { setBridgeStyle, setUse, updatePlace } from './city/model'
+
+const SHOPS = ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia']
+const GREEN = ['parque', 'bosque', 'selva']
+
+const pill = (on) => `rounded-full px-2.5 py-0.5 text-xs ${on ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`
+
+function Chips({ items, value, onPick }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {items.map((it) => (
+        <button key={it.id} className={pill(it.id === value)} onClick={() => onPick(it.id)}>
+          {it.icon ? `${it.icon} ` : ''}
+          {it.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// Cambia de lugar un local manteniendo su frente sobre la vereda
+function resizePlace(q, type, variant) {
+  const size = placeSize(type, variant)
+  const w = Math.min(size.w, q.maxW ?? size.w)
+  const d = Math.min(size.d, q.maxD ?? size.d)
+  const oldD = q.d ?? PLACES[q.type].d
+  const fx = Math.sin(q.ry)
+  const fz = Math.cos(q.ry)
+  const k = (oldD - d) / 2
+  return { type, variant, w, d, h: size.h, x: q.x + fx * k, z: q.z + fz * k }
+}
+
+// Panel de "Cambiar": muestra los estilos posibles de lo que se eligió
+export default function EditPanel({ doc, sel, apply }) {
+  if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Todavía no elegiste nada.</p>
+  const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
+
+  if (sel.kind === 'block') {
+    const b = doc.blocks[sel.id]
+    if (!b) return null
+    const uses = Object.entries(USES).map(([id, u]) => ({ id, ...u }))
+    return (
+      <div className="px-1">
+        <div className={label}>Manzana</div>
+        <Chips items={uses} value={b.use || 'vacio'} onPick={(u) => apply((d) => setUse(d, sel.id, u, DEFAULT_VARIANTS[u] ?? null))} />
+        {VARIANTS[b.use] && (
+          <>
+            <div className={label}>Estilo</div>
+            <Chips items={VARIANTS[b.use]} value={b.variant || DEFAULT_VARIANTS[b.use]} onPick={(v) => apply((d) => setUse(d, sel.id, b.use, v))} />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  if (sel.kind === 'place') {
+    const q = doc.places[sel.id]
+    if (!q) return null
+    const family = SHOPS.includes(q.type) ? SHOPS : GREEN
+    const types = family.map((id) => ({ id, ...PLACES[id] }))
+    const shop = SHOPS.includes(q.type)
+    const pickType = (t) =>
+      apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null) : { type: t }))
+    return (
+      <div className="px-1">
+        <div className={label}>Tipo</div>
+        <Chips items={types} value={q.type} onPick={pickType} />
+        {VARIANTS[q.type] && (
+          <>
+            <div className={label}>{q.type === 'restaurante' ? 'Cocina' : 'Tamaño'}</div>
+            <Chips
+              items={VARIANTS[q.type]}
+              value={q.variant || DEFAULT_VARIANTS[q.type]}
+              onPick={(v) => apply((d) => updatePlace(d, sel.id, resizePlace(q, q.type, v)))}
+            />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  const st = doc.streets?.[sel.id]
+  if (!st) return null
+  return (
+    <div className="px-1">
+      <div className={label}>Puente</div>
+      <Chips items={VARIANTS.puente} value={st.bridge === true ? 'arco' : st.bridge} onPick={(v) => apply((d) => setBridgeStyle(d, sel.id, v))} />
+    </div>
+  )
+}

@@ -142,8 +142,8 @@ export function deriveEdges(doc) {
   }
   for (const [key, s] of Object.entries(doc.streets || {})) {
     const e = edges.get(key)
-    if (e) e.bridge = e.bridge || !!s.bridge
-    else edges.set(key, { key, a: s.a, b: s.b, bridge: !!s.bridge })
+    if (e) e.bridge = s.bridge || e.bridge
+    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false })
   }
   return edges
 }
@@ -282,7 +282,7 @@ export function addStreet(doc, p, q, bridge) {
   const A = next.nodes[a]
   const B = next.nodes[b]
   if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
-  next.streets[edgeKey(a, b)] = { a, b, bridge: !!bridge }
+  next.streets[edgeKey(a, b)] = { a, b, bridge: bridge || false }
   return { doc: next, end: b }
 }
 
@@ -310,6 +310,19 @@ export function deleteArea(doc, { x0, x1, z0, z1 }) {
     if (touches([p], r)) delete next.places[id], n++
   }
   return n ? prune(next) : doc
+}
+
+// Cambiar el estilo de un puente
+export function setBridgeStyle(doc, key, style) {
+  const st = doc.streets?.[key]
+  if (!st?.bridge) return doc
+  return { ...doc, streets: { ...doc.streets, [key]: { ...st, bridge: style } } }
+}
+
+// Cambiar datos de un lugar (tipo, estilo, tamaño)
+export function updatePlace(doc, id, patch) {
+  if (!doc.places?.[id]) return doc
+  return { ...doc, places: { ...doc.places, [id]: { ...doc.places[id], ...patch } } }
 }
 
 // ---------- Lugares sueltos (locales, plazas) ----------

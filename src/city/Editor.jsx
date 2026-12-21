@@ -71,7 +71,7 @@ function rectsOverlap(a, b) {
 const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.faceEdge?.[e.faceIndex] : null)
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -90,7 +90,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const freeArea = !!PLACES[toolDef.place]?.free
   const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
   const blockTools = !!toolDef.use || tool === 'altura'
-  const pickTools = tool === 'borrar' || tool === 'nombrar'
+  const pickTools = tool === 'borrar' || tool === 'nombrar' || tool === 'cambiar'
   const streetTool = tool === 'calle' || tool === 'puente'
   const active = !navigating && tool !== 'mirar'
 
@@ -222,6 +222,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const sAl = Math.max(m + w / 2, Math.min(best.L - m - w / 2, along))
       const off = m + dd / 2
       return {
+        maxW: Math.max(3, best.L - 2 * m),
+        maxD: Math.max(3, best.depth - 2 * m),
         x: best.a.x + best.tx * sAl + best.nx * off,
         z: best.a.z + best.tz * sAl + best.nz * off,
         ry: Math.atan2(-best.nx, -best.nz),
@@ -315,7 +317,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!p) return
       const pt = snapPoint(p)
       if (!chain) return setChain(pt)
-      const r = addStreet(docRef.current, chain, pt, tool === 'puente')
+      const r = addStreet(docRef.current, chain, pt, tool === 'puente' ? variant || 'arco' : false)
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)
@@ -339,6 +341,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
       commit(addPlace(d, { type: toolDef.place, variant, ...pose }))
+    } else if (tool === 'cambiar') {
+      const key = roadKeyOf(e)
+      if (u.placeId) onPick({ kind: 'place', id: u.placeId })
+      else if (key && docRef.current.streets?.[key]?.bridge) onPick({ kind: 'street', id: key })
+      else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {
       if (u.placeId) onName('place', u.placeId)
       else if (u.blockId) onName('block', u.blockId)
@@ -370,9 +377,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (blockTools || pickTools) {
       let id = u.blockId ?? null
       if (pickTools && u.placeId) id = u.placeId
-      if (tool === 'borrar' && !id) {
+      if ((tool === 'borrar' || tool === 'cambiar') && !id) {
         const key = roadKeyOf(e)
-        if (key && docRef.current.streets?.[key]) id = `s:${key}`
+        const st = key && docRef.current.streets?.[key]
+        if (st && (tool === 'borrar' || st.bridge)) id = `s:${key}`
       }
       if (blockTools && u.placeId) id = null
       if (id !== hoverId) setHoverId(id)

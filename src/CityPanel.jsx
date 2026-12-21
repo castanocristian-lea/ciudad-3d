@@ -4,7 +4,7 @@ const btn = 'rounded-lg bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25 disabl
 const input =
   'w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400'
 
-export default function CityPanel({ cities, current, night, onCreate, onOpen, onRename, onDelete, onToggleNight }) {
+export default function CityPanel({ cities, current, night, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse }) {
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   const [mode, setMode] = useState('vacia')
@@ -54,6 +54,9 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
             }}
           >
             ✏️
+          </button>
+          <button title="Esconder el menú" className="rounded px-1 text-white/60 hover:text-white" onClick={onCollapse}>
+            ⟨⟨
           </button>
         </div>
       )}

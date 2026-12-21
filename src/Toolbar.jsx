@@ -26,7 +26,7 @@ function Slider({ label, value, min, max, onChange, unit = 'm' }) {
 }
 
 // Menú vertical: grupos que se despliegan con sus herramientas y opciones
-export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo }) {
+export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra }) {
   const current = TOOL_BY_ID[tool]
   const group = GROUPS.find((g) => g.tools.includes(tool))
   const last = useRef({})
@@ -87,6 +87,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                     </div>
                   )}
                   <p className="mt-2 px-1 text-xs text-white/75">{current?.hint}</p>
+                  {tool === 'cambiar' && extra}
                   {variants && (
                     <div className="mt-2 flex flex-wrap gap-1 px-1">
                       {variants.map((v) => (

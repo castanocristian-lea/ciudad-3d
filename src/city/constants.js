@@ -19,6 +19,8 @@ export const USES = {
   colegio: { label: 'Colegio', icon: '🏫' },
   universidad: { label: 'Universidad', icon: '🎓' },
   hospital: { label: 'Hospital', icon: '🏥' },
+  industria: { label: 'Industria', icon: '🏭' },
+  parqueIndustrial: { label: 'Parque industrial', icon: '🏗️' },
 }
 
 // Lugares sueltos: se ponen con un clic, mirando a la calle más cercana.
@@ -57,6 +59,19 @@ export const VARIANTS = {
     { id: 'galeria', label: 'Shopping' },
     { id: 'mercado', label: 'Mercado' },
   ],
+  industria: [
+    { id: 'mezcla', label: 'Mezcla' },
+    { id: 'fabricas', label: 'Fábricas con chimenea' },
+    { id: 'galpones', label: 'Galpones y camiones' },
+    { id: 'tanques', label: 'Tanques y cañerías' },
+  ],
+  puente: [
+    { id: 'arco', label: 'En arco' },
+    { id: 'plano', label: 'Recto (viga)' },
+    { id: 'colgante', label: 'Colgante' },
+    { id: 'atirantado', label: 'Atirantado' },
+    { id: 'piedra', label: 'De piedra (estilo Praga)' },
+  ],
   supermercado: [
     { id: 'mini', label: 'Minimercado', w: 12, d: 14, h: 4.5 },
     { id: 'super', label: 'Súper', w: 26, d: 32, h: 6.5 },
@@ -78,7 +93,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco' }
 
 // Medida de un local según el tamaño elegido (si tiene tamaños)
 export function placeSize(type, variant) {
@@ -112,9 +127,9 @@ export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para girar · clic derecho para moverte · rueda para acercar' },
   { id: 'manzanas', icon: '▦', label: 'Manzanas', hint: 'Arrastrá sobre el terreno para crear muchas manzanas de una vez' },
   { id: 'calle', icon: '🛣️', label: 'Calle', hint: 'Clic donde empieza y clic donde termina · con Shift apretado seguís la calle desde ahí · Esc cancela' },
-  { id: 'puente', icon: '🌉', label: 'Puente', hint: 'Clic en una orilla y clic en la otra · Esc cancela' },
+  { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
   { id: 'calles', icon: '〰️', label: 'Esquinas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
-  ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'vacio'].map(useTool),
+  ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'industria', 'parqueIndustrial', 'vacio'].map(useTool),
   placeTool('mala', 'Elegí el tamaño y hacé clic en una manzana: se acomoda mirando a la calle y nunca se sale de la manzana'),
   placeTool('restaurante', 'Elegí el tipo y hacé clic en una manzana (si cae sobre otro local, lo reemplaza)'),
   placeTool('supermercado', 'Elegí el tamaño, de minimercado a hipermercado, y hacé clic en una manzana (se achica si no entra)'),
@@ -126,6 +141,7 @@ export const TOOLS = [
   { id: 'agua', icon: '💧', label: 'Agua', hint: 'Pintá ríos, lagos o mar. Con Shift (⇧) lo volvés a tierra' },
   { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
+  { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una manzana o en un lugar para ponerle nombre (por ejemplo, una universidad)' },
   { id: 'borrar', icon: '🗑', label: 'Uno por uno', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
   { id: 'borrarZona', icon: '⬚', label: 'Zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
@@ -141,6 +157,8 @@ export const GROUPS = [
   { id: 'lugares', icon: '📍', label: 'Locales', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia'] },
   { id: 'verde', icon: '🌳', label: 'Verde', tools: ['parque', 'parqueLibre', 'bosque', 'selva'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', tools: ['agua', 'montana', 'altura'] },
+  { id: 'industria', icon: '🏭', label: 'Industria', tools: ['industria', 'parqueIndustrial'] },
+  { id: 'cambiar', icon: '🔄', label: 'Cambiar', tools: ['cambiar'] },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', tools: ['nombrar'] },
   { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar', 'borrarZona'] },
 ]

@@ -99,6 +99,7 @@ export function buildLayout(doc) {
     lamps: [],
     dashes: [],
     discs: [],
+    cyls: [],
     roads: [],
     signs: [],
     hits: [],
@@ -109,7 +110,7 @@ export function buildLayout(doc) {
   // Calles (de manzanas y sueltas) y puentes
   for (const e of deriveEdges(doc).values()) {
     let pts = sampleEdge(doc, e.a, e.b)
-    if (e.bridge) pts = bridgeProfile(pts, L, half)
+    if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge })
     addDashes(L.dashes, pts, half + 1.5)
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
@@ -161,7 +162,7 @@ export function buildLayout(doc) {
   return L
 }
 
-const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes']
+const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes', 'cyls']
 
 // ---------- Puentes y calles sueltas ----------
 function densify(pts, step) {
@@ -178,20 +179,140 @@ function densify(pts, step) {
   return out
 }
 
-function bridgeProfile(pts, L, half) {
-  const p = densify(pts, 4)
+// Barra entre dos puntos (cables, tensores), armada con cajitas
+function rod(L, a, b, t, color) {
+  const dx = b.x - a.x
+  const dz = b.z - a.z
+  const dy = b.y - a.y
+  const hl = Math.hypot(dx, dz)
+  if (hl < 0.05) {
+    L.boxes.push({ x: a.x, y: Math.min(a.y, b.y), z: a.z, w: t, d: t, h: Math.abs(dy), ry: 0, color })
+    return
+  }
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(dy) / (t * 2), hl / 3)))
+  const ry = Math.atan2(dx, dz)
+  for (let k = 0; k < n; k++) {
+    const y0 = a.y + (dy * k) / n
+    const y1 = a.y + (dy * (k + 1)) / n
+    L.boxes.push({ x: a.x + (dx * (k + 0.5)) / n, y: Math.min(y0, y1) - t / 2, z: a.z + (dz * (k + 0.5)) / n, w: t, d: hl / n + t * 0.5, h: Math.abs(y1 - y0) + t, ry, color })
+  }
+}
+
+const BRIDGE = {
+  arco: { rise: (T) => Math.min(12, Math.max(3, T * 0.07)), pier: 22, pierW: 2.2, color: '#9a958c', rail: '#d9d4c7' },
+  plano: { rise: (T) => Math.min(1.5, T * 0.02), pier: 14, pierW: 1.6, color: '#a9a9a9', rail: '#c8c8c8' },
+  colgante: { rise: (T) => Math.min(3, T * 0.025), pier: 0, color: '#b03a2e', rail: '#b03a2e' },
+  atirantado: { rise: (T) => Math.min(3, T * 0.025), pier: 0, color: '#e9e9e9', rail: '#d0d0d0' },
+  piedra: { rise: (T) => Math.min(6, Math.max(2, T * 0.05)), pier: 18, pierW: 3.5, color: '#9c8f78', rail: '#a89a80' },
+}
+
+function bridgeProfile(pts, L, half, style) {
+  const S = BRIDGE[style] || BRIDGE.arco
+  const p = densify(pts, 3)
   const acc = [0]
   for (let i = 1; i < p.length; i++) acc.push(acc[i - 1] + len(p[i - 1], p[i]))
   const total = acc[acc.length - 1] || 1
-  const rise = Math.min(12, Math.max(3, total * 0.07))
+  const rise = S.rise(total)
   const out = p.map((q, i) => ({ ...q, y: q.y + rise * Math.sin((Math.PI * acc[i]) / total) }))
-  // Pilares
-  for (let d = 16; d < total - 10; d += 22) {
-    const i = acc.findIndex((a) => a >= d)
-    const q = out[i]
-    L.boxes.push({ x: q.x, y: -14, z: q.z, w: 2.2, d: 2.2, h: q.y - 1.2 + 14, ry: 0, color: '#9a958c' })
+  // Punto, dirección y normal a una distancia d del inicio
+  const at = (d) => {
+    const i = Math.max(1, acc.findIndex((a) => a >= d))
+    const a = out[i - 1]
+    const b = out[i]
+    const l = len(a, b) || 1
+    const t = Math.min(1, Math.max(0, (d - acc[i - 1]) / l))
+    const tx = (b.x - a.x) / l
+    const tz = (b.z - a.z) / l
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, tx, tz, nx: -tz, nz: tx, ry: Math.atan2(tx, tz) }
+  }
+  const side = (q, s, off, y) => ({ x: q.x + q.nx * off * s, y, z: q.z + q.nz * off * s })
+
+  if (S.pier) {
+    for (let d = S.pier * 0.7; d < total - 8; d += S.pier) {
+      const q = at(d)
+      const w = style === 'piedra' ? half * 2 + 1.5 : S.pierW
+      L.boxes.push({ x: q.x, y: -14, z: q.z, w, d: S.pierW, h: q.y - 1.2 + 14, ry: q.ry, color: S.color })
+    }
+  }
+  if (style === 'plano') {
+    // Viga debajo de la calzada
+    for (let i = 0; i < out.length - 1; i++) {
+      const q = at((acc[i] + acc[i + 1]) / 2)
+      L.boxes.push({ x: q.x, y: q.y - 2.4, z: q.z, w: half * 1.6, d: acc[i + 1] - acc[i] + 0.1, h: 1.3, ry: q.ry, color: '#8f8f8f' })
+    }
+  }
+  if (style === 'piedra') {
+    // Arcos: muro debajo de la calzada, más grueso junto a los pilares
+    for (let d = 1; d < total; d += 1.5) {
+      const u = ((d - S.pier * 0.7) / S.pier) % 1
+      const k = u < 0 ? u + 1 : u
+      const q = at(d)
+      const th = 1 + 5 * Math.pow(2 * Math.abs(k - 0.5), 2)
+      L.boxes.push({ x: q.x, y: q.y - 1.2 - th, z: q.z, w: half * 2 + 1, d: 1.6, h: th, ry: q.ry, color: S.color })
+    }
+    // Estatuas y torres de entrada
+    for (let d = 8; d < total - 6; d += 12) {
+      const q = at(d)
+      for (const s of [-1, 1]) L.boxes.push({ ...side(q, s, half + 0.3, q.y + 1.1), w: 0.8, d: 0.8, h: 2.6, ry: q.ry, color: '#3b3631' })
+    }
+    for (const d of [1.5, total - 1.5]) {
+      const q = at(d)
+      for (const s of [-1, 1]) L.boxes.push({ ...side(q, s, half + 1, q.y), w: 2, d: 5, h: 19, ry: q.ry, color: '#4a4038' })
+      L.boxes.push({ x: q.x, y: q.y + 7, z: q.z, w: half * 2 + 4, d: 5, h: 12, ry: q.ry, color: '#4a4038' })
+      L.roofs.push({ x: q.x, y: q.y + 19, z: q.z, w: half * 2 + 4.5, d: 5.5, h: 6, ry: q.ry, color: '#2f2a26' })
+    }
+  }
+  if (style === 'colgante') {
+    const H = Math.min(45, total * 0.22) + 10
+    const t1 = total * 0.22
+    const t2 = total * 0.78
+    const tops = {}
+    for (const d of [t1, t2]) {
+      const q = at(d)
+      for (const s of [-1, 1]) {
+        L.boxes.push({ ...side(q, s, half + 1, -14), w: 1.8, d: 2.4, h: q.y + H + 14, ry: q.ry, color: S.color })
+        tops[`${d}${s}`] = side(q, s, half + 1, q.y + H)
+      }
+      for (const yy of [q.y + H * 0.45, q.y + H - 2]) L.boxes.push({ x: q.x, y: yy, z: q.z, w: half * 2 + 3.5, d: 1.6, h: 1.6, ry: q.ry, color: S.color })
+    }
+    // Cable principal: baja hasta la calzada en el medio y en las puntas
+    const cableY = (d) => {
+      const q = at(d)
+      if (d <= t1) return q.y + 1 + (H - 1) * (d / t1) ** 2
+      if (d >= t2) return q.y + 1 + (H - 1) * ((total - d) / (total - t2)) ** 2
+      const u = (d - t1) / (t2 - t1)
+      return q.y + 2 + (H - 2) * (2 * u - 1) ** 2
+    }
+    for (const s of [-1, 1]) {
+      let prev = null
+      for (let d = 0; d <= total + 0.01; d += 3) {
+        const q = at(Math.min(d, total))
+        const c = side(q, s, half + 1, cableY(Math.min(d, total)))
+        if (prev) rod(L, prev, c, 0.45, S.color)
+        if (d > 2 && d < total - 2 && Math.abs(d - t1) > 2 && Math.abs(d - t2) > 2) rod(L, side(q, s, half + 1, q.y), c, 0.15, '#7a2a22')
+        prev = c
+      }
+    }
+  }
+  if (style === 'atirantado') {
+    const H = Math.min(50, total * 0.3) + 8
+    const mid = total / 2
+    const q = at(mid)
+    for (const s of [-1, 1]) L.boxes.push({ ...side(q, s, half + 1, -14), w: 1.6, d: 2.6, h: q.y + H + 14, ry: q.ry, color: S.color })
+    L.boxes.push({ x: q.x, y: q.y + H - 2, z: q.z, w: half * 2 + 3.4, d: 2, h: 2, ry: q.ry, color: S.color })
+    for (const s of [-1, 1]) {
+      const top = side(q, s, half + 1, q.y + H - 1)
+      for (let d = 6; d < mid - 3; d += 5) {
+        for (const dd of [mid - d, mid + d]) {
+          const r = at(dd)
+          rod(L, top, side(r, s, half + 1, r.y), 0.18, '#dcdcdc')
+        }
+      }
+    }
   }
   // Barandas
+  const rh = style === 'piedra' ? 1.2 : 1.1
+  const rw = style === 'piedra' ? 0.6 : 0.3
   for (let i = 0; i < out.length - 1; i++) {
     const a = out[i]
     const b = out[i + 1]
@@ -203,11 +324,11 @@ function bridgeProfile(pts, L, half) {
         x: (a.x + b.x) / 2 + (-dz / l) * (half + 0.15) * s,
         y: Math.min(a.y, b.y) + 0.04,
         z: (a.z + b.z) / 2 + (dx / l) * (half + 0.15) * s,
-        w: 0.3,
+        w: rw,
         d: l + 0.05,
-        h: 1.1 + Math.abs(a.y - b.y),
+        h: rh + Math.abs(a.y - b.y),
         ry: Math.atan2(dx, dz),
-        color: '#d9d4c7',
+        color: S.rail,
       })
     }
   }
@@ -633,7 +754,114 @@ const SHOPS = {
   },
 }
 
+const BRICK = ['#8d4a3a', '#9b5b45', '#7f8c8d', '#a1887f', '#8e7f74']
+const SHED = ['#b0bec5', '#cfd8dc', '#90a4ae', '#d7ccc8', '#bcaaa4']
+
+function yard(F, L, color = '#8c8c84') {
+  L.boxes.push({ ...F.box(0, 1, 0, 1), h: 0.05, color })
+}
+
+function truck(rnd, L, b, ox, oz) {
+  const t = shift(b, ox, oz)
+  L.boxes.push({ ...shift(t, 0, 6.2), y: b.y, w: 2.5, d: 2.6, h: 3, color: pick(rnd, CAR_COLORS) })
+  L.boxes.push({ ...t, y: b.y, w: 2.6, d: 10, h: 3.8, color: pick(rnd, ['#eeeeee', '#d0d0d0', '#b71c1c', '#1565c0']) })
+}
+
+const INDUSTRY = {
+  fabricas(rnd, F, L) {
+    const nu = lots(F.lenU, 32, 4)
+    const nv = lots(F.lenV, 32, 4)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, 0.8)
+        const h = range(rnd, 7, 11)
+        L.boxes.push({ ...box, h, color: pick(rnd, BRICK) })
+        // Techo en diente de sierra
+        const k = Math.max(2, Math.floor(box.w / 4))
+        for (let i = 0; i < k; i++) {
+          const ox = -box.w / 2 + (box.w / k) * (i + 0.5)
+          L.boxes.push({ ...shift(box, ox - box.w / k / 4, 0), y: box.y + h, w: box.w / k / 2, d: box.d * 0.95, h: 1.3, color: '#6d6d6d' })
+          L.boxes.push({ ...shift(box, ox + box.w / k / 4, 0), y: box.y + h, w: box.w / k / 2, d: box.d * 0.95, h: 2.4, color: '#9fb7c9' })
+        }
+        const c = shift(box, box.w * 0.38, -box.d * 0.3)
+        const ch = range(rnd, 18, 32)
+        L.cyls.push({ x: c.x, y: box.y, z: c.z, r: 1, h: ch, color: '#7b3f2e' })
+        L.cyls.push({ x: c.x, y: box.y + ch - 3, z: c.z, r: 1.05, h: 1.2, color: '#eeeeee' })
+      }
+    }
+  },
+  galpones(rnd, F, L) {
+    const nu = lots(F.lenU, 40, 3)
+    for (let a = 0; a < nu; a++) {
+      for (const [v0, v1] of [[0, 0.42], [0.58, 1]]) {
+        const box = F.box(a / nu, (a + 1) / nu, v0, v1, 0.85)
+        const h = range(rnd, 6, 9)
+        L.boxes.push({ ...box, h, color: pick(rnd, SHED) })
+        L.boxes.push({ ...box, y: box.y + h, w: box.w * 1.02, d: box.d * 1.02, h: 0.5, color: '#78909c' })
+        const front = v0 === 0 ? box.d / 2 : -box.d / 2
+        for (let ox = -box.w / 2 + 3; ox < box.w / 2 - 2; ox += 5) L.boxes.push({ ...shift(box, ox, front), w: 3, d: 0.3, h: 4, color: '#455a64' })
+        if (rnd() < 0.8) truck(rnd, L, box, range(rnd, -box.w / 4, box.w / 4), front + Math.sign(front) * 7)
+      }
+    }
+  },
+  tanques(rnd, F, L) {
+    const n = lots(F.lenU, 14, 6)
+    const m = lots(F.lenV, 14, 6)
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < m; b++) {
+        if (a === 0 && b === 0) {
+          L.boxes.push({ ...F.box(0, 1 / n, 0, 1 / m, 0.7), h: 6, color: '#eceff1' })
+          continue
+        }
+        const p = F.P((a + 0.5) / n, (b + 0.5) / m)
+        const r = Math.min(F.lenU / n, F.lenV / m) * range(rnd, 0.28, 0.38)
+        const h = range(rnd, 7, 14)
+        L.cyls.push({ x: p.x, y: F.y, z: p.z, r, h, color: pick(rnd, ['#e0e0e0', '#cfd8dc', '#eeeeee']) })
+        L.cyls.push({ x: p.x, y: F.y + h, z: p.z, r: r * 0.6, h: 0.8, color: '#b0bec5' })
+      }
+    }
+    // Cañerías
+    for (let b = 0; b < m; b++) {
+      const v = b / m + 0.5 / m + 0.5 / m
+      if (v >= 1) continue
+      const p = F.P(0.5, v)
+      L.boxes.push({ ...F.box(0.05, 0.95, v - 0.004, v + 0.004), x: p.x, z: p.z, y: F.y + 3, h: 0.6, color: '#c0a060' })
+    }
+  },
+}
+
 const GENERATORS = {
+  industria(rnd, F, L, block) {
+    yard(F, L)
+    const v = block.variant || 'mezcla'
+    const kind = v === 'mezcla' ? pick(rnd, Object.keys(INDUSTRY)) : v
+    INDUSTRY[kind](rnd, F, L)
+  },
+
+  parqueIndustrial(rnd, F, L) {
+    yard(F, L, '#5f6266')
+    // Cerco
+    for (const [u0, u1, v0, v1] of [[0, 1, 0, 0.01], [0, 1, 0.99, 1], [0, 0.01, 0, 1], [0.99, 1, 0, 1]]) L.boxes.push({ ...F.box(u0, u1, v0, v1), h: 2, color: '#8a8f94' })
+    // Naves en cuadrícula con calle interna
+    const cells = [[0.05, 0.46, 0.06, 0.44], [0.54, 0.95, 0.06, 0.44], [0.05, 0.46, 0.56, 0.94], [0.54, 0.95, 0.56, 0.94]]
+    for (const [u0, u1, v0, v1] of cells) {
+      if (rnd() < 0.15) continue
+      const box = F.box(u0, u1, v0, v1, 0.9)
+      const h = range(rnd, 8, 13)
+      L.boxes.push({ ...box, h, color: pick(rnd, SHED) })
+      L.boxes.push({ ...box, y: box.y + h, w: box.w * 1.02, d: box.d * 1.02, h: 0.5, color: pick(rnd, ['#1565c0', '#2e7d32', '#c62828', '#78909c']) })
+      const front = v0 < 0.5 ? box.d / 2 : -box.d / 2
+      for (let ox = -box.w / 2 + 3; ox < box.w / 2 - 2; ox += 5) L.boxes.push({ ...shift(box, ox, front), w: 3, d: 0.3, h: 4.5, color: '#37474f' })
+    }
+    const mid = F.box(0.05, 0.95, 0.47, 0.53)
+    for (let k = 0; k < 4; k++) if (rnd() < 0.8) truck(rnd, L, { ...mid, ry: mid.ry + Math.PI / 2 }, 0, range(rnd, -mid.w / 3, mid.w / 3))
+    // Tanque de agua elevado
+    const t = F.P(0.5, 0.5)
+    for (const [dx, dz] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) L.boxes.push({ x: t.x + dx, y: F.y, z: t.z + dz, w: 0.4, d: 0.4, h: 16, ry: 0, color: '#607d8b' })
+    L.cyls.push({ x: t.x, y: F.y + 16, z: t.z, r: 3.2, h: 4.5, color: '#90a4ae' })
+    for (let k = 0; k < 10; k++) tree(rnd, L, F.P(range(rnd, 0.02, 0.98), rnd() < 0.5 ? 0.03 : 0.97), F.y, range(rnd, 0.7, 1))
+  },
+
   casas(rnd, F, L, block) {
     const v = block.variant || 'clasica'
     if (v === 'adosadas') return adosadas(rnd, F, L)
