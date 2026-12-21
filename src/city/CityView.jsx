@@ -293,7 +293,23 @@ export function Water({ terrain, rev }) {
 }
 
 // ---------- Calles ----------
-function Roads({ roads, width }) {
+// Calles comunes, vías de tren (balasto) y de tranvía (sobre pasto)
+function RoadSets({ roads, road }) {
+  const sets = useMemo(() => ({
+    calles: roads.filter((r) => !r.rail),
+    tren: roads.filter((r) => r.rail === 'tren'),
+    tranvia: roads.filter((r) => r.rail === 'tranvia'),
+  }), [roads])
+  return (
+    <>
+      <Roads roads={sets.calles} width={road} />
+      {sets.tren.length > 0 && <Roads roads={sets.tren} width={10.5} material={materials.ballast} />}
+      {sets.tranvia.length > 0 && <Roads roads={sets.tranvia} width={7} material={materials.tramBed} />}
+    </>
+  )
+}
+
+function Roads({ roads, width, material = materials.asphalt }) {
   const geo = useMemo(() => {
     const v = []
     const faceEdge = []
@@ -344,7 +360,7 @@ function Roads({ roads, width }) {
     return g
   }, [roads, width])
   useLayoutEffect(() => () => geo.dispose(), [geo])
-  return <mesh geometry={geo} material={materials.asphalt} receiveShadow castShadow userData={{ road: true }} />
+  return <mesh geometry={geo} material={material} receiveShadow castShadow userData={{ road: true }} />
 }
 
 // ---------- Carteles con texto ----------
@@ -485,7 +501,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       {showNames && layout.labels.map((l) => (
         <Label key={l.id} l={l} />
       ))}
-      <Roads roads={layout.roads} width={road} />
+      <RoadSets roads={layout.roads} road={road} />
       <Instanced items={layout.discs} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Instanced items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} />
       {layout.slabs.map((s) => (

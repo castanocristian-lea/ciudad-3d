@@ -22,6 +22,7 @@ import {
   sampleEdge,
   setCurve,
   setUse,
+  setLane,
 } from './model'
 import { ERA_USES, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
@@ -91,7 +92,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
   const blockTools = !!toolDef.use || tool === 'altura'
   const pickTools = tool === 'borrar' || tool === 'nombrar' || tool === 'cambiar'
-  const streetTool = tool === 'calle' || tool === 'puente'
+  const streetTool = tool === 'calle' || tool === 'puente' || tool === 'via'
   const active = !navigating && tool !== 'mirar'
 
   // Terminar el arrastre aunque se suelte fuera de la ciudad
@@ -188,6 +189,36 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Dónde y de qué tamaño queda un local: dentro de la manzana, mirando a la calle más cercana
   const placePose = (pt, blockId, size) => {
     const d = docRef.current
+    if (size.mid) {
+      // Parada en el medio de la calle: sobre el eje, a lo largo de la calle
+      let best = null
+      let bd = Infinity
+      for (const [a, b] of streetSegs) {
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const l2 = dx * dx + dz * dz || 1
+        const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / l2))
+        const dd = Math.hypot(pt.x - (a.x + dx * t), pt.z - (a.z + dz * t))
+        if (dd < bd) {
+          bd = dd
+          best = { a, dx, dz, t, l: Math.sqrt(l2) }
+        }
+      }
+      if (best) {
+        const m = d.road / 2 + 2
+        const w = Math.max(6, Math.min(size.w, best.l - 2 * m))
+        const sAl = Math.max(m + w / 2, Math.min(best.l - m - w / 2, best.t * best.l))
+        return {
+          x: best.a.x + (best.dx / best.l) * sAl,
+          z: best.a.z + (best.dz / best.l) * sAl,
+          y: best.a.y + 0.05,
+          ry: Math.atan2(-best.dz, best.dx),
+          w,
+          d: size.d,
+          h: size.h,
+        }
+      }
+    }
     const m = d.road / 2 + SIDEWALK_W + 0.4
     const block = blockId && d.blocks[blockId]
     if (block) {
@@ -219,7 +250,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const w = Math.max(3, Math.min(size.w, best.L - 2 * m))
       const dd = size.walk ? size.d : Math.max(3, Math.min(size.d, best.depth - 2 * m))
       const along = (pt.x - best.a.x) * best.tx + (pt.z - best.a.z) * best.tz
-      const sAl = Math.max(m + w / 2, Math.min(best.L - m - w / 2, along))
+      const mm = size.walk ? d.road / 2 + SIDEWALK_W / 2 : m
+      const sAl = Math.max(mm + w / 2, Math.min(best.L - mm - w / 2, along))
       // Paradas y bocas de subte van sobre la vereda
       const off = size.walk ? d.road / 2 + SIDEWALK_W / 2 : m + dd / 2
       return {
@@ -320,7 +352,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!p) return
       const pt = snapPoint(p)
       if (!chain) return setChain(pt)
-      const r = addStreet(docRef.current, chain, pt, tool === 'puente' ? variant || 'arco' : false)
+      const r = addStreet(docRef.current, chain, pt, tool === 'puente' ? variant || 'arco' : false, tool === 'via' ? variant || 'tren' : undefined)
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)
@@ -334,7 +366,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (placeDef) {
       const p = groundPoint(e)
       if (!p) return
-      const pose = { ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)), y: p.y }
+      const pose = { y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) }
       checkpoint()
       // Si cae encima de otro local, el nuevo lo reemplaza
       let d = docRef.current
@@ -343,7 +375,17 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
+      const newId = `p${d.nextId}`
       commit(addPlace(d, { type: toolDef.place, variant, ...pose }))
+      // Estaciones y comisarías: pedir el nombre enseguida
+      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos'].includes(toolDef.place)) onName('place', newId)
+    } else if (tool === 'carril') {
+      const key = roadKeyOf(e)
+      if (!key) return
+      checkpoint()
+      drag.current = { type: 'lane' }
+      const d = setLane(docRef.current, key, variant || 'tranvia')
+      if (d !== docRef.current) commit(d)
     } else if (tool === 'cambiar') {
       const key = roadKeyOf(e)
       if (u.placeId) onPick({ kind: 'place', id: u.placeId })
@@ -388,10 +430,15 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (blockTools && u.placeId) id = null
       if (id !== hoverId) setHoverId(id)
     }
+    if (tool === 'carril') {
+      const key = roadKeyOf(e)
+      const id = key ? `e:${key}` : null
+      if (id !== hoverId) setHoverId(id)
+    }
     if (tool === 'agua' || tool === 'montana') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
       const p = groundPoint(e)
-      if (p) setGhost({ ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)), y: p.y })
+      if (p) setGhost({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) })
     }
     if (streetTool && chain) {
       const p = groundPoint(e)
@@ -412,6 +459,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       applyBlockTool(u.blockId, false)
     } else if (d.type === 'erase') {
       applyErase(e)
+    } else if (d.type === 'lane') {
+      const key = roadKeyOf(e)
+      if (key) {
+        const nd = setLane(docRef.current, key, variant || 'tranvia')
+        if (nd !== docRef.current) commit(nd)
+      }
     } else if (d.type === 'brush') {
       brushAt(e.ray)
     } else if (d.type === 'node') {
@@ -450,6 +503,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (ghost) out.push(ghost)
     if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
+    if (hoverId?.startsWith('e:')) {
+      const [a, b] = hoverId.slice(2).split('|')
+      if (doc.nodes[a] && doc.nodes[b]) out.push(...stripBoxes(sampleEdge(doc, a, b), doc.road + 1))
+    }
     if (hoverId?.startsWith('s:')) {
       const s = doc.streets[hoverId.slice(2)]
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))

@@ -109,15 +109,22 @@ export function buildLayout(doc) {
 
   // Calles (de manzanas y sueltas) y puentes
   const ends = []
+  const roadNodes = new Set()
   for (const e of deriveEdges(doc).values()) {
     let pts = sampleEdge(doc, e.a, e.b)
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge, rail: e.rail })
+    if (e.rail) {
+      addRailTrack(L, pts, e.rail)
+      continue
+    }
+    roadNodes.add(e.a).add(e.b)
+    if (e.lane) addLane(L, pts, half, e.lane)
     addDashes(L.dashes, pts, half + 5.5)
     if (!e.bridge) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
   }
-  for (const n of Object.values(doc.nodes)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
+  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
   addCrossings(L, ends, half)
 
   // Manzanas
@@ -163,9 +170,12 @@ export function buildLayout(doc) {
     else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
     else if (STATIONS[p.type]) station(rnd, p, L, id)
+    else if (p.type === 'comisaria') police(rnd, p, L, id)
+    else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
+    else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
   }
-  addCars(L, doc)
+  addCars(L, doc, prints)
   return L
 }
 
@@ -342,6 +352,125 @@ function bridgeProfile(pts, L, half, style) {
   return out
 }
 
+// Recorre una línea y devuelve tramos entre las distancias d0 y d1
+function spans(pts, d0, d1) {
+  const out = []
+  let acc = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const l = len(a, b)
+    const s0 = Math.max(d0, acc)
+    const s1 = Math.min(d1, acc + l)
+    if (s1 > s0 && l > 0) {
+      const t0 = (s0 - acc) / l
+      const t1 = (s1 - acc) / l
+      const P = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t })
+      const tx = (b.x - a.x) / l
+      const tz = (b.z - a.z) / l
+      out.push({ a: P(t0), b: P(t1), l: s1 - s0, tx, tz, rx: tz, rz: -tx, ry: Math.atan2(tx, tz) })
+    }
+    acc += l
+  }
+  return { out, total: acc }
+}
+const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
+
+// Caja larga a lo largo de un tramo, corrida "off" hacia un costado
+function strip(L, sp, off, w, y, h, color) {
+  const mx = (sp.a.x + sp.b.x) / 2 + sp.rx * off
+  const mz = (sp.a.z + sp.b.z) / 2 + sp.rz * off
+  L.boxes.push({ x: mx, y: (sp.a.y + sp.b.y) / 2 + y, z: mz, w, d: sp.l, h, ry: sp.ry, color })
+}
+
+// Catenaria: postes a un costado y cable sobre cada vía
+function catenary(L, segs, side, wires, every) {
+  let next = 0
+  let acc = 0
+  for (const sp of segs) {
+    while (next <= acc + sp.l) {
+      const t = (next - acc) / sp.l
+      const x = sp.a.x + (sp.b.x - sp.a.x) * t
+      const z = sp.a.z + (sp.b.z - sp.a.z) * t
+      const y = sp.a.y + (sp.b.y - sp.a.y) * t
+      for (const sd of side) {
+        L.boxes.push({ x: x + sp.rx * sd, y, z: z + sp.rz * sd, w: 0.22, d: 0.22, h: 6.6, ry: sp.ry, color: '#4a4f55' })
+        const reach = Math.abs(sd) - Math.min(...wires.map(Math.abs)) + 0.4
+        L.boxes.push({ x: x + sp.rx * (sd - Math.sign(sd) * reach / 2), y: y + 6.3, z: z + sp.rz * (sd - Math.sign(sd) * reach / 2), w: reach, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+      }
+      next += every
+    }
+    for (const o of wires) strip(L, sp, o, 0.05, 6.1, 0.05, '#2b2b2b')
+    acc += sp.l
+  }
+}
+
+const RAIL = '#8a8d91'
+
+// Vía de tren (doble, con durmientes y catenaria) o de tranvía sobre pasto
+function addRailTrack(L, pts, kind) {
+  const tren = kind === 'tren'
+  const { out } = spans(pts, 0, pathLen(pts))
+  const tracks = tren ? [-2.2, 2.2] : [-1.6, 1.6]
+  for (const sp of out) {
+    for (const o of tracks) {
+      for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.12, 0.3, 0.16, RAIL)
+      const step = tren ? 1.3 : 1.6
+      for (let d = step / 2; d < sp.l; d += step) {
+        const t = d / sp.l
+        L.boxes.push({
+          x: sp.a.x + (sp.b.x - sp.a.x) * t + sp.rx * o,
+          y: sp.a.y + (sp.b.y - sp.a.y) * t + 0.12,
+          z: sp.a.z + (sp.b.z - sp.a.z) * t + sp.rz * o,
+          w: tren ? 2.6 : 2.2,
+          d: 0.26,
+          h: 0.18,
+          ry: sp.ry,
+          color: tren ? '#5b4636' : '#a3a39d',
+        })
+      }
+    }
+  }
+  catenary(L, out, tren ? [-4.6, 4.6] : [0], tracks, tren ? 45 : 35)
+}
+
+const LANES = {
+  bus: { color: '#a8433a', text: 'BUS', bg: '#c62828' },
+  emergencia: { color: '#2f5f9e', text: 'POLICÍA · AMBULANCIA', bg: '#1e4f9a' },
+  busEmergencia: { color: '#a8433a', text: 'BUS · POLICÍA · AMBULANCIA', bg: '#8e2a2a', edge: '#2f5f9e' },
+  bici: { color: '#3f8f4f', text: 'BICISENDA', bg: '#2e7d32' },
+}
+
+// Carriles especiales sobre una calle
+function addLane(L, pts, half, lane) {
+  const total = pathLen(pts)
+  const cut = half + 1
+  if (total < cut * 2 + 4) return
+  const { out } = spans(pts, cut, total - cut)
+  if (lane === 'tranvia') {
+    for (const sp of out) for (const o of [-half / 2, half / 2]) for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.14, 0.04, 0.05, '#6f7276')
+    catenary(L, out, [half + 0.9], [-half / 2, half / 2], 35)
+    return
+  }
+  const T = LANES[lane]
+  if (!T) return
+  for (const sp of out) {
+    for (const sd of [-1, 1]) {
+      strip(L, sp, sd * (half - 1.7), 3.1, 0.045, 0.02, T.color)
+      strip(L, sp, sd * (half - 3.35), 0.22, 0.05, 0.02, T.edge || '#f2f0e8')
+    }
+  }
+  // Cartel en cada punta, sobre la vereda
+  for (const [sp, at] of [[out[0], 'a'], [out[out.length - 1], 'b']]) {
+    const p = sp[at]
+    const sd = at === 'a' ? 1 : -1
+    const x = p.x + sp.rx * sd * (half + 1)
+    const z = p.z + sp.rz * sd * (half + 1)
+    L.boxes.push({ x, y: p.y + SIDEWALK_H, z, w: 0.12, d: 0.12, h: 3, ry: sp.ry, color: '#555' })
+    L.signs.push({ x, y: p.y + SIDEWALK_H + 2.6, z, ry: sp.ry + (at === 'a' ? Math.PI : 0), w: Math.min(T.text.length * 0.32, 7), h: 0.7, text: T.text, bg: T.bg, fg: '#ffffff' })
+  }
+}
+
 // Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
 function addCrossings(L, ends, half) {
   const deg = {}
@@ -369,8 +498,9 @@ function addCrossings(L, ends, half) {
       const sx = p.x + dx * (half + 0.8) + rx * (half + 1.2)
       const sz = p.z + dz * (half + 0.8) + rz * (half + 1.2)
       const sy = p.y + SIDEWALK_H
-      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.16, d: 0.16, h: 4.6, ry, color: '#2b2e33' })
-      L.boxes.push({ x: sx - rx * 1.6, y: sy + 4.4, z: sz - rz * 1.6, w: 3.4, d: 0.12, h: 0.12, ry: ry + Math.PI / 2, color: '#2b2e33' })
+      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.5, d: 0.5, h: 0.25, ry, color: '#7a7f85' })
+      L.boxes.push({ x: sx, y: sy, z: sz, w: 0.28, d: 0.28, h: 4.6, ry, color: '#2b2e33' })
+      L.boxes.push({ x: sx - rx * 1.6, y: sy + 4.4, z: sz - rz * 1.6, w: 3.4, d: 0.2, h: 0.2, ry: ry + Math.PI / 2, color: '#2b2e33' })
       const hx = sx - rx * 2.9
       const hz = sz - rz * 2.9
       L.boxes.push({ x: hx, y: sy + 3.2, z: hz, w: 0.45, d: 0.35, h: 1.25, ry, color: '#1f2226' })
@@ -382,9 +512,10 @@ function addCrossings(L, ends, half) {
 }
 
 // Autos en las calles (siempre los mismos para cada calle)
-function addCars(L, doc) {
+function addCars(L, doc, prints = []) {
   const half = doc.road / 2
   for (const r of L.roads) {
+    if (r.rail) continue
     let h = 0
     for (const ch of r.key) h = (h * 31 + ch.charCodeAt(0)) | 0
     const rnd = mulberry32(h)
@@ -406,6 +537,7 @@ function addCars(L, doc) {
       const z = a.z + (b.z - a.z) * t + tx * half * 0.45 * side
       const y = a.y + (b.y - a.y) * t + 0.05
       const ry = Math.atan2(tx, tz) + (side < 0 ? Math.PI : 0)
+      if (prints.some((f) => inRect(f, x, z))) continue
       L.boxes.push({ x, y: y + 0.25, z, w: 1.9, d: 4.4, h: 0.85, ry, color: pick(rnd, CAR_COLORS) })
       L.boxes.push({ x: x - Math.sin(ry) * 0.25, y: y + 1.1, z: z - Math.cos(ry) * 0.25, w: 1.7, d: 2.3, h: 0.65, ry, color: '#26303a' })
     }
@@ -440,7 +572,7 @@ function placeFrame(p) {
   const s = Math.sin(p.ry)
   const W = (lx, lz) => ({ x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c })
   const box = (lx, lz, w, d, y, h, color) => ({ ...W(lx, lz), y, w, d, h, ry: p.ry, color })
-  return { W, box }
+  return { W, box, ry: p.ry }
 }
 
 // Medida guardada en el lugar (o la de siempre, para lugares viejos)
@@ -465,7 +597,7 @@ function inRect(f, x, z) {
 }
 
 const SHOP_STYLES = {
-  mala: { text: 'MALÁ ARGENTA', facade: '#f7f5ef', awning: '#74acdf', bg: '#74acdf', fg: '#ffffff', sun: true, tables: 3 },
+  mala: { text: 'MALÁ ARGENTA · EMPANADAS', facade: '#f7f5ef', awning: '#74acdf', bg: '#74acdf', fg: '#ffffff', sun: true, tables: 3 },
   kiosco: { text: 'KIOSCO', facade: '#ffe0b2', awning: '#ff9800', bg: '#ff9800', fg: '#ffffff' },
   farmacia: { text: 'FARMACIA', facade: '#ffffff', awning: '#2e7d32', bg: '#2e7d32', fg: '#ffffff', cross: true },
   parrilla: { text: 'PARRILLA', facade: '#8a5a3c', awning: '#3b2a20', bg: '#2b1d14', fg: '#f4a261', tables: 3, chimney: true },
@@ -479,6 +611,51 @@ const SHOP_STYLES = {
 function addPlaceMeta(L, id, p, T, w, d, h) {
   L.hits.push({ id, ...T.W(0, 0), y: p.y, w, d, h, ry: p.ry })
   if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: p.y + h + 5 })
+}
+
+// Empanada gigante: media luna dorada con repulgue, parada de canto
+function empanada(L, T, lx, lz, y, R, ry, thick = 0.9) {
+  const n = 14
+  for (let k = 0; k < n; k++) {
+    const x0 = -R + (2 * R * k) / n
+    const x1 = -R + (2 * R * (k + 1)) / n
+    const xm = (x0 + x1) / 2
+    const hh = Math.sqrt(Math.max(0, R * R - xm * xm))
+    const q = T.W(lx + xm * Math.cos(ry), lz - xm * Math.sin(ry))
+    // Más gruesa en el medio, como una empanada de verdad
+    const t = thick * (0.55 + 0.45 * (hh / R))
+    L.boxes.push({ ...q, y, w: x1 - x0 + 0.02, d: t, h: hh, ry: T.ry + ry, color: k % 2 ? '#d9a441' : '#dfab4a' })
+    // Repulgue: bolitas tostadas sobre el borde
+    L.boxes.push({ ...q, y: y + hh - 0.12, w: (x1 - x0) * 0.8, d: t * 0.8, h: 0.42, ry: T.ry + ry + (k % 2 ? 0.35 : -0.35), color: '#b8742c' })
+  }
+}
+
+// Malá Argenta: que se note que es una casa de empanadas argentinas
+function empanadaShop(rnd, p, L, T, w, d, h) {
+  const y = p.y
+  const big = w > 11
+  // Empanada gigante en el techo, mirando a la calle
+  const R = Math.min(big ? 3.4 : 2.4, w * 0.3)
+  L.boxes.push(T.box(0, d / 2 - 1.4, R * 1.6, 1.4, y + h + 0.45, 0.4, '#5b8fc0'))
+  empanada(L, T, 0, d / 2 - 1.4, y + h + 0.85, R, 0)
+  // Toldo a rayas celeste y blanco
+  const n = Math.max(4, Math.round((w * 0.92) / 0.9))
+  for (let k = 0; k < n; k++) {
+    const lx = -w * 0.46 + ((k + 0.5) * w * 0.92) / n
+    L.boxes.push(T.box(lx, d / 2 + 0.9, (w * 0.92) / n + 0.01, 1.85, y + 2.93, 0.24, k % 2 ? '#ffffff' : '#74acdf'))
+  }
+  // Cartel bajo el toldo y pizarrón en la vereda
+  L.signs.push({ ...T.W(0, d / 2 + 1.83), y: y + 2.75, ry: T.ry, w: Math.min(w * 0.8, 9), h: 0.42, text: 'EMPANADAS ARGENTINAS', bg: '#ffffff', fg: '#3d7fc4' })
+  L.boxes.push(T.box(w / 2 - 0.9, d / 2 + 2.4, 0.9, 0.5, y, 1.3, '#3b2a20'))
+  L.signs.push({ ...T.W(w / 2 - 0.9, d / 2 + 2.66), y: y + 0.8, ry: T.ry, w: 0.8, h: 0.8, text: 'CARNE · POLLO · J&Q', bg: '#1f2a24', fg: '#f3e9dc' })
+  // Bandera argentina en un mástil
+  L.boxes.push(T.box(-w / 2 + 0.4, d / 2 + 0.2, 0.12, 0.12, y + h, 4.2, '#d6d6d6'))
+  ;['#74acdf', '#ffffff', '#74acdf'].forEach((c, i) => L.boxes.push(T.box(-w / 2 + 1.5, d / 2 + 0.2, 2, 0.05, y + h + 3.9 - (i + 1) * 0.4, 0.4, c)))
+  L.boxes.push(T.box(-w / 2 + 1.5, d / 2 + 0.17, 0.28, 0.07, y + h + 3.0, 0.28, '#f6b40e'))
+  // Vitrina con empanadas en la ventana del frente
+  const g = Math.min(4, w * 0.35)
+  L.boxes.push(T.box(-w * 0.18, d / 2 + 0.25, g, 0.5, y + 0.8, 0.9, '#cfe8f7'))
+  for (let k = 0; k < 4; k++) empanada(L, T, -w * 0.18 - g / 2 + 0.5 + k * ((g - 1) / 3), d / 2 + 0.3, y + 1.7, 0.32, 0, 0.18)
 }
 
 function shopPlace(rnd, p, L, id) {
@@ -503,6 +680,7 @@ function shopPlace(rnd, p, L, id) {
     }
   }
   if (st.chimney) L.boxes.push(T.box(w * 0.3, -d * 0.25, 1, 1, y + h, 2.8, '#6d4c41'))
+  if (p.type === 'mala') empanadaShop(rnd, p, L, T, w, d, h)
   if (st.cross) {
     L.boxes.push(T.box(0, d / 2 - 0.6, 0.5, 0.4, y + h + 0.4, 2.2, '#2ecc71'))
     L.boxes.push(T.box(0, d / 2 - 0.6, 2.2, 0.4, y + h + 1.25, 0.5, '#2ecc71'))
@@ -542,7 +720,285 @@ const BUS_COLORS = ['#f9a825', '#1e88e5', '#43a047', '#e53935']
 const STATIONS = { tren: 1, subte: 1, colectivo: 1, tranvia: 1 }
 
 function sign(L, T, p, lz, y, w, h, text, bg, fg = '#ffffff') {
-  L.signs.push({ ...T.W(0, lz), y, ry: p.ry, w, h, text, bg, fg })
+  const t = p.name ? p.name.toUpperCase() : text
+  L.signs.push({ ...T.W(0, lz), y, ry: p.ry, w: Math.max(w, Math.min(t.length * h * 0.55, 40)), h, text: t, bg, fg })
+}
+
+// ---------- Vialidad ----------
+const SIGNS = {
+  pare: { text: 'PARE', bg: '#c62828', fg: '#ffffff', w: 0.75, h: 0.75 },
+  ceda: { text: 'CEDA', bg: '#ffffff', fg: '#c62828', w: 0.8, h: 0.7 },
+  velocidad: { text: '40', bg: '#ffffff', fg: '#111111', w: 0.7, h: 0.7, ring: '#c62828' },
+  noEstacionar: { text: 'E', bg: '#1e4f9a', fg: '#ffffff', w: 0.7, h: 0.7, ring: '#c62828' },
+  unico: { text: '→ ÚNICO', bg: '#111111', fg: '#ffffff', w: 1.1, h: 0.4 },
+  peatonal: { text: 'PEATONES', bg: '#1e4f9a', fg: '#ffffff', w: 0.8, h: 0.8 },
+  escuela: { text: 'ESCUELA', bg: '#fbc02d', fg: '#111111', w: 0.8, h: 0.8 },
+}
+const POST = '#5f6368'
+
+function trafficHead(L, x, y, z, ry, small = false) {
+  const s = small ? 0.7 : 1
+  L.boxes.push({ x, y, z, w: 0.45 * s, d: 0.4 * s, h: 1.25 * s, ry, color: '#1f2226' })
+  ;['#e53935', '#fbc02d', '#43a047'].forEach((c, i) => {
+    if (small && i === 1) return
+    for (const sd of [1, -1]) {
+      const ox = Math.sin(ry) * 0.21 * s * sd
+      const oz = Math.cos(ry) * 0.21 * s * sd
+      L.boxes.push({ x: x + ox, y: y + (1.0 - i * 0.38) * s, z: z + oz, w: 0.26 * s, d: 0.04, h: 0.24 * s, ry, color: c })
+    }
+  })
+}
+
+const ROADWORKS = {
+  senal(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const S = SIGNS[p.variant] || SIGNS.pare
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    B(0, 0, 0.09, 0.09, y, 2.6, POST)
+    if (p.variant === 'nombreCalle') {
+      const t = (p.name || 'CALLE').toUpperCase()
+      const w = Math.min(Math.max(1.4, t.length * 0.22), 4)
+      B(0, 0, w + 0.1, 0.05, y + 2.55, 0.42, '#1e4f9a')
+      for (const s of [0, Math.PI]) L.signs.push({ ...T.W(0, s ? -0.04 : 0.04), y: y + 2.76, ry: p.ry + s, w, h: 0.34, text: t, bg: '#1e4f9a', fg: '#ffffff' })
+    } else {
+      // La chapa mira a los autos que vienen por la calle
+      const ry = p.ry + Math.PI / 2
+      if (S.ring) B(0, 0, 0.04, S.w + 0.12, y + 2.05, S.h + 0.12, S.ring)
+      B(-0.03, 0, 0.03, S.w, y + 2.1, S.h, '#9e9e9e')
+      L.signs.push({ ...T.W(0.03, 0), y: y + 2.1 + S.h / 2, ry, w: S.w, h: S.h, text: p.name && p.variant === 'velocidad' ? p.name : S.text, bg: S.bg, fg: S.fg })
+    }
+    addPlaceMeta(L, id, p, T, 1, 1, 3)
+  },
+  semaforo(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    B(0, 0, 0.5, 0.5, y, 0.25, '#7a7f85')
+    const ry = p.ry + Math.PI / 2
+    if (p.variant === 'peatonal') {
+      B(0, 0, 0.16, 0.16, y, 2.4, '#2b2e33')
+      const q = T.W(0, 0.25)
+      L.boxes.push({ ...q, y: y + 2.4, w: 0.35, d: 0.3, h: 0.8, ry: p.ry, color: '#1f2226' })
+      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.75, w: 0.22, d: 0.03, h: 0.22, ry: p.ry, color: '#e53935' })
+      L.boxes.push({ ...T.W(0, 0.41), y: y + 2.48, w: 0.22, d: 0.03, h: 0.22, ry: p.ry, color: '#43a047' })
+      L.boxes.push({ ...T.W(0.3, 0), y: y + 1.1, w: 0.15, d: 0.2, h: 0.25, ry: p.ry, color: '#fbc02d' })
+    } else if (p.variant === 'poste') {
+      B(0, 0, 0.2, 0.2, y, 3.2, '#2b2e33')
+      const q = T.W(0, 0)
+      trafficHead(L, q.x, y + 3.2, q.z, ry)
+    } else {
+      B(0, 0, 0.3, 0.3, y, 6, '#2b2e33')
+      B(0, 2.8, 0.14, 5.6, y + 5.75, 0.14, '#2b2e33')
+      const q = T.W(0, 5.4)
+      trafficHead(L, q.x, y + 4.4, q.z, ry)
+      const r = T.W(0, 0)
+      trafficHead(L, r.x, y + 2.6, r.z, ry, true)
+    }
+    addPlaceMeta(L, id, p, T, 1, 1, 5)
+  },
+  luminaria(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    const q = T.W(0, 0)
+    if (p.variant === 'clasica') {
+      B(0, 0, 0.5, 0.5, y, 0.6, '#2f3b33')
+      B(0, 0, 0.18, 0.18, y, 4.2, '#2f3b33')
+      B(0, 0, 0.55, 0.55, y + 4.2, 0.12, '#2f3b33')
+      L.lamps.push({ x: q.x, y: y - 1.2, z: q.z })
+      B(0, 0, 0.7, 0.7, y + 4.55, 0.16, '#2f3b33')
+      B(0, 0, 0.12, 0.12, y + 4.71, 0.35, '#2f3b33')
+    } else if (p.variant === 'doble') {
+      B(0, 0, 0.22, 0.22, y, 7.5, '#8d9399')
+      for (const s of [-1, 1]) {
+        B(s * 1.1, 0, 2.2, 0.12, y + 7.3, 0.12, '#8d9399')
+        const r = T.W(s * 2.1, 0)
+        L.lamps.push({ x: r.x, y: y + 1.85, z: r.z })
+      }
+    } else {
+      B(0, 0, 0.2, 0.2, y, 7, '#8d9399')
+      B(0, 1.1, 0.14, 2.2, y + 6.85, 0.14, '#8d9399')
+      const r = T.W(0, 2.1)
+      L.lamps.push({ x: r.x, y: y + 1.4, z: r.z })
+    }
+    addPlaceMeta(L, id, p, T, 1, 1, 6)
+  },
+  barrera(rnd, p, L, id) {
+    // Cruza la calle: el ancho de la calzada va en "d"
+    const T = placeFrame(p)
+    const y = p.y
+    const d = p.d || 12
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    const v = p.variant || 'hormigon'
+    if (v === 'hormigon') {
+      for (let z = -d / 2 + 1; z < d / 2; z += 2.05) {
+        B(0, z, 0.7, 2, y, 0.3, '#c4c0b8')
+        B(0, z, 0.35, 2, y + 0.3, 0.55, '#d2cec6')
+      }
+    } else if (v === 'valla') {
+      for (let z = -d / 2 + 0.8; z < d / 2; z += 2.2) {
+        for (const s of [-0.9, 0.9]) B(0, z + s, 0.1, 0.1, y, 1.1, '#9e9e9e')
+        for (let k = 0; k < 4; k++) B(0, z - 0.9 + k * 0.45 + 0.22, 0.06, 0.45, y + 0.75, 0.25, k % 2 ? '#ffffff' : '#e53935')
+      }
+    } else if (v === 'levadiza') {
+      for (const s of [-1, 1]) {
+        B(0, s * (d / 2 + 0.6), 0.6, 0.6, y, 1.1, '#fbc02d')
+        const n = 8
+        for (let k = 0; k < n; k++) B(0, s * (d / 2 + 0.3) - s * (k + 0.5) * (d / 2 / n), 0.12, d / 2 / n, y + 1, 0.12, k % 2 ? '#ffffff' : '#e53935')
+      }
+      B(-2.5, d / 2 + 2.2, 2.2, 2, y, 2.6, '#eceff1')
+      B(-2.5, d / 2 + 2.2, 2.6, 2.4, y + 2.6, 0.2, '#37474f')
+    } else if (v === 'conos') {
+      for (let z = -d / 2 + 0.8; z < d / 2; z += 1.3) {
+        const q = T.W(0, z)
+        L.cyls.push({ ...q, y, r: 0.25, h: 0.75, color: '#f57c00' })
+        L.cyls.push({ ...q, y: y + 0.35, r: 0.2, h: 0.15, color: '#ffffff' })
+      }
+    } else {
+      for (let k = 0; k < 8; k++) B(0, -d / 2 + (k + 0.5) * (d / 8), 1.4, d / 8, y, 0.1, k % 2 ? '#111111' : '#fbc02d')
+    }
+    addPlaceMeta(L, id, p, T, 2, d, 1.2)
+  },
+  pasoNivel(rnd, p, L, id) {
+    // La calle va a lo largo de "x"; los rieles la cruzan a lo largo de "z"
+    const T = placeFrame(p)
+    const y = p.y
+    const d = p.d || 16
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    B(0, 0, 9, d + 8, y - 0.02, 0.06, '#7d7a74')
+    for (const o of [-2.2, 2.2]) {
+      for (const r of [-0.72, 0.72]) B(o + r, 0, 0.12, d + 16, y, 0.14, RAIL)
+      for (let z = -d / 2 - 7.5; z < d / 2 + 8; z += 1.3) if (Math.abs(z) > d / 2) B(o, z, 2.6, 0.26, y - 0.04, 0.12, '#5b4636')
+    }
+    for (const s of [-1, 1]) {
+      const z = s * (d / 2 - 0.4)
+      const x = -s * 6.5
+      B(x, z, 0.25, 0.25, y, 3.6, '#eceff1')
+      // Cruz de San Andrés y luces rojas
+      L.signs.push({ ...T.W(x, z), y: y + 3.4, ry: p.ry + (s > 0 ? Math.PI / 2 : -Math.PI / 2), w: 1.6, h: 0.45, text: 'PASO A NIVEL', bg: '#ffffff', fg: '#c62828' })
+      for (const k of [-0.3, 0.3]) B(x, z + k, 0.2, 0.25, y + 2.6, 0.25, '#e53935')
+      // Barrera baja
+      const n = 6
+      const half = d / 2 - 0.6
+      for (let k = 0; k < n; k++) B(x, z - s * (k + 0.5) * (half / n), 0.12, half / n, y + 1, 0.12, k % 2 ? '#ffffff' : '#e53935')
+    }
+    addPlaceMeta(L, id, p, T, 10, d, 4)
+  },
+  pasoBajo(rnd, p, L, id) {
+    // Un puente cruza la calle por arriba (a lo largo de "z")
+    const T = placeFrame(p)
+    const y = p.y
+    const d = p.d || 30
+    const top = y + 6
+    const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
+    const tren = p.variant !== 'calle'
+    const dw = tren ? 10 : 12
+    // Estribos a cada lado de la calle y losa
+    for (const s of [-1, 1]) {
+      B(0, s * (d / 2 - 4), dw + 1, 8, y, 6, '#a7a39b')
+      for (const lx of [-dw / 2, dw / 2]) B(lx, s * (d / 2 - 4), 0.6, 8, y, 6.3, '#9a968e')
+    }
+    B(0, 0, dw + 1, d, top, 1.1, '#b5b1a8')
+    for (const lx of [-dw / 2 - 0.2, dw / 2 + 0.2]) B(lx, 0, 0.35, d, top + 1.1, 1, '#c9c5bc')
+    if (tren) {
+      B(0, 0, dw - 0.5, d, top + 1.1, 0.25, '#8b8378')
+      for (const o of [-2.2, 2.2]) for (const r of [-0.72, 0.72]) B(o + r, 0, 0.12, d, top + 1.35, 0.15, RAIL)
+      for (const o of [-2.2, 2.2]) for (let z = -d / 2 + 0.6; z < d / 2; z += 1.3) B(o, z, 2.6, 0.26, top + 1.3, 0.1, '#5b4636')
+      if (rnd() < 0.7) {
+        B(-2.2, 0, 2.9, Math.min(d - 2, 22), top + 1.5, 3.4, pick(rnd, ['#c62828', '#1565c0', '#eceff1']))
+        B(-2.2, 0, 2.95, Math.min(d - 3, 21), top + 2.9, 0.8, '#263238')
+      }
+    } else {
+      B(0, 0, dw - 0.5, d, top + 1.1, 0.08, '#3b3d42')
+      for (let z = -d / 2 + 2; z < d / 2; z += 5) B(0, z, 0.25, 2.2, top + 1.19, 0.02, '#e8e2c8')
+    }
+    // Sombra bajo el puente
+    B(0, 0, dw, d - 16, y + 0.02, 0.02, '#2a2c30')
+    addPlaceMeta(L, id, p, T, dw, d, 8)
+  },
+}
+
+// Cuartel de bomberos: portones grandes, autobombas, torre de práctica
+function fireStation(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const big = p.variant === 'central'
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  const bd = d * 0.7
+  const bz = d / 2 - bd / 2
+  B(0, bz, w, bd, y, h, '#b23a2e', L.shops)
+  B(0, bz, w + 0.3, bd + 0.3, y + h, 0.5, '#e8e4dc')
+  B(0, bz, w + 0.2, bd + 0.2, y + 4.6, 0.35, '#e8e4dc')
+  // Portones de las autobombas
+  const n = big ? 3 : 2
+  const gw = Math.min(4.2, (w - 2) / n - 0.8)
+  for (let k = 0; k < n; k++) {
+    const lx = -w / 2 + (w / n) * (k + 0.5)
+    B(lx, d / 2 + 0.03, gw + 0.4, 0.1, y, 4.3, '#e8e4dc')
+    B(lx, d / 2 + 0.06, gw, 0.1, y, 3.9, k % 2 ? '#d9d4ca' : '#cfc9be')
+    for (let r = 0.6; r < 3.9; r += 0.55) B(lx, d / 2 + 0.12, gw, 0.03, y + r, 0.05, '#a8a296')
+    // Autobomba saliendo del portón
+    if (rnd() < 0.75) {
+      const tz = d / 2 + 4.2
+      B(lx, tz, 2.5, 7.5, y + 0.4, 2.6, '#d32f2f')
+      B(lx, tz + 2.9, 2.5, 1.8, y + 0.4, 3.1, '#d32f2f')
+      B(lx, tz + 3.75, 2.3, 0.08, y + 2.2, 1, '#263238')
+      B(lx, tz - 0.8, 1.2, 5.5, y + 3, 0.25, '#cfd8dc')
+      B(lx, tz + 2.9, 1.4, 0.4, y + 3.5, 0.2, rnd() < 0.5 ? '#e53935' : '#1e88e5')
+      B(lx, tz, 2.6, 7.6, y + 1.3, 0.25, '#ffffff')
+      for (const s of [-1, 1]) for (const z of [-2.2, 2.4]) B(lx + s * 1.25, tz + z, 0.3, 1, y, 0.9, '#212121')
+    }
+  }
+  B(0, d / 2 + 4.2, w, 9, y, 0.05, '#55585e')
+  sign(L, T, p, d / 2 + 0.15, y + h - 1.4, Math.min(w * 0.7, 16), 1.2, 'BOMBEROS', '#b23a2e')
+  // Torre de práctica y sirena
+  const tx = w / 2 - 2.2
+  B(tx, -d / 2 + 2.2, 4, 4, y, h + (big ? 12 : 8), '#c9433a', L.shops)
+  B(tx, -d / 2 + 2.2, 4.4, 4.4, y + h + (big ? 12 : 8), 0.5, '#e8e4dc')
+  B(-w / 2 + 1, bz, 0.6, 0.6, y + h + 0.5, 1.6, '#9e9e9e')
+  B(-w / 2 + 1, bz, 1, 1, y + h + 2.1, 0.5, '#e53935')
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// Comisaría: edificio con banda azul, cartel, mástil y patrulleros
+function police(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const big = p.variant === 'central'
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  const bd = d * 0.55
+  const bz = d / 2 - bd / 2
+  B(0, bz, w, bd, y, h, '#e9e7e1', L.towers)
+  B(0, bz, w + 0.2, bd + 0.2, y + 3.4, 0.7, '#1f4e9c')
+  B(0, bz, w + 0.4, bd + 0.4, y + h, 0.5, '#c9c6be')
+  if (big) {
+    B(-w / 4, bz, w * 0.3, bd * 0.6, y + h, 5, '#d9d6cf', L.towers)
+    B(-w / 4, bz, 0.3, 0.3, y + h + 5, 6, '#9e9e9e')
+  }
+  // Entrada con escalones y alero
+  B(0, d / 2 + 0.6, 6, 1.4, y, 0.3, '#bdb8ae')
+  B(0, d / 2 + 0.9, 6.5, 2, y + 3, 0.25, '#1f4e9c')
+  B(0, d / 2 + 0.05, 2.4, 0.2, y + 0.3, 2.6, '#2b3a55')
+  sign(L, T, p, d / 2 + 0.15, y + h - 1.8, Math.min(w * 0.6, 16), 1.4, 'POLICÍA', '#1f4e9c')
+  // Mástil con bandera
+  B(w / 2 - 1, d / 2 + 1.5, 0.15, 0.15, y, 9, '#cfd8dc')
+  B(w / 2 - 1 + 0.9, d / 2 + 1.5, 1.6, 0.05, y + 7.8, 1, '#1f4e9c')
+  // Estacionamiento con patrulleros
+  const pz = -d / 2 + (d - bd) / 2
+  B(0, pz, w, d - bd - 0.5, y, 0.06, '#4a4d52')
+  const n = Math.max(2, Math.floor(w / 4))
+  for (let k = 0; k < n; k++) {
+    if (rnd() < 0.3) continue
+    const lx = -w / 2 + 2 + k * ((w - 4) / Math.max(1, n - 1))
+    B(lx, pz, 1.9, 4.4, y + 0.06, 0.9, '#f5f5f5')
+    B(lx, pz, 1.95, 4.45, y + 0.5, 0.25, '#1f4e9c')
+    B(lx, pz - 0.2, 1.7, 2.2, y + 0.96, 0.6, '#263238')
+    B(lx, pz - 0.2, 1.2, 0.35, y + 1.56, 0.18, rnd() < 0.5 ? '#e53935' : '#1e88e5')
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
 }
 
 function station(rnd, p, L, id) {
@@ -587,7 +1043,7 @@ function station(rnd, p, L, id) {
     for (const s of [-1, 1]) B((s * w) / 2, 0, 0.15, d, y, 1.1, '#9e9e9e')
     B(0, -d / 2, w, 0.15, y, 1.1, '#9e9e9e')
     B(w / 2 + 0.4, d / 2 - 0.2, 0.2, 0.2, y, 3.2, '#616161')
-    L.signs.push({ ...T.W(w / 2 + 0.4, d / 2), y: y + 2.4, ry: p.ry, w: 1, h: 1, text: 'M', bg: '#c62828', fg: '#ffffff' })
+    L.signs.push({ ...T.W(w / 2 + 0.4, d / 2), y: y + 2.4, ry: p.ry, w: p.name ? Math.min(p.name.length * 0.4 + 1, 6) : 1, h: 1, text: p.name ? `M ${p.name.toUpperCase()}` : 'M', bg: '#c62828', fg: '#ffffff' })
   } else if (p.type === 'colectivo' && big) {
     B(0, 0, w, d * 0.8, y + 5, 0.5, '#eceff1')
     for (let lx = -w / 2 + 1; lx <= w / 2 - 1; lx += 8) for (const lz of [-d * 0.38, d * 0.38]) B(lx, lz, 0.4, 0.4, y, 5, '#90a4ae')
@@ -601,13 +1057,6 @@ function station(rnd, p, L, id) {
     }
     B(-w / 2 + 5, -d / 2 + 4, 10, 7, y, 4, '#e0d7c6', L.shops)
     sign(L, T, p, d * 0.4 + 0.1, y + 5.6, Math.min(w * 0.5, 14), 1.4, 'TERMINAL', '#f9a825', '#212121')
-  } else if (p.type === 'colectivo') {
-    B(0, -d / 2 + 0.1, w, 0.1, y, 2.3, '#90caf9')
-    B(0, 0, w + 0.3, d, y + 2.3, 0.15, '#455a64')
-    for (const s of [-1, 1]) B((s * w) / 2, -d / 2 + 0.15, 0.15, 0.15, y, 2.3, '#455a64')
-    B(0, -d / 2 + 0.5, w * 0.7, 0.45, y, 0.5, '#6d4c41')
-    B(w / 2 + 0.6, d / 2, 0.15, 0.15, y, 3, '#616161')
-    L.signs.push({ ...T.W(w / 2 + 0.6, d / 2 + 0.1), y: y + 2.2, ry: p.ry, w: 1.2, h: 0.8, text: 'BUS', bg: '#f9a825', fg: '#212121' })
   } else if (p.type === 'tranvia' && big) {
     B(0, -d * 0.15, w, d * 0.7, y, h, '#a1887f', L.shops)
     L.roofs.push({ ...T.W(0, -d * 0.15), y: y + h, w: w * 1.02, d: d * 0.72, h: 4, ry: p.ry, color: '#5d4037' })
@@ -621,12 +1070,34 @@ function station(rnd, p, L, id) {
       }
     }
     sign(L, T, p, d * 0.2 + 0.2, y + h - 1.5, Math.min(w * 0.5, 14), 1.4, 'TRANVÍAS', '#c62828')
+  } else if (p.variant === 'centro') {
+    // Isla en el medio de la calle: andén elevado con bordes amarillos y refugio central
+    const tram = p.type === 'tranvia'
+    B(0, 0, w, d, y, 0.3, '#c9c4ba')
+    for (const s of [-1, 1]) B(0, (s * d) / 2 - s * 0.15, w, 0.3, y + 0.3, 0.01, '#f2c230')
+    for (const s of [-1, 1]) B((s * w) / 2, 0, 0.3, d, y, 0.6, '#9e9e9e')
+    const sw = Math.min(w * 0.45, 9)
+    B(0, 0, sw, 0.08, y + 0.3, 2.2, '#9fd3f0')
+    for (const lx of [-sw / 2, 0, sw / 2]) B(lx, 0, 0.14, 0.14, y + 0.3, 2.4, '#455a64')
+    B(0, 0, sw + 0.6, d * 0.8, y + 2.7, 0.14, tram ? '#c62828' : '#f9a825')
+    B(-sw / 4, 0.5, sw * 0.4, 0.4, y + 0.3, 0.45, '#6d4c41')
+    B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
+    const t = p.name ? p.name.toUpperCase() : tram ? 'TRAM' : 'BUS'
+    for (const s of [0, Math.PI]) L.signs.push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.7, ry: p.ry + Math.PI / 2 + s, w: Math.min(Math.max(1.4, t.length * 0.4), 6), h: 0.8, text: t, bg: tram ? '#c62828' : '#f9a825', fg: tram ? '#ffffff' : '#212121' })
+  } else if (p.type === 'colectivo') {
+    B(0, -d / 2 + 0.1, w, 0.1, y, 2.3, '#90caf9')
+    B(0, 0, w + 0.3, d, y + 2.3, 0.15, '#455a64')
+    for (const s of [-1, 1]) B((s * w) / 2, -d / 2 + 0.15, 0.15, 0.15, y, 2.3, '#455a64')
+    B(0, -d / 2 + 0.5, w * 0.7, 0.45, y, 0.5, '#6d4c41')
+    B(w / 2 + 0.6, d / 2, 0.15, 0.15, y, 3, '#616161')
+    const t = p.name ? p.name.toUpperCase() : 'BUS'
+    L.signs.push({ ...T.W(w / 2 + 0.6, d / 2 + 0.1), y: y + 2.2, ry: p.ry, w: Math.min(Math.max(1.2, t.length * 0.4), 6), h: 0.8, text: t, bg: '#f9a825', fg: '#212121' })
   } else {
     B(0, 0, w, d, y, 0.3, '#bdbdbd')
     B(0, -d / 2 + 0.3, w * 0.4, 0.1, y + 0.3, 2.2, '#90caf9')
     B(0, 0, w * 0.45, d, y + 2.5, 0.15, '#c62828')
     for (const s of [-1, 1]) B((s * w * 0.4) / 2, -d / 2 + 0.3, 0.15, 0.15, y + 0.3, 2.2, '#455a64')
-    L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: 1.4, h: 0.8, text: 'TRAM', bg: '#c62828', fg: '#ffffff' })
+    L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
   }
   addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))
 }
@@ -1158,7 +1629,42 @@ function detailBlock(L, mark, center, block, rnd) {
   })
 }
 
+// Cárcel: muro alto, garitas en las esquinas, pabellones, patio y administración
+function prison(rnd, F, L) {
+  L.boxes.push({ ...F.box(0, 1, 0, 1), h: 0.08, color: '#8d8a82' })
+  const t = 0.8 / Math.min(F.lenU, F.lenV)
+  for (const [u0, u1, v0, v1] of [[0, 1, 0, t], [0, 1, 1 - t, 1], [0, t, 0, 1], [1 - t, 1, 0, 1]]) {
+    const b = F.box(u0, u1, v0, v1)
+    L.boxes.push({ ...b, h: 7.5, color: '#a8a296' })
+    L.boxes.push({ ...b, y: b.y + 7.5, h: 0.6, w: b.w * 0.98, d: b.d * 0.98, color: '#3a3a3a' })
+  }
+  for (const [u, v] of [[0.02, 0.02], [0.98, 0.02], [0.02, 0.98], [0.98, 0.98]]) {
+    const b = F.box(u - 0.015, u + 0.015, v - 0.015, v + 0.015)
+    L.boxes.push({ ...b, w: 3, d: 3, h: 12, color: '#9a9488' })
+    L.boxes.push({ ...b, y: b.y + 12, w: 4.6, d: 4.6, h: 2.6, color: '#46525c' })
+    L.roofs.push({ ...b, y: b.y + 14.6, w: 5.2, d: 5.2, h: 1.6, color: '#5a4a3a' })
+  }
+  // Administración al frente
+  const adm = F.box(0.3, 0.7, 0.05, 0.2)
+  L.shops.push({ ...adm, h: 8, color: '#c2b8a6' })
+  // Pabellones en peine
+  const n = Math.max(2, Math.min(4, Math.round(F.lenU / 25)))
+  for (let k = 0; k < n; k++) {
+    const u0 = 0.08 + (k * 0.84) / n
+    const b = F.box(u0 + 0.02, u0 + 0.84 / n - 0.04, 0.3, 0.68)
+    const h = range(rnd, 9, 13)
+    L.towers.push({ ...b, h, color: pick(rnd, ['#cfc7b8', '#c4bcad', '#d6d0c4']) })
+    L.boxes.push({ ...b, y: b.y + h, w: b.w * 1.03, d: b.d * 1.03, h: 0.5, color: '#7d776c' })
+  }
+  // Patio con cancha y alambrado
+  const yard = F.box(0.15, 0.85, 0.74, 0.94)
+  L.boxes.push({ ...yard, h: 0.1, color: '#9c8f75' })
+  L.boxes.push({ ...F.box(0.35, 0.65, 0.78, 0.9), h: 0.12, color: '#5f8a5b' })
+  for (const [u0, u1, v0, v1] of [[0.15, 0.85, 0.735, 0.74], [0.15, 0.85, 0.94, 0.945], [0.145, 0.15, 0.74, 0.94], [0.85, 0.855, 0.74, 0.94]]) L.boxes.push({ ...F.box(u0, u1, v0, v1), h: 3.5, color: '#b0b6ba' })
+}
+
 const GENERATORS = {
+  carcel: prison,
   industria(rnd, F, L, block) {
     yard(F, L)
     const v = block.variant || 'mezcla'

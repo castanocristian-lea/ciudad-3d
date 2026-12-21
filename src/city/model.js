@@ -143,7 +143,11 @@ export function deriveEdges(doc) {
   for (const [key, s] of Object.entries(doc.streets || {})) {
     const e = edges.get(key)
     if (e) e.bridge = s.bridge || e.bridge
-    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false })
+    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail })
+  }
+  for (const [key, lane] of Object.entries(doc.lanes || {})) {
+    const e = edges.get(key)
+    if (e && !e.rail) e.lane = lane
   }
   return edges
 }
@@ -184,6 +188,10 @@ function prune(doc) {
   for (const id of Object.keys(doc.nodes)) if (!used.has(id)) delete doc.nodes[id]
   const edges = deriveEdges(doc)
   for (const k of Object.keys(doc.curves)) if (!edges.has(k)) delete doc.curves[k]
+  if (doc.lanes) {
+    doc.lanes = { ...doc.lanes }
+    for (const k of Object.keys(doc.lanes)) if (!edges.has(k)) delete doc.lanes[k]
+  }
   return doc
 }
 
@@ -268,7 +276,7 @@ export function setUse(doc, id, use, variant = null, era) {
 
 // ---------- Calles sueltas y puentes ----------
 // p y q: { id? , x, z }. Devuelve la ciudad nueva y la esquina donde terminó (para seguir la calle)
-export function addStreet(doc, p, q, bridge) {
+export function addStreet(doc, p, q, bridge, rail) {
   const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets } }
   const node = (pt) => {
     let id = pt.id && next.nodes[pt.id] ? pt.id : nearestNode(next.nodes, pt.x, pt.z, 8)
@@ -283,7 +291,7 @@ export function addStreet(doc, p, q, bridge) {
   const A = next.nodes[a]
   const B = next.nodes[b]
   if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
-  next.streets[edgeKey(a, b)] = { a, b, bridge: bridge || false }
+  next.streets[edgeKey(a, b)] = rail ? { a, b, bridge: bridge || false, rail } : { a, b, bridge: bridge || false }
   return { doc: next, end: b }
 }
 
@@ -311,6 +319,16 @@ export function deleteArea(doc, { x0, x1, z0, z1 }) {
     if (touches([p], r)) delete next.places[id], n++
   }
   return n ? prune(next) : doc
+}
+
+// Carril especial en una calle (bus, emergencias, rieles de tranvía); 'quitar' lo saca
+export function setLane(doc, key, lane) {
+  const cur = doc.lanes?.[key]
+  if ((lane === 'quitar' && !cur) || cur === lane) return doc
+  const lanes = { ...(doc.lanes || {}) }
+  if (lane === 'quitar') delete lanes[key]
+  else lanes[key] = lane
+  return { ...doc, lanes }
 }
 
 // Cambiar el estilo de un puente

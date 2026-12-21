@@ -1,7 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ERAS, ERA_USES, GROUPS, TOOL_BY_ID, VARIANTS } from './city/constants'
-
-const chip = 'flex-1 rounded-lg bg-white/15 px-2 py-1 text-xs hover:bg-white/25 disabled:opacity-30'
 
 function Slider({ label, value, min, max, onChange, unit = 'm' }) {
   return (
@@ -13,121 +11,162 @@ function Slider({ label, value, min, max, onChange, unit = 'm' }) {
           {unit}
         </span>
       </span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-1 w-full accent-sky-400"
-      />
+      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1 w-full accent-sky-400" />
     </label>
   )
 }
 
-// Menú vertical: grupos que se despliegan con sus herramientas y opciones
+function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {items.map((v) => (
+        <button
+          key={v.id}
+          onClick={() => onPick(v.id)}
+          className={`rounded-full px-2.5 py-1 text-xs transition ${value === v.id ? `${color} text-white` : 'bg-white/15 hover:bg-white/25'}`}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const Title = ({ children }) => <div className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-white/50">{children}</div>
+
+// Menú abajo, como en los juegos de ciudades:
+//   barra de categorías → fila de herramientas de la categoría → panel de opciones a la derecha.
+// Atajos: 1…0 abren categorías, Esc vuelve a Mirar, ⌘Z deshace.
 export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra }) {
   const current = TOOL_BY_ID[tool]
-  const group = GROUPS.find((g) => g.tools.includes(tool))
+  const toolGroup = GROUPS.find((g) => g.tools.includes(tool))
+  const [open, setOpen] = useState(null)
   const last = useRef({})
   useEffect(() => {
-    if (group) last.current[group.id] = tool
-  }, [tool, group])
+    if (toolGroup) last.current[toolGroup.id] = tool
+  }, [tool, toolGroup])
+
+  const toMirar = () => {
+    setOpen(null)
+    setTool('mirar')
+  }
+  const openGroup = (g) => {
+    if (open === g.id) return toMirar()
+    setOpen(g.id)
+    setTool(last.current[g.id] || g.tools[0])
+  }
+
+  useEffect(() => {
+    const k = (e) => {
+      if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'Escape') toMirar()
+      const n = '1234567890'.indexOf(e.key)
+      if (n >= 0 && GROUPS[n]) openGroup(GROUPS[n])
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  })
+
   const set = (k) => (v) => setOptions((o) => ({ ...o, [k]: v }))
   const variants = current?.variantKey ? VARIANTS[current.variantKey] : null
   const chosen = variants ? options.variants[current.variantKey] : null
+  const group = GROUPS.find((g) => g.id === open)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col border-t border-white/15">
-      <div className="flex shrink-0 gap-2 px-4 py-2">
-        <button className={chip} onClick={onUndo} disabled={!canUndo} title="Deshacer (⌘Z)">
-          ↶ Deshacer
-        </button>
-        <button className={chip} onClick={onRedo} disabled={!canRedo} title="Rehacer (⇧⌘Z)">
-          ↷ Rehacer
-        </button>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {GROUPS.map((g) => {
-          const open = group?.id === g.id
-          return (
-            <div key={g.id} className={`mb-1 rounded-xl ${open ? 'bg-white/10' : ''}`}>
-              <button
-                onClick={() => setTool(open && g.tools.length > 1 ? 'mirar' : last.current[g.id] || g.tools[0])}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition ${
-                  open ? 'font-semibold' : 'hover:bg-white/10'
-                } ${open && g.tools.length === 1 ? 'bg-sky-500/80' : ''}`}
-              >
-                <span className="w-6 text-center text-lg leading-none">{g.icon}</span>
-                <span className="flex-1">{g.label}</span>
-                {g.tools.length > 1 && <span className="text-xs text-white/50">{open ? '▴' : '▾'}</span>}
-              </button>
-
-              {open && (
-                <div className="px-2 pb-2">
-                  {g.tools.length > 1 && (
-                    <div className="grid grid-cols-3 gap-1">
-                      {g.tools.map((id) => {
-                        const t = TOOL_BY_ID[id]
-                        return (
-                          <button
-                            key={id}
-                            title={t.label}
-                            onClick={() => setTool(id)}
-                            className={`flex flex-col items-center rounded-lg px-1 py-1.5 text-[11px] leading-tight transition ${
-                              tool === id ? 'bg-sky-500/80' : 'hover:bg-white/15'
-                            }`}
-                          >
-                            <span className="text-lg leading-none">{t.icon}</span>
-                            <span className="mt-1 text-center">{t.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                  <p className="mt-2 px-1 text-xs text-white/75">{current?.hint}</p>
-                  {tool === 'cambiar' && extra}
-                  {variants && (
-                    <div className="mt-2 flex flex-wrap gap-1 px-1">
-                      {variants.map((v) => (
-                        <button
-                          key={v.id}
-                          onClick={() => setOptions((o) => ({ ...o, variants: { ...o.variants, [current.variantKey]: v.id } }))}
-                          className={`rounded-full px-2.5 py-0.5 text-xs ${chosen === v.id ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`}
-                        >
-                          {v.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {ERA_USES.includes(current?.use) && (
-                    <div className="mt-2 px-1">
-                      <div className="text-[11px] uppercase tracking-wide text-white/50">Época</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {ERAS.map((e) => (
-                          <button
-                            key={e.id}
-                            onClick={() => setOptions((o) => ({ ...o, era: e.id }))}
-                            className={`rounded-full px-2.5 py-0.5 text-xs ${options.era === e.id ? 'bg-amber-500 text-white' : 'bg-white/15 hover:bg-white/25'}`}
-                          >
-                            {e.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  <div className="mt-2 space-y-2 px-1">
-                    {tool === 'manzanas' && <Slider label="Tamaño de manzana" value={options.blockSize} min={20} max={90} onChange={set('blockSize')} />}
-                    {(tool === 'agua' || tool === 'montana') && <Slider label="Pincel" value={options.brushSize} min={10} max={300} onChange={set('brushSize')} />}
-                    {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
-                  </div>
-                </div>
-              )}
+    <>
+      {/* Opciones de la herramienta elegida */}
+      {tool !== 'mirar' && current && (
+        <div className="pointer-events-auto absolute right-3 top-3 z-10 flex max-h-[calc(100%-12rem)] w-80 flex-col overflow-hidden rounded-2xl bg-black/60 text-white shadow-xl backdrop-blur">
+          <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
+            <span className="text-2xl leading-none">{current.icon}</span>
+            <span className="flex-1 font-semibold">{current.label}</span>
+            <button onClick={toMirar} title="Volver a Mirar (Esc)" className="rounded-lg px-2 py-0.5 text-white/60 hover:bg-white/15 hover:text-white">
+              ✕
+            </button>
+          </div>
+          <div className="overflow-y-auto px-4 pb-4 pt-2">
+            <p className="text-xs leading-relaxed text-white/75">{current.hint}</p>
+            {variants && (
+              <>
+                <Title>Tipo</Title>
+                <Chips items={variants} value={chosen} onPick={(id) => setOptions((o) => ({ ...o, variants: { ...o.variants, [current.variantKey]: id } }))} />
+              </>
+            )}
+            {ERA_USES.includes(current.use) && (
+              <>
+                <Title>Época</Title>
+                <Chips items={ERAS} value={options.era} onPick={set('era')} color="bg-amber-500" />
+              </>
+            )}
+            <div className="mt-3 space-y-3">
+              {tool === 'manzanas' && <Slider label="Tamaño de manzana" value={options.blockSize} min={20} max={90} onChange={set('blockSize')} />}
+              {(tool === 'agua' || tool === 'montana') && <Slider label="Pincel" value={options.brushSize} min={10} max={300} onChange={set('brushSize')} />}
+              {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
             </div>
-          )
-        })}
+            {tool === 'cambiar' && extra}
+          </div>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2 px-3">
+        {/* Herramientas de la categoría abierta */}
+        {group && (
+          <div className="pointer-events-auto flex max-w-full flex-col items-center rounded-2xl bg-black/60 px-2 pb-2 pt-1.5 text-white shadow-xl backdrop-blur">
+            <div className="mb-1 text-[11px] text-white/60">{group.desc}</div>
+            <div className="flex max-w-full gap-1 overflow-x-auto">
+              {group.tools.map((id) => {
+                const t = TOOL_BY_ID[id]
+                return (
+                  <button
+                    key={id}
+                    onClick={() => setTool(id)}
+                    className={`flex w-[5.5rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-[11px] leading-tight transition ${
+                      tool === id ? 'bg-sky-500 shadow-inner' : 'hover:bg-white/15'
+                    }`}
+                  >
+                    <span className="text-2xl leading-none">{t.icon}</span>
+                    <span className="mt-1.5 text-center">{t.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Barra de categorías */}
+        <div className="pointer-events-auto flex max-w-full items-stretch gap-1 overflow-x-auto rounded-2xl bg-black/65 p-1.5 text-white shadow-xl backdrop-blur">
+          <button onClick={onUndo} disabled={!canUndo} title="Deshacer (⌘Z)" className="rounded-xl px-2.5 text-lg hover:bg-white/15 disabled:opacity-30">
+            ↶
+          </button>
+          <button onClick={onRedo} disabled={!canRedo} title="Rehacer (⇧⌘Z)" className="rounded-xl px-2.5 text-lg hover:bg-white/15 disabled:opacity-30">
+            ↷
+          </button>
+          <div className="mx-1 w-px bg-white/15" />
+          <button
+            onClick={toMirar}
+            title="Mirar (Esc)"
+            className={`flex w-16 shrink-0 flex-col items-center rounded-xl py-1.5 text-[11px] transition ${tool === 'mirar' ? 'bg-sky-500' : 'hover:bg-white/15'}`}
+          >
+            <span className="text-xl leading-none">🖐</span>
+            <span className="mt-1">Mirar</span>
+          </button>
+          <div className="mx-1 w-px bg-white/15" />
+          {GROUPS.map((g, i) => {
+            const active = open === g.id || (!open && toolGroup?.id === g.id)
+            return (
+              <button
+                key={g.id}
+                onClick={() => openGroup(g)}
+                title={`${g.desc} (tecla ${(i + 1) % 10})`}
+                className={`flex w-[4.6rem] shrink-0 flex-col items-center rounded-xl py-1.5 text-[11px] transition ${active ? 'bg-white/25' : 'hover:bg-white/15'}`}
+              >
+                <span className="text-xl leading-none">{g.icon}</span>
+                <span className="mt-1">{g.label}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
-    </div>
+    </>
   )
 }

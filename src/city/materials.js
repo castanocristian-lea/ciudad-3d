@@ -164,6 +164,8 @@ export const materials = {
   sidewalk: withGround(new THREE.MeshStandardMaterial({ color: '#bcb8b0', roughness: 0.95 }), 'tiles'),
   grass: withGround(new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }), 'grass'),
   ground: withGround(new THREE.MeshStandardMaterial({ color: '#6d8a58', roughness: 1 }), 'terrain'),
+  ballast: withGround(new THREE.MeshStandardMaterial({ color: '#8b8378', roughness: 1 }), 'asphalt'),
+  tramBed: withGround(new THREE.MeshStandardMaterial({ color: '#6c8f52', roughness: 1 }), 'grass'),
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),

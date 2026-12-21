@@ -282,8 +282,8 @@ export default function App() {
           ☰ <span className="font-semibold">{current?.name}</span>
         </button>
       )}
-      <div className={`pointer-events-none absolute inset-y-0 left-0 flex p-3 ${menuOpen ? '' : 'hidden'}`}>
-        <div className="pointer-events-auto flex max-h-full w-72 flex-col overflow-hidden rounded-2xl bg-black/55 text-white shadow-xl backdrop-blur">
+      <div className={`pointer-events-none absolute left-0 top-0 flex max-h-[calc(100%-6rem)] p-3 ${menuOpen ? '' : 'hidden'}`}>
+        <div className="pointer-events-auto flex max-h-full w-64 flex-col overflow-y-auto rounded-2xl bg-black/55 text-white shadow-xl backdrop-blur">
           <CityPanel
             cities={cities}
             current={current}
@@ -303,33 +303,33 @@ export default function App() {
               })
             }
           />
-          <Toolbar
-            tool={tool}
-            setTool={(t) => {
-              setTool(t)
-              setPicked(null)
-            }}
-            options={options}
-            setOptions={setOptions}
-            canUndo={history.current.past.length > 0}
-            canRedo={history.current.future.length > 0}
-            onUndo={undo}
-            onRedo={redo}
-            extra={
-              doc && (
-                <EditPanel
-                  doc={doc}
-                  sel={picked}
-                  apply={(fn) => {
-                    checkpoint()
-                    setDoc(fn(doc))
-                  }}
-                />
-              )
-            }
-          />
         </div>
       </div>
+      <Toolbar
+        tool={tool}
+        setTool={(t) => {
+          setTool(t)
+          setPicked(null)
+        }}
+        options={options}
+        setOptions={setOptions}
+        canUndo={history.current.past.length > 0}
+        canRedo={history.current.future.length > 0}
+        onUndo={undo}
+        onRedo={redo}
+        extra={
+          doc && (
+            <EditPanel
+              doc={doc}
+              sel={picked}
+              apply={(fn) => {
+                checkpoint()
+                setDoc(fn(doc))
+              }}
+            />
+          )
+        }
+      />
     </div>
   )
 }

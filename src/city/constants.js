@@ -15,12 +15,13 @@ export const USES = {
   casas: { label: 'Casas', icon: '🏠' },
   edificios: { label: 'Edificios', icon: '🏢' },
   comercios: { label: 'Comercios', icon: '🏪' },
-  parque: { label: 'Parque', icon: '🌳' },
+  parque: { label: 'Parque (manzana)', icon: '🌳' },
   colegio: { label: 'Colegio', icon: '🏫' },
   universidad: { label: 'Universidad', icon: '🎓' },
   hospital: { label: 'Hospital', icon: '🏥' },
   industria: { label: 'Industria', icon: '🏭' },
   parqueIndustrial: { label: 'Parque industrial', icon: '🏗️' },
+  carcel: { label: 'Cárcel', icon: '⛓️' },
 }
 
 // Lugares sueltos: se ponen con un clic, mirando a la calle más cercana.
@@ -35,6 +36,14 @@ export const PLACES = {
   subte: { label: 'Subte', icon: 'Ⓜ️', w: 24, d: 20, h: 7 },
   colectivo: { label: 'Colectivo', icon: '🚌', w: 40, d: 30, h: 6 },
   tranvia: { label: 'Tranvía', icon: '🚋', w: 40, d: 30, h: 8 },
+  comisaria: { label: 'Comisaría', icon: '🚓', w: 22, d: 20, h: 9 },
+  bomberos: { label: 'Bomberos', icon: '🚒', w: 22, d: 24, h: 9 },
+  senal: { label: 'Señales', icon: '🛑', w: 0.9, d: 0.5, h: 3, walk: true },
+  semaforo: { label: 'Semáforo', icon: '🚦', w: 1, d: 1, h: 5, walk: true },
+  luminaria: { label: 'Luminaria', icon: '💡', w: 1, d: 1, h: 6, walk: true },
+  barrera: { label: 'Barreras', icon: '🚧', w: 3, d: 12, h: 1.2, mid: true },
+  pasoNivel: { label: 'Paso a nivel', icon: '🚸', w: 14, d: 16, h: 4, mid: true },
+  pasoBajo: { label: 'Paso bajo nivel', icon: '🌁', w: 18, d: 30, h: 8, mid: true },
   parque: { label: 'Plaza', icon: '⛲', free: true },
   bosque: { label: 'Bosque', icon: '🌲', free: true },
   selva: { label: 'Selva', icon: '🌴', free: true },
@@ -97,11 +106,64 @@ export const VARIANTS = {
   ],
   colectivo: [
     { id: 'central', label: 'Terminal', w: 40, d: 30, h: 6 },
-    { id: 'parada', label: 'Parada', w: 4.5, d: 1.8, h: 2.6, walk: true },
+    { id: 'parada', label: 'Parada en la vereda', w: 4.5, d: 1.8, h: 2.6, walk: true },
+    { id: 'centro', label: 'Parada en el medio de la calle', w: 18, d: 3, h: 2.6, mid: true },
   ],
   tranvia: [
     { id: 'central', label: 'Cochera central', w: 40, d: 30, h: 8 },
-    { id: 'parada', label: 'Parada', w: 14, d: 2.6, h: 2.6, walk: true },
+    { id: 'parada', label: 'Parada en la vereda', w: 14, d: 2.6, h: 2.6, walk: true },
+    { id: 'centro', label: 'Parada en el medio de la calle', w: 24, d: 3.2, h: 2.6, mid: true },
+  ],
+  comisaria: [
+    { id: 'chica', label: 'Comisaría de barrio', w: 16, d: 14, h: 7 },
+    { id: 'central', label: 'Jefatura central', w: 34, d: 28, h: 16 },
+  ],
+  bomberos: [
+    { id: 'chica', label: 'Cuartel de barrio', w: 16, d: 20, h: 8 },
+    { id: 'central', label: 'Cuartel central', w: 26, d: 26, h: 10 },
+  ],
+  senal: [
+    { id: 'pare', label: 'Pare' },
+    { id: 'ceda', label: 'Ceda el paso' },
+    { id: 'velocidad', label: 'Velocidad máxima' },
+    { id: 'noEstacionar', label: 'No estacionar' },
+    { id: 'unico', label: 'Sentido único' },
+    { id: 'peatonal', label: 'Cruce peatonal' },
+    { id: 'escuela', label: 'Zona escolar' },
+    { id: 'nombreCalle', label: 'Nombre de calle' },
+  ],
+  semaforo: [
+    { id: 'brazo', label: 'Con brazo sobre la calle' },
+    { id: 'poste', label: 'En poste' },
+    { id: 'peatonal', label: 'Peatonal' },
+  ],
+  luminaria: [
+    { id: 'clasica', label: 'Farol clásico (Praga)' },
+    { id: 'moderna', label: 'LED moderna' },
+    { id: 'doble', label: 'Doble brazo' },
+  ],
+  barrera: [
+    { id: 'hormigon', label: 'Hormigón (New Jersey)' },
+    { id: 'valla', label: 'Valla de obra' },
+    { id: 'levadiza', label: 'Barrera levadiza (peaje)' },
+    { id: 'conos', label: 'Conos' },
+    { id: 'lomo', label: 'Lomo de burro' },
+  ],
+  pasoBajo: [
+    { id: 'tren', label: 'El tren pasa por arriba' },
+    { id: 'calle', label: 'Otra calle pasa por arriba' },
+  ],
+  via: [
+    { id: 'tren', label: 'Vía de tren (doble)' },
+    { id: 'tranvia', label: 'Vía de tranvía (sobre pasto)' },
+  ],
+  carril: [
+    { id: 'tranvia', label: 'Rieles de tranvía en la calle' },
+    { id: 'bus', label: 'Carril exclusivo bus' },
+    { id: 'emergencia', label: 'Carril policía y ambulancia' },
+    { id: 'busEmergencia', label: 'Bus + policía y ambulancia' },
+    { id: 'bici', label: 'Bicisenda' },
+    { id: 'quitar', label: 'Quitar (calle normal)' },
   ],
   restaurante: [
     { id: 'parrilla', label: 'Parrilla' },
@@ -113,7 +175,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', via: 'tren', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [
@@ -129,7 +191,8 @@ export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universi
 export function placeSize(type, variant) {
   const v = VARIANTS[type]?.find((x) => x.id === variant)
   const def = PLACES[type]
-  return v?.w ? { w: v.w, d: v.d, h: v.h, walk: !!v.walk } : { w: def.w, d: def.d, h: def.h }
+  if (v?.w) return { w: v.w, d: v.d, h: v.h, walk: !!v.walk, mid: !!v.mid }
+  return { w: def.w, d: def.d, h: def.h, walk: !!def.walk, mid: !!def.mid }
 }
 
 const useTool = (id) => ({
@@ -155,11 +218,11 @@ const placeTool = (id, hint) => ({
 
 export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para moverte · clic derecho o Shift + arrastrar para girar · rueda o pellizco para acercar · flechas del teclado para moverte' },
-  { id: 'manzanas', icon: '▦', label: 'Manzanas', hint: 'Arrastrá sobre el terreno para crear muchas manzanas de una vez' },
+  { id: 'manzanas', icon: '▦', label: 'Barrio nuevo', hint: 'Arrastrá sobre el terreno: se crea una cuadrícula de manzanas con sus calles. Después pintalas desde Zonas' },
   { id: 'calle', icon: '🛣️', label: 'Calle', hint: 'Clic donde empieza y clic donde termina · con Shift apretado seguís la calle desde ahí · Esc cancela' },
   { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
-  { id: 'calles', icon: '〰️', label: 'Esquinas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
-  ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'industria', 'parqueIndustrial', 'vacio'].map(useTool),
+  { id: 'calles', icon: '〰️', label: 'Esquinas y curvas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
+  ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'industria', 'parqueIndustrial', 'carcel', 'vacio'].map(useTool),
   placeTool('mala', 'Elegí el tamaño y hacé clic en una manzana: se acomoda mirando a la calle y nunca se sale de la manzana'),
   placeTool('restaurante', 'Elegí el tipo y hacé clic en una manzana (si cae sobre otro local, lo reemplaza)'),
   placeTool('supermercado', 'Elegí el tamaño, de minimercado a hipermercado, y hacé clic en una manzana (se achica si no entra)'),
@@ -167,8 +230,18 @@ export const TOOLS = [
   placeTool('farmacia', 'Clic en una manzana para poner una farmacia'),
   placeTool('tren', 'Elegí central o chica y hacé clic en una manzana (se acomoda a la calle)'),
   placeTool('subte', 'Estación central en una manzana, o boca de subte sobre la vereda'),
-  placeTool('colectivo', 'Terminal en una manzana, o parada sobre la vereda'),
-  placeTool('tranvia', 'Cochera central en una manzana, o parada sobre la vereda'),
+  placeTool('colectivo', 'Terminal en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
+  placeTool('tranvia', 'Cochera central en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
+  { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Clic donde empieza y clic donde termina la vía · con Shift seguís desde ahí · Esc cancela' },
+  { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
+  placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
+  placeTool('bomberos', 'Elegí el tamaño y hacé clic en una manzana: los portones miran a la calle'),
+  placeTool('senal', 'Elegí la señal y hacé clic cerca de la calle: va sobre la vereda'),
+  placeTool('semaforo', 'Hacé clic en una esquina: va sobre la vereda, mirando a la calle'),
+  placeTool('luminaria', 'Elegí el estilo y hacé clic sobre la vereda'),
+  placeTool('barrera', 'Elegí el tipo y hacé clic sobre una calle: cruza la calzada'),
+  placeTool('pasoNivel', 'Clic sobre la calle donde la cruza el tren: rieles, barreras y luces'),
+  placeTool('pasoBajo', 'Clic sobre la calle: el tren u otra calle pasa por arriba con un puente'),
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
   placeTool('selva', 'Clic para una selva mediana, o arrastrá para elegir el tamaño (bien tupida)'),
@@ -176,24 +249,23 @@ export const TOOLS = [
   { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
-  { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una manzana o en un lugar para ponerle nombre (por ejemplo, una universidad)' },
-  { id: 'borrar', icon: '🗑', label: 'Uno por uno', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
-  { id: 'borrarZona', icon: '⬚', label: 'Zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
+  { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una manzana, un lugar o una estación para ponerle nombre (al poner una estación te lo pregunta solo)' },
+  { id: 'borrar', icon: '🗑', label: 'Borrar', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
+  { id: 'borrarZona', icon: '⬚', label: 'Borrar zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
 ]
 
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 
 // Menú de abajo, agrupado
 export const GROUPS = [
-  { id: 'mirar', icon: '🖐', label: 'Mirar', tools: ['mirar'] },
-  { id: 'calles', icon: '🛣️', label: 'Calles', tools: ['manzanas', 'calle', 'puente', 'calles'] },
-  { id: 'zonas', icon: '🏘️', label: 'Manzanas', tools: ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital', 'vacio'] },
-  { id: 'lugares', icon: '📍', label: 'Locales', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia'] },
-  { id: 'verde', icon: '🌳', label: 'Verde', tools: ['parque', 'parqueLibre', 'bosque', 'selva'] },
-  { id: 'terreno', icon: '⛰️', label: 'Terreno', tools: ['agua', 'montana', 'altura'] },
-  { id: 'industria', icon: '🏭', label: 'Industria', tools: ['industria', 'parqueIndustrial'] },
-  { id: 'transporte', icon: '🚉', label: 'Transporte', tools: ['tren', 'subte', 'colectivo', 'tranvia'] },
-  { id: 'cambiar', icon: '🔄', label: 'Cambiar', tools: ['cambiar'] },
-  { id: 'nombrar', icon: '🏷️', label: 'Nombrar', tools: ['nombrar'] },
-  { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar', 'borrarZona'] },
+  { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Trazá barrios, calles y puentes', tools: ['manzanas', 'calle', 'puente', 'calles'] },
+  { id: 'zonas', icon: '🏘️', label: 'Zonas', desc: 'Pintá las manzanas: casas, edificios o comercios', tools: ['casas', 'edificios', 'comercios', 'vacio'] },
+  { id: 'servicios', icon: '🏛️', label: 'Servicios', desc: 'Escuelas, salud, seguridad y bomberos', tools: ['colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel'] },
+  { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia'] },
+  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías y carriles exclusivos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril'] },
+  { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras y cruces', tools: ['senal', 'semaforo', 'luminaria', 'barrera', 'pasoNivel', 'pasoBajo'] },
+  { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas y bosques', tools: ['parque', 'parqueLibre', 'bosque', 'selva'] },
+  { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
+  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua, montañas y altura', tools: ['agua', 'montana', 'altura'] },
+  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres y borrar', tools: ['cambiar', 'nombrar', 'borrar', 'borrarZona'] },
 ]
