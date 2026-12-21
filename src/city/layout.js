@@ -137,6 +137,7 @@ export function buildLayout(doc) {
     const mark = LISTS.map((k) => L[k].length)
     GENERATORS[block.use]?.(rnd, F, L, block)
     if (block.era && block.era !== 'original' && ERA_USES.includes(block.use)) applyEra(L, mark, block, mulberry32(block.seed + 7))
+    if (ERA_USES.includes(block.use)) detailBlock(L, mark, F.P(0.5, 0.5), block, mulberry32(block.seed + 13))
     if (block.name) {
       let y = top
       LISTS.forEach((k, i) => {
@@ -999,6 +1000,120 @@ function applyEra(L, mark, block, rnd) {
       }
     }
   }
+}
+
+// ---------- Detalles de fachada ----------
+const shade = (hex, k) => {
+  const n = parseInt(hex.slice(1), 16)
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v * k)))
+  return '#' + ((f(n >> 16) << 16) | (f((n >> 8) & 255) << 8) | f(n & 255)).toString(16).padStart(6, '0')
+}
+const AWNINGS = ['#b23a48', '#2a6f97', '#3a7d44', '#e09f3e', '#6d597a', '#335c67', '#9e2a2b']
+const DOORS = ['#4a3426', '#5c3d2e', '#2f3a40', '#6b4a35', '#3d2b1f']
+const RAILS = ['#e8e8e4', '#2d3035', '#7a8a96']
+
+// Caras de una caja: normal hacia afuera, ancho de la cara y distancia al centro
+function faces(b) {
+  const c = Math.cos(b.ry)
+  const s = Math.sin(b.ry)
+  return [
+    { nx: s, nz: c, width: b.w, half: b.d / 2 },
+    { nx: -s, nz: -c, width: b.w, half: b.d / 2 },
+    { nx: c, nz: -s, width: b.d, half: b.w / 2 },
+    { nx: -c, nz: s, width: b.d, half: b.w / 2 },
+  ]
+}
+
+// Pone una caja pegada a una cara: t = corrimiento a lo largo, out = cuánto sale
+function onFace(L, b, f, t, y, w, out, h, color, gap = 0) {
+  const tx = f.nz
+  const tz = -f.nx
+  const k = f.half + gap + out / 2
+  L.boxes.push({ x: b.x + f.nx * k + tx * t, y, z: b.z + f.nz * k + tz * t, w, d: out, h, ry: Math.atan2(f.nx, f.nz), color })
+}
+
+function detailBlock(L, mark, center, block, rnd) {
+  const kinds = [['towers', mark[0]], ['shops', mark[1]], ['houses', mark[2]]]
+  const ends = kinds.map(([k]) => L[k].length)
+  const era = block.era || 'original'
+  kinds.forEach(([k, i0], ki) => {
+    for (let j = i0; j < ends[ki]; j++) {
+      const b = L[k][j]
+      if (b.w < 3 || b.d < 3 || b.h < 2.5) continue
+      const fs = faces(b)
+      const dx = b.x - center.x
+      const dz = b.z - center.z
+      fs.sort((p, q) => q.nx * dx + q.nz * dz - (p.nx * dx + p.nz * dz))
+      const front = fs[0]
+      const back = fs[1].nx * front.nx + fs[1].nz * front.nz < -0.5 ? fs[1] : fs.find((f) => f.nx * front.nx + f.nz * front.nz < -0.5)
+      const top = b.y + b.h
+      const house = k === 'houses' || (k === 'shops' && block.use === 'casas')
+
+      // Zócalo más oscuro
+      L.boxes.push({ ...b, w: b.w + 0.12, d: b.d + 0.12, h: Math.min(0.7, b.h * 0.2), color: shade(b.color, 0.7) })
+
+      // Puerta (y escalón) mirando a la calle
+      const dw = house ? 1.1 : 1.8
+      const dh = house ? 2.2 : 2.6
+      const dt = house ? range(rnd, -0.25, 0.25) * front.width : 0
+      onFace(L, b, front, dt, b.y, dw + 0.5, 0.12, dh + 0.35, shade(b.color, 1.15))
+      onFace(L, b, front, dt, b.y, dw, 0.14, dh, pick(rnd, DOORS))
+      onFace(L, b, front, dt, b.y, dw + 0.8, 0.6, 0.2, '#b9b4aa')
+
+      if (house) {
+        // Alerito sobre la puerta y chimenea
+        onFace(L, b, front, dt, b.y + dh + 0.25, dw + 0.9, 0.9, 0.14, shade(b.color, 0.75))
+        if (rnd() < 0.6) {
+          const ox = range(rnd, -0.3, 0.3) * b.w
+          const oz = range(rnd, -0.25, 0.25) * b.d
+          L.boxes.push({ ...shift(b, ox, oz), y: top, w: 0.8, d: 0.8, h: range(rnd, 2.6, 3.8), color: pick(rnd, ['#8d4a3a', '#7a6a5e', '#9b5b45']) })
+        }
+        // Postigos a los lados de algunas ventanas de planta baja
+        if (era === 'austro' || rnd() < 0.3) {
+          const sc = pick(rnd, ['#3f6f5a', '#5a3d2b', '#2f4f6f'])
+          for (const t of [-0.32, 0.32]) {
+            if (Math.abs(t * front.width - dt) < dw) continue
+            onFace(L, b, front, t * front.width - 0.85, b.y + 1.0, 0.35, 0.08, 1.5, sc)
+            onFace(L, b, front, t * front.width + 0.85, b.y + 1.0, 0.35, 0.08, 1.5, sc)
+          }
+        }
+        continue
+      }
+
+      // Cornisa / remate en techos planos
+      if (era !== 'ochenta') L.boxes.push({ ...b, y: top - 0.15, w: b.w + 0.5, d: b.d + 0.5, h: 0.45, color: shade(b.color, era === 'austro' ? 1.2 : 0.85) })
+
+      // Toldos de locales en planta baja
+      if (block.use === 'comercios' || (k === 'towers' && b.h > 8 && rnd() < 0.5)) {
+        const n = Math.max(1, Math.floor(front.width / 5))
+        const c = pick(rnd, AWNINGS)
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) * (front.width / n) - front.width / 2
+          if (Math.abs(t - dt) < dw) continue
+          onFace(L, b, front, t, b.y + 3.0, front.width / n - 0.8, 1.3, 0.22, rnd() < 0.8 ? c : pick(rnd, AWNINGS))
+        }
+      }
+
+      // Balcones en edificios de departamentos
+      if (k === 'towers' && b.h > 9 && b.h < 70 && block.use !== 'hospital' && block.use !== 'universidad' && block.use !== 'colegio' && rnd() < (era === 'actual' ? 0.8 : 0.6)) {
+        const rail = era === 'actual' ? '#9fc3d6' : era === 'austro' ? '#2d3035' : pick(rnd, RAILS)
+        const cont = era === 'actual' && rnd() < 0.5
+        for (const f of [front, back].filter(Boolean)) {
+          const cols = Math.max(1, Math.floor(f.width / 5.5))
+          const bw = cont ? f.width - 1 : Math.min(3, f.width / cols - 1)
+          let count = 0
+          for (let y = b.y + 3.6; y < top - 2.5 && count < 60; y += 3.2) {
+            for (let i = 0; i < (cont ? 1 : cols); i++) {
+              const t = cont ? 0 : (i + 0.5) * (f.width / cols) - f.width / 2
+              onFace(L, b, f, t, y, bw, 1.2, 0.18, shade(b.color, 0.9))
+              onFace(L, b, f, t, y + 0.18, bw, 0.08, 0.95, rail, 1.12)
+              count++
+            }
+          }
+        }
+      }
+    }
+  })
 }
 
 const GENERATORS = {

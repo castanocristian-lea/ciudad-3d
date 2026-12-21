@@ -42,7 +42,18 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         float bWin = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.78);
         bWin *= side * step(${minY.toFixed(2)}, vWPos.y);
         float bHash = fract(sin(dot(floor(cell) + floor(facePos * 0.37), vec2(12.9898, 78.233))) * 43758.5453);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${g.r.toFixed(3)}, ${g.g.toFixed(3)}, ${g.b.toFixed(3)}), bWin * 0.85);`,
+        // Marco, alféizar, sombra del dintel y línea de piso: da relieve sin geometría
+        float bFrame = step(0.14, f.x) * step(f.x, 0.86) * step(0.19, f.y) * step(f.y, 0.84) * side * step(${minY.toFixed(2)}, vWPos.y) * (1.0 - bWin);
+        float bSill = step(0.12, f.x) * step(f.x, 0.88) * step(0.16, f.y) * step(f.y, 0.25) * side * step(${minY.toFixed(2)}, vWPos.y);
+        float bLine = side * (1.0 - step(0.035, f.y)) * step(${minY.toFixed(2)}, vWPos.y);
+        diffuseColor.rgb *= 1.0 - bLine * 0.12;
+        diffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb * 1.25 + 0.06, vec3(1.0)), bFrame * 0.8);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.92, 0.89), bSill * (1.0 - bWin) * 0.9);
+        vec3 bGlass = vec3(${g.r.toFixed(3)}, ${g.g.toFixed(3)}, ${g.b.toFixed(3)});
+        bGlass = mix(bGlass, vec3(0.55, 0.68, 0.8), step(0.72, bHash) * 0.45);
+        bGlass = mix(bGlass, vec3(0.86, 0.82, 0.74), step(bHash, 0.12) * 0.6);
+        bGlass *= mix(0.5, 1.0, smoothstep(0.0, 0.12, 0.78 - f.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWin * 0.9);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
