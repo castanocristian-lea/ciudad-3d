@@ -260,7 +260,7 @@ const placeTool = (id, hint) => ({
 export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para moverte · clic derecho o Shift + arrastrar para girar · rueda o pellizco para acercar · flechas del teclado para moverte' },
   { id: 'manzanas', icon: '▦', label: 'Barrio nuevo', hint: 'Arrastrá sobre el terreno: se crea una cuadrícula de manzanas con sus calles. Después pintalas desde Zonas' },
-  { id: 'calle', icon: '🛣️', label: 'Calle o vía', variantKey: 'calle', hint: 'Elegí qué trazar. Clic donde empieza y clic donde termina · con Shift seguís desde ahí · Esc cancela. Si trazás tranvía sobre calles que ya existen, les pone rieles.' },
+  { id: 'calle', icon: '🛣️', label: 'Calle o vía', variantKey: 'calle', hint: 'Calle: clic donde empieza y clic donde termina (con Shift seguís). Vías: cuadra por cuadra, clic en cada esquina; la vía sigue hasta Esc o doble clic. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
   { id: 'calles', icon: '〰️', label: 'Esquinas y curvas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
   ...['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'industria', 'parqueIndustrial', 'carcel', 'vacio'].map(useTool),
@@ -273,7 +273,7 @@ export const TOOLS = [
   placeTool('subte', 'Estación central en una manzana, o boca de subte sobre la vereda'),
   placeTool('colectivo', 'Terminal en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
   placeTool('tranvia', 'Cochera central en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
-  { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Igual que las calles: clic donde empieza y clic donde termina · con Shift seguís desde ahí · Esc cancela. Tranvía sobre calles que ya existen = rieles en esas calles.' },
+  { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Cuadra por cuadra: clic en cada esquina y la vía va siguiendo; Esc o doble clic termina. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
   placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),

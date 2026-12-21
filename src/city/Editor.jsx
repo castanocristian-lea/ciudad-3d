@@ -360,8 +360,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     return p ? { ...p, y: Math.max(0, p.y) } : null
   }
 
+  // Vías (tranvía o tren): se ponen cuadra por cuadra, la línea sigue pegada al mouse hasta Esc o doble clic
+  const railKind = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle'))
   const snapPoint = (p) => {
-    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8)
+    const id = nearestNode(docRef.current.nodes, p.x, p.z, railKind ? 16 : 8)
     return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
   }
 
@@ -418,7 +420,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         let nd = docRef.current
         for (const k of path.keys) nd = setLane(nd, k, 'tranvia')
         commit(nd)
-        if (shift) setChain({ id: path.end, ...nd.nodes[path.end] })
+        if (shift || railKind) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
           setChain(null)
           setLineEnd(null)
@@ -433,7 +435,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         commit(r.doc)
       }
       // Con Shift se sigue la misma calle; si no, termina acá
-      if (shift) setChain({ id: r.end, ...r.doc.nodes[r.end] })
+      if (shift || railKind) setChain({ id: r.end, ...r.doc.nodes[r.end] })
       else {
         setChain(null)
         setLineEnd(null)
