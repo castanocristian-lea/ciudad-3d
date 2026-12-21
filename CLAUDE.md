@@ -6,8 +6,8 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 
 ## Mapa de archivos (src/)
 - `App.jsx` — estado global: ciudades (lista + doc abierto), undo/redo (checkpoint), opciones (blockSize, brushSize, step, variants), diálogo de nombre, Canvas + OrbitControls (zoomToCursor, maxDistance 5000, far 40000).
-- `CityPanel.jsx` — panel arriba-izq: nombre de ciudad, nueva ciudad, noche, "Mis ciudades".
-- `Toolbar.jsx` — menú de abajo por GRUPOS (constants.GROUPS); fila de herramientas del grupo; barra de ayuda con sliders y chips de variantes.
+- `CityPanel.jsx` — parte de arriba del panel izquierdo: nombre de ciudad, nueva ciudad, noche, "Mis ciudades". El contenedor del panel está en App.jsx.
+- `Toolbar.jsx` — menú VERTICAL dentro del panel izquierdo (debajo de CityPanel): deshacer/rehacer, grupos (constants.GROUPS) que se despliegan con sus herramientas, ayuda, chips de variantes y sliders.
 - `city/constants.js` — WORLD 6000 m, SEG 600 (celda 10 m), USES (zonas de manzana), PLACES (locales sueltos con w/d/h), VARIANTS, TOOLS, TOOL_BY_ID, GROUPS. **Agregar herramientas acá primero.**
 - `city/model.js` — doc puro (sin React): emptyDoc, upgradeDoc, createGrid/planGrid, setUse, raiseBlock, moveNode, setCurve, addStreet/deleteStreet, addPlace/deletePlace, setName, deleteBlock, brush (terreno), rayTerrain, heightAt, deriveEdges, sampleEdge, nearestNode.
 - `city/layout.js` — doc → listas para dibujar (towers, shops, houses, roofs, boxes, trees, lamps, dashes, discs, roads{key,pts,bridge}, slabs, signs, hits, labels). GENERATORS por uso de manzana (casas/edificios/comercios con variantes, hospital, parque, colegio, universidad…); HOUSE/BUILDINGS/SHOPS = estilos; SHOP_STYLES = locales (mala, kiosco, farmacia, parrilla, pizzeria, cafe, sushi, hamburguesas, heladeria); supermarket, freePark; puentes en bridgeProfile.

@@ -258,18 +258,19 @@ export default function App() {
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/70">Cargando ciudad…</div>
       )}
 
-      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4">
-        <CityPanel
-          cities={cities}
-          current={current}
-          night={night}
-          onCreate={create}
-          onOpen={openCity}
-          onRename={rename}
-          onDelete={remove}
-          onToggleNight={() => setNight((n) => !n)}
-        />
-        <div className="flex justify-center">
+      {/* Menú lateral: la ciudad arriba y las herramientas abajo */}
+      <div className="pointer-events-none absolute inset-y-0 left-0 flex p-3">
+        <div className="pointer-events-auto flex max-h-full w-72 flex-col overflow-hidden rounded-2xl bg-black/55 text-white shadow-xl backdrop-blur">
+          <CityPanel
+            cities={cities}
+            current={current}
+            night={night}
+            onCreate={create}
+            onOpen={openCity}
+            onRename={rename}
+            onDelete={remove}
+            onToggleNight={() => setNight((n) => !n)}
+          />
           <Toolbar
             tool={tool}
             setTool={setTool}

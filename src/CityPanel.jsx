@@ -28,7 +28,7 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
   }
 
   return (
-    <div className="pointer-events-auto w-72 rounded-2xl bg-black/50 p-4 text-white shadow-lg backdrop-blur">
+    <div className="shrink-0 p-4">
       {/* Ciudad actual */}
       {renaming ? (
         <form onSubmit={submitRename} className="flex gap-2">
