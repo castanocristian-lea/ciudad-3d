@@ -105,7 +105,8 @@ export const TOOLS = [
   { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una manzana o en un lugar para ponerle nombre (por ejemplo, una universidad)' },
-  { id: 'borrar', icon: '🗑', label: 'Borrar', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
+  { id: 'borrar', icon: '🗑', label: 'Uno por uno', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
+  { id: 'borrarZona', icon: '⬚', label: 'Zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
 ]
 
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
@@ -118,5 +119,5 @@ export const GROUPS = [
   { id: 'lugares', icon: '📍', label: 'Locales', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia', 'parqueLibre'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', tools: ['agua', 'montana', 'altura'] },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', tools: ['nombrar'] },
-  { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar'] },
+  { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar', 'borrarZona'] },
 ]

@@ -7,6 +7,7 @@ import {
   addStreet,
   brush,
   createGrid,
+  deleteArea,
   deleteBlock,
   deletePlace,
   deleteStreet,
@@ -92,6 +93,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const z = (d.start.z + d.end.z) / 2
           checkpoint()
           setDoc(addPlace(docRef.current, { type: 'parque', x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
+        }
+      }
+      if (d?.type === 'zone' && d.end) {
+        const r = { x0: Math.min(d.start.x, d.end.x), x1: Math.max(d.start.x, d.end.x), z0: Math.min(d.start.z, d.end.z), z1: Math.max(d.start.z, d.end.z) }
+        const next = deleteArea(docRef.current, r)
+        if (next !== docRef.current) {
+          checkpoint()
+          setDoc(next)
         }
       }
       setRect(null)
@@ -213,9 +222,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (!active || e.button !== 0) return
     e.stopPropagation()
     const u = e.object.userData
-    if (tool === 'manzanas' || tool === 'parqueLibre') {
+    if (tool === 'manzanas' || tool === 'parqueLibre' || tool === 'borrarZona') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
-      if (p) drag.current = { type: tool === 'manzanas' ? 'rect' : 'park', start: p }
+      if (p) drag.current = { type: { manzanas: 'rect', parqueLibre: 'park', borrarZona: 'zone' }[tool], start: p }
     } else if (streetTool) {
       const p = groundPoint(e)
       if (!p) return
@@ -280,7 +289,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (p) setLineEnd(snapPoint(p))
     }
     if (!d) return
-    if (d.type === 'rect' || d.type === 'park') {
+    if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (!p) return
       d.end = p
@@ -288,7 +297,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       else {
         const x = (d.start.x + p.x) / 2
         const z = (d.start.z + p.z) / 2
-        setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: 1 })
+        setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: d.type === 'zone' ? 40 : 1, zone: d.type === 'zone' })
       }
     } else if (d.type === 'paint') {
       applyBlockTool(u.blockId, false)
@@ -328,7 +337,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
       }
     }
-    if (parkRect) out.push(parkRect)
+    if (parkRect && !parkRect.zone) out.push(parkRect)
     if (ghost) out.push(ghost)
     if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
@@ -360,6 +369,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
 
       {preview.length > 0 && (
         <Instanced items={preview} geometry={geometries.box} material={materials.preview} map={boxMap} castShadow={false} receiveShadow={false} />
+      )}
+
+      {parkRect?.zone && (
+        <mesh position={[parkRect.x, parkRect.y + 20, parkRect.z]} material={materials.eraseZone} raycast={() => null}>
+          <boxGeometry args={[parkRect.w, 40, parkRect.d]} />
+        </mesh>
       )}
 
       {cursor && (

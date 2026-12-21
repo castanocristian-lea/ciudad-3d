@@ -4,7 +4,7 @@
 // - curves: calles curvadas, clave "a|b" -> punto de control { x, z }
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
-import { CELL, DEFAULT_ROAD, SEG, WORLD } from './constants'
+import { CELL, DEFAULT_ROAD, PLACES, SEG, WORLD } from './constants'
 
 export function emptyDoc() {
   return {
@@ -291,6 +291,25 @@ export function deleteStreet(doc, key) {
   const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets }, curves: { ...doc.curves } }
   delete next.streets[key]
   return prune(next)
+}
+
+// Borra todo lo que toque el rectángulo
+export function deleteArea(doc, { x0, x1, z0, z1 }) {
+  const N = doc.nodes
+  const touches = (pts, pad = 0) => {
+    const xs = pts.map((p) => p.x)
+    const zs = pts.map((p) => p.z)
+    return Math.max(...xs) + pad >= x0 && Math.min(...xs) - pad <= x1 && Math.max(...zs) + pad >= z0 && Math.min(...zs) - pad <= z1
+  }
+  const next = { ...doc, nodes: { ...N }, blocks: { ...doc.blocks }, streets: { ...doc.streets }, places: { ...doc.places }, curves: { ...doc.curves } }
+  let n = 0
+  for (const [id, b] of Object.entries(doc.blocks)) if (touches(b.n.map((k) => N[k]))) delete next.blocks[id], n++
+  for (const [k, st] of Object.entries(doc.streets || {})) if (touches([N[st.a], N[st.b]], doc.road / 2)) delete next.streets[k], n++
+  for (const [id, p] of Object.entries(doc.places || {})) {
+    const r = Math.max(p.w || PLACES[p.type]?.w || 5, p.d || PLACES[p.type]?.d || 5) / 2
+    if (touches([p], r)) delete next.places[id], n++
+  }
+  return n ? prune(next) : doc
 }
 
 // ---------- Lugares sueltos (locales, plazas) ----------

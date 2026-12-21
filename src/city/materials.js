@@ -72,6 +72,7 @@ export const materials = {
   handleNode: new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }),
   handleCurve: new THREE.MeshBasicMaterial({ color: '#4fd1ff', depthTest: false }),
   catcher: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  eraseZone: new THREE.MeshBasicMaterial({ color: '#ff4d4d', transparent: true, opacity: 0.22, depthWrite: false }),
   placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
   plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
   roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
