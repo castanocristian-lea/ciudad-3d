@@ -29,7 +29,9 @@ export const PLACES = {
   supermercado: { label: 'Súper', icon: '🛒', w: 30, d: 36, h: 7 },
   kiosco: { label: 'Kiosco', icon: '🍬', w: 4.5, d: 4.5, h: 3 },
   farmacia: { label: 'Farmacia', icon: '💊', w: 9, d: 10, h: 4.5 },
-  parque: { label: 'Plaza', icon: '🌲' },
+  parque: { label: 'Plaza', icon: '⛲', free: true },
+  bosque: { label: 'Bosque', icon: '🌲', free: true },
+  selva: { label: 'Selva', icon: '🌴', free: true },
 }
 
 // Estilos para elegir (para que no sea todo igual)
@@ -100,7 +102,9 @@ export const TOOLS = [
   placeTool('supermercado', 'Clic cerca de una calle para poner un supermercado con estacionamiento'),
   placeTool('kiosco', 'Clic cerca de una calle para poner un kiosco'),
   placeTool('farmacia', 'Clic cerca de una calle para poner una farmacia'),
-  { ...placeTool('parque', 'Arrastrá sobre el terreno para hacer una plaza o parque donde quieras'), id: 'parqueLibre' },
+  { ...placeTool('parque', 'Arrastrá sobre el terreno para hacer una plaza donde quieras, sin manzana'), id: 'parqueLibre' },
+  placeTool('bosque', 'Arrastrá un rectángulo para plantar un bosque (sigue las montañas, no entra al agua)'),
+  placeTool('selva', 'Arrastrá un rectángulo para plantar una selva bien tupida'),
   { id: 'agua', icon: '💧', label: 'Agua', hint: 'Pintá ríos, lagos o mar. Con Shift (⇧) lo volvés a tierra' },
   { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
@@ -115,8 +119,9 @@ export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 export const GROUPS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', tools: ['mirar'] },
   { id: 'calles', icon: '🛣️', label: 'Calles', tools: ['manzanas', 'calle', 'puente', 'calles'] },
-  { id: 'zonas', icon: '🏘️', label: 'Manzanas', tools: ['casas', 'edificios', 'comercios', 'parque', 'colegio', 'universidad', 'hospital', 'vacio'] },
-  { id: 'lugares', icon: '📍', label: 'Locales', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia', 'parqueLibre'] },
+  { id: 'zonas', icon: '🏘️', label: 'Manzanas', tools: ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital', 'vacio'] },
+  { id: 'lugares', icon: '📍', label: 'Locales', tools: ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia'] },
+  { id: 'verde', icon: '🌳', label: 'Verde', tools: ['parque', 'parqueLibre', 'bosque', 'selva'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', tools: ['agua', 'montana', 'altura'] },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', tools: ['nombrar'] },
   { id: 'borrar', icon: '🗑', label: 'Borrar', tools: ['borrar', 'borrarZona'] },

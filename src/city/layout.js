@@ -1,6 +1,6 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, sampleEdge } from './model'
+import { deriveEdges, heightAt, sampleEdge } from './model'
 import { PLACES, SIDEWALK_H, SIDEWALK_W } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -154,6 +154,7 @@ export function buildLayout(doc) {
   for (const [id, p] of places) {
     const rnd = mulberry32(p.seed)
     if (p.type === 'parque') freePark(rnd, p, L, id)
+    else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
   }
@@ -342,6 +343,27 @@ function freePark(rnd, p, L, id) {
   }
   L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
   if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 12 })
+}
+
+const FOREST = {
+  bosque: { per: 30, sMin: 0.9, sMax: 1.8, colors: ['#2f5a2c', '#365f30', '#2a4f29', '#3d6b35', '#4a7a3c'], bush: 0 },
+  selva: { per: 14, sMin: 1.2, sMax: 2.6, colors: ['#1f6b2a', '#2a8a33', '#3a9a3a', '#1a5a24', '#4caf3f', '#2d7d2d'], bush: 0.5 },
+}
+
+// Bosque o selva: árboles que siguen el terreno; no crecen en el agua
+function forest(rnd, p, L, id, terrain) {
+  const F = FOREST[p.type]
+  const T = placeFrame(p)
+  const count = Math.min(5000, Math.round((p.w * p.d) / F.per))
+  for (let k = 0; k < count; k++) {
+    const q = T.W(range(rnd, -0.5, 0.5) * p.w, range(rnd, -0.5, 0.5) * p.d)
+    const y = heightAt(terrain, q.x, q.z)
+    if (y < 0.2) continue
+    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors) })
+    if (rnd() < F.bush) L.trees.push({ x: q.x + range(rnd, -2, 2), y, z: q.z + range(rnd, -2, 2), s: range(rnd, 0.4, 0.7), color: pick(rnd, F.colors) })
+  }
+  L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
+  if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: p.y + 25 })
 }
 
 function addDashes(dashes, pts, skip) {

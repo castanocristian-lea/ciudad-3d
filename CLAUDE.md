@@ -22,5 +22,5 @@ Cajas: {x,y,z,w,d,h,ry,color}; ry = atan2(dx,dz); frente de un place = local +z.
 
 ## Reglas
 - No commitear ni pushear salvo que el usuario lo pida. Sin GitHub todavía.
-- Ciudad de prueba "Prueba Claude" es mía (borrarla cuando el usuario quiera).
+- Hay UNA sola ciudad: "Govinda City". Probar ahí (no crear ciudades de prueba) y deshacer lo que se pruebe. Backups ocultos en IndexedDB: backup:govinda-2026-12-21, backup:prueba-2026-12-21.
 - Para cambios: tocar constants → model → layout → Editor/Toolbar, en ese orden; no releer archivos enteros, usar grep.

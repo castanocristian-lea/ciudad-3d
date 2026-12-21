@@ -69,7 +69,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [ghost, setGhost] = useState(null)
   const toolDef = TOOL_BY_ID[tool] || {}
   const variant = toolDef.variantKey ? options.variants[toolDef.variantKey] : null
-  const placeDef = toolDef.place && toolDef.id !== 'parqueLibre' ? PLACES[toolDef.place] : null
+  const freeArea = !!PLACES[toolDef.place]?.free
+  const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
   const blockTools = !!toolDef.use || tool === 'altura'
   const pickTools = tool === 'borrar' || tool === 'nombrar'
   const streetTool = tool === 'calle' || tool === 'puente'
@@ -92,7 +93,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const x = (d.start.x + d.end.x) / 2
           const z = (d.start.z + d.end.z) / 2
           checkpoint()
-          setDoc(addPlace(docRef.current, { type: 'parque', x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
+          setDoc(addPlace(docRef.current, { type: d.place, x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
         }
       }
       if (d?.type === 'zone' && d.end) {
@@ -222,9 +223,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (!active || e.button !== 0) return
     e.stopPropagation()
     const u = e.object.userData
-    if (tool === 'manzanas' || tool === 'parqueLibre' || tool === 'borrarZona') {
+    if (tool === 'manzanas' || freeArea || tool === 'borrarZona') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
-      if (p) drag.current = { type: { manzanas: 'rect', parqueLibre: 'park', borrarZona: 'zone' }[tool], start: p }
+      if (p) drag.current = { type: freeArea ? 'park' : tool === 'manzanas' ? 'rect' : 'zone', place: toolDef.place, start: p }
     } else if (streetTool) {
       const p = groundPoint(e)
       if (!p) return
