@@ -161,7 +161,8 @@ export function buildLayout(doc) {
   const places = Object.entries(doc.places || {})
   const prints = places.map(([, p]) => footprint(p)).filter(Boolean)
   if (prints.length) {
-    const free = (it) => !prints.some((f) => inRect(f, it.x, it.z))
+    // Rieles y carriles (keep) siguen de largo: una parada en el medio de la calle no los corta
+    const free = (it) => it.keep || !prints.some((f) => inRect(f, it.x, it.z))
     for (const k of [...LISTS, 'trees']) L[k] = L[k].filter(free)
   }
   for (const [id, p] of places) {
@@ -381,7 +382,7 @@ const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0
 function strip(L, sp, off, w, y, h, color) {
   const mx = (sp.a.x + sp.b.x) / 2 + sp.rx * off
   const mz = (sp.a.z + sp.b.z) / 2 + sp.rz * off
-  L.boxes.push({ x: mx, y: (sp.a.y + sp.b.y) / 2 + y, z: mz, w, d: sp.l, h, ry: sp.ry, color })
+  L.boxes.push({ x: mx, y: (sp.a.y + sp.b.y) / 2 + y, z: mz, w, d: sp.l, h, ry: sp.ry, color, keep: true })
 }
 
 // Catenaria: postes a un costado y cable sobre cada vía
@@ -451,7 +452,12 @@ function addLane(L, pts, half, lane) {
   if (total < cut * 2 + 4) return
   const { out } = spans(pts, cut, total - cut)
   if (lane === 'tranvia') {
-    for (const sp of out) for (const o of [-half / 2, half / 2]) for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.14, 0.04, 0.05, '#6f7276')
+    // Franja de adoquín gris claro con dos rieles de acero por sentido (como en Praga)
+    for (const sp of out)
+      for (const o of [-half / 2, half / 2]) {
+        strip(L, sp, o, 2.4, 0.035, 0.03, '#9b968c')
+        for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.16, 0.065, 0.05, '#c9ced3')
+      }
     catenary(L, out, [half + 0.9], [-half / 2, half / 2], 35)
     return
   }
