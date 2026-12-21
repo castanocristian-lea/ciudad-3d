@@ -34,10 +34,10 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         '#include <color_fragment>',
         `#include <color_fragment>
         float side = 1.0 - step(0.5, abs(vWNormal.y));
-        bool alongZ = abs(vWNormal.x) > 0.5;
-        vec2 fc = alongZ ? vec2(vWPos.z, vWPos.y) : vec2(vWPos.x, vWPos.y);
-        float facePos = alongZ ? vWPos.x : vWPos.z;
-        vec2 cell = vec2(fc.x / ${spacing.toFixed(2)}, fc.y / ${floor.toFixed(2)});
+        vec2 nxz = normalize(vWNormal.xz + vec2(1e-5));
+        vec2 tng = vec2(-nxz.y, nxz.x);
+        float facePos = dot(vWPos.xz, nxz);
+        vec2 cell = vec2(dot(vWPos.xz, tng) / ${spacing.toFixed(2)}, vWPos.y / ${floor.toFixed(2)});
         vec2 f = fract(cell);
         float bWin = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.78);
         bWin *= side * step(${minY.toFixed(2)}, vWPos.y);
@@ -63,9 +63,19 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
 export const materials = {
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
+  shops: makeWindowMaterial({ spacing: 3.2, floor: 4.2, minY: 0.6, lit: 0.8, glass: '#33505f' }),
+  terrain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
+  waterPlane: new THREE.MeshStandardMaterial({ color: '#3f7fae', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 }),
+  sidewalkHover: new THREE.MeshStandardMaterial({ color: '#cfe6ff', roughness: 0.9, emissive: '#3a6ea5', emissiveIntensity: 0.35 }),
+  preview: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.35, depthWrite: false }),
+  brushRing: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8, depthTest: false }),
+  handleNode: new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }),
+  handleCurve: new THREE.MeshBasicMaterial({ color: '#4fd1ff', depthTest: false }),
+  catcher: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
   plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
   roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
-  asphalt: new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95 }),
+  asphalt: new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }),
   sidewalk: new THREE.MeshStandardMaterial({ color: '#b9b5ad', roughness: 0.95 }),
   grass: new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }),
   ground: new THREE.MeshStandardMaterial({ color: '#6d8a58', roughness: 1 }),
@@ -81,6 +91,8 @@ export const materials = {
 // Geometrías con la base en y = 0 para poder escalarlas por altura
 export const geometries = {
   box: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+  disc: new THREE.CylinderGeometry(1, 1, 1, 24).translate(0, 0.5, 0),
+  sphere: new THREE.SphereGeometry(1, 12, 8),
   roof: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0),
   trunk: new THREE.CylinderGeometry(0.18, 0.25, 1, 6).translate(0, 0.5, 0),
   crown: new THREE.IcosahedronGeometry(1, 0),

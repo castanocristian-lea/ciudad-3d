@@ -1,0 +1,330 @@
+// Datos editables de una ciudad.
+// - nodes: esquinas (cruces de calles) { x, y, z }
+// - blocks: manzanas, cada una con sus 4 esquinas en orden { n: [a, b, c, d], use, seed, dens }
+// - curves: calles curvadas, clave "a|b" -> punto de control { x, z }
+// - terrain: alturas del terreno (agua y montañas)
+// Las calles no se guardan aparte: son los lados de las manzanas.
+import { CELL, DEFAULT_ROAD, SEG, WORLD } from './constants'
+
+export function emptyDoc() {
+  return {
+    v: 2,
+    nextId: 1,
+    road: DEFAULT_ROAD,
+    nodes: {},
+    blocks: {},
+    curves: {},
+    streets: {},
+    places: {},
+    terrain: new Float32Array((SEG + 1) * (SEG + 1)),
+    terrainRev: 0,
+  }
+}
+
+// Pone al día ciudades guardadas con versiones anteriores
+export function upgradeDoc(d) {
+  let doc = { streets: {}, places: {}, ...d }
+  if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
+    // Terreno viejo (2400 m, 400 divisiones): se copia al centro del mapa nuevo, más grande
+    const old = doc.terrain
+    const OW = 2400
+    const OS = Math.round(Math.sqrt(old.length)) - 1
+    const oc = OW / OS
+    const t = new Float32Array((SEG + 1) * (SEG + 1))
+    for (let r = 0; r <= SEG; r++) {
+      for (let c = 0; c <= SEG; c++) {
+        const x = -WORLD / 2 + c * CELL
+        const z = -WORLD / 2 + r * CELL
+        if (Math.abs(x) > OW / 2 || Math.abs(z) > OW / 2) continue
+        const oc0 = Math.min(OS, Math.round((x + OW / 2) / oc))
+        const or0 = Math.min(OS, Math.round((z + OW / 2) / oc))
+        t[r * (SEG + 1) + c] = old[or0 * (OS + 1) + oc0]
+      }
+    }
+    doc = { ...doc, terrain: t, terrainRev: (doc.terrainRev || 0) + 1 }
+  }
+  return { ...doc, v: 2 }
+}
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+export const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+const randSeed = () => Math.floor(Math.random() * 2 ** 31)
+
+// ---------- Terreno ----------
+export function heightAt(t, x, z) {
+  const fx = (x + WORLD / 2) / CELL
+  const fz = (z + WORLD / 2) / CELL
+  const c = clamp(Math.floor(fx), 0, SEG - 1)
+  const r = clamp(Math.floor(fz), 0, SEG - 1)
+  const u = clamp(fx - c, 0, 1)
+  const v = clamp(fz - r, 0, 1)
+  const i = r * (SEG + 1) + c
+  const a = t[i] + (t[i + 1] - t[i]) * u
+  const b = t[i + SEG + 1] + (t[i + SEG + 2] - t[i + SEG + 1]) * u
+  return a + (b - a) * v
+}
+
+// Pincel: 'montana' sube (o baja con invert), 'agua' cava hasta debajo del nivel del agua (o rellena)
+export function brush(t, x, z, radius, mode, invert) {
+  const c0 = clamp(Math.floor((x - radius + WORLD / 2) / CELL), 0, SEG)
+  const c1 = clamp(Math.ceil((x + radius + WORLD / 2) / CELL), 0, SEG)
+  const r0 = clamp(Math.floor((z - radius + WORLD / 2) / CELL), 0, SEG)
+  const r1 = clamp(Math.ceil((z + radius + WORLD / 2) / CELL), 0, SEG)
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const px = -WORLD / 2 + c * CELL
+      const pz = -WORLD / 2 + r * CELL
+      const d = Math.hypot(px - x, pz - z) / radius
+      if (d >= 1) continue
+      const f = (1 - d * d) ** 2
+      const i = r * (SEG + 1) + c
+      if (mode === 'montana') {
+        t[i] = clamp(t[i] + (invert ? -1.6 : 1.6) * f, -6, 160)
+      } else {
+        const target = invert ? 0.2 : -3.5
+        t[i] += (target - t[i]) * Math.min(1, f * 0.35)
+      }
+    }
+  }
+}
+
+// Busca dónde toca un rayo al terreno
+export function rayTerrain(t, ray) {
+  const o = ray.origin
+  const d = ray.direction
+  if (d.y >= 0) return null
+  let prev = 0
+  for (let s = 0; s < 14000; s += 2.5) {
+    const x = o.x + d.x * s
+    const y = o.y + d.y * s
+    const z = o.z + d.z * s
+    if (Math.abs(x) > WORLD / 2 || Math.abs(z) > WORLD / 2) {
+      if (y < 0) return { x, y: 0, z }
+      prev = s
+      continue
+    }
+    if (y <= heightAt(t, x, z)) {
+      let lo = prev
+      let hi = s
+      for (let k = 0; k < 10; k++) {
+        const m = (lo + hi) / 2
+        const ym = o.y + d.y * m
+        if (ym <= heightAt(t, o.x + d.x * m, o.z + d.z * m)) hi = m
+        else lo = m
+      }
+      return { x: o.x + d.x * hi, y: o.y + d.y * hi, z: o.z + d.z * hi }
+    }
+    prev = s
+  }
+  return null
+}
+
+// ---------- Geometría ----------
+export function pointInPoly(x, z, pts) {
+  let inside = false
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i]
+    const b = pts[j]
+    if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside
+  }
+  return inside
+}
+
+export function deriveEdges(doc) {
+  const edges = new Map()
+  for (const b of Object.values(doc.blocks)) {
+    for (let i = 0; i < b.n.length; i++) {
+      const a = b.n[i]
+      const c = b.n[(i + 1) % b.n.length]
+      const key = edgeKey(a, c)
+      if (!edges.has(key)) edges.set(key, { key, a, b: c, inBlock: true })
+    }
+  }
+  for (const [key, s] of Object.entries(doc.streets || {})) {
+    const e = edges.get(key)
+    if (e) e.bridge = e.bridge || !!s.bridge
+    else edges.set(key, { key, a: s.a, b: s.b, bridge: !!s.bridge })
+  }
+  return edges
+}
+
+// Puntos a lo largo de una calle, de la esquina a a la b
+export function sampleEdge(doc, a, b) {
+  const A = doc.nodes[a]
+  const B = doc.nodes[b]
+  const c = doc.curves[edgeKey(a, b)]
+  if (!c) return [{ ...A }, { ...B }]
+  const pts = []
+  const N = 16
+  for (let k = 0; k <= N; k++) {
+    const t = k / N
+    const u = 1 - t
+    pts.push({
+      x: u * u * A.x + 2 * u * t * c.x + t * t * B.x,
+      y: A.y + (B.y - A.y) * t,
+      z: u * u * A.z + 2 * u * t * c.z + t * t * B.z,
+    })
+  }
+  return pts
+}
+
+export function edgeMidpoint(doc, a, b) {
+  const A = doc.nodes[a]
+  const B = doc.nodes[b]
+  const c = doc.curves[edgeKey(a, b)]
+  if (!c) return { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2, z: (A.z + B.z) / 2 }
+  return { x: 0.25 * A.x + 0.5 * c.x + 0.25 * B.x, y: (A.y + B.y) / 2, z: 0.25 * A.z + 0.5 * c.z + 0.25 * B.z }
+}
+
+// ---------- Edición ----------
+function prune(doc) {
+  const used = new Set()
+  for (const b of Object.values(doc.blocks)) b.n.forEach((n) => used.add(n))
+  for (const st of Object.values(doc.streets || {})) used.add(st.a).add(st.b)
+  for (const id of Object.keys(doc.nodes)) if (!used.has(id)) delete doc.nodes[id]
+  const edges = deriveEdges(doc)
+  for (const k of Object.keys(doc.curves)) if (!edges.has(k)) delete doc.curves[k]
+  return doc
+}
+
+export function nearestNode(nodes, x, z, maxDist) {
+  let best = null
+  let bd = maxDist
+  for (const [id, n] of Object.entries(nodes)) {
+    const d = Math.hypot(n.x - x, n.z - z)
+    if (d < bd) {
+      bd = d
+      best = id
+    }
+  }
+  return best
+}
+
+// Plan de una grilla de manzanas entre dos puntos (para la vista previa y para crearla)
+export function planGrid(doc, a, b, size) {
+  const pitch = size + doc.road
+  const snap = nearestNode(doc.nodes, a.x, a.z, Math.min(pitch * 0.35, 12))
+  const start = snap ? doc.nodes[snap] : a
+  const dx = b.x - start.x
+  const dz = b.z - start.z
+  const nx = clamp(Math.round(Math.abs(dx) / pitch), 1, 40)
+  const nz = clamp(Math.round(Math.abs(dz) / pitch), 1, 40)
+  return { x0: start.x, z0: start.z, sx: dx < 0 ? -1 : 1, sz: dz < 0 ? -1 : 1, nx, nz, pitch, size }
+}
+
+export function createGrid(doc, plan) {
+  const next = { ...doc, nodes: { ...doc.nodes }, blocks: { ...doc.blocks }, curves: { ...doc.curves } }
+  const existing = Object.values(doc.blocks).map((bl) => bl.n.map((id) => doc.nodes[id]))
+  const snapR = Math.min(plan.pitch * 0.3, 10)
+  const grid = []
+  for (let i = 0; i <= plan.nx; i++) {
+    grid.push([])
+    for (let j = 0; j <= plan.nz; j++) {
+      const x = plan.x0 + plan.sx * i * plan.pitch
+      const z = plan.z0 + plan.sz * j * plan.pitch
+      let id = nearestNode(next.nodes, x, z, snapR)
+      if (!id) {
+        id = `n${next.nextId++}`
+        next.nodes[id] = { x, y: Math.max(0, heightAt(doc.terrain, x, z)), z }
+      }
+      grid[i].push(id)
+    }
+  }
+  const keys = new Set(Object.values(doc.blocks).map((bl) => [...bl.n].sort().join(',')))
+  for (let i = 0; i < plan.nx; i++) {
+    for (let j = 0; j < plan.nz; j++) {
+      const ids = [grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]
+      if (new Set(ids).size < 4) continue
+      const key = [...ids].sort().join(',')
+      if (keys.has(key)) continue
+      const pts = ids.map((id) => next.nodes[id])
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4
+      const cz = pts.reduce((s, p) => s + p.z, 0) / 4
+      if (existing.some((poly) => pointInPoly(cx, cz, poly))) continue
+      keys.add(key)
+      next.blocks[`b${next.nextId++}`] = { n: ids, use: 'vacio', seed: randSeed(), dens: 0.6 }
+    }
+  }
+  return prune(next)
+}
+
+export function moveNode(doc, id, x, z) {
+  return { ...doc, nodes: { ...doc.nodes, [id]: { ...doc.nodes[id], x, z } } }
+}
+
+export function setCurve(doc, key, point) {
+  const curves = { ...doc.curves }
+  if (point) curves[key] = point
+  else delete curves[key]
+  return { ...doc, curves }
+}
+
+export function setUse(doc, id, use, variant = null) {
+  const b = doc.blocks[id]
+  if (!b || (b.use === use && (b.variant ?? null) === variant)) return doc
+  return { ...doc, blocks: { ...doc.blocks, [id]: { ...b, use, variant, seed: randSeed() } } }
+}
+
+// ---------- Calles sueltas y puentes ----------
+// p y q: { id? , x, z }. Devuelve la ciudad nueva y la esquina donde terminó (para seguir la calle)
+export function addStreet(doc, p, q, bridge) {
+  const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets } }
+  const node = (pt) => {
+    let id = pt.id && next.nodes[pt.id] ? pt.id : nearestNode(next.nodes, pt.x, pt.z, 8)
+    if (!id) {
+      id = `n${next.nextId++}`
+      next.nodes[id] = { x: pt.x, y: Math.max(0, heightAt(doc.terrain, pt.x, pt.z)), z: pt.z }
+    }
+    return id
+  }
+  const a = node(p)
+  const b = node(q)
+  const A = next.nodes[a]
+  const B = next.nodes[b]
+  if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
+  next.streets[edgeKey(a, b)] = { a, b, bridge: !!bridge }
+  return { doc: next, end: b }
+}
+
+export function deleteStreet(doc, key) {
+  if (!doc.streets?.[key]) return doc
+  const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets }, curves: { ...doc.curves } }
+  delete next.streets[key]
+  return prune(next)
+}
+
+// ---------- Lugares sueltos (locales, plazas) ----------
+export function addPlace(doc, place) {
+  const id = `p${doc.nextId}`
+  return { ...doc, nextId: doc.nextId + 1, places: { ...doc.places, [id]: { ...place, seed: randSeed() } } }
+}
+
+export function deletePlace(doc, id) {
+  if (!doc.places?.[id]) return doc
+  const places = { ...doc.places }
+  delete places[id]
+  return { ...doc, places }
+}
+
+// kind: 'block' o 'place'
+export function setName(doc, kind, id, name) {
+  const coll = kind === 'block' ? 'blocks' : 'places'
+  const item = doc[coll][id]
+  if (!item) return doc
+  return { ...doc, [coll]: { ...doc[coll], [id]: { ...item, name: name || undefined } } }
+}
+
+export function raiseBlock(doc, id, dy) {
+  const b = doc.blocks[id]
+  if (!b) return doc
+  const nodes = { ...doc.nodes }
+  for (const n of b.n) nodes[n] = { ...nodes[n], y: clamp(nodes[n].y + dy, -20, 120) }
+  return { ...doc, nodes }
+}
+
+export function deleteBlock(doc, id) {
+  if (!doc.blocks[id]) return doc
+  const next = { ...doc, nodes: { ...doc.nodes }, blocks: { ...doc.blocks }, curves: { ...doc.curves } }
+  delete next.blocks[id]
+  return prune(next)
+}

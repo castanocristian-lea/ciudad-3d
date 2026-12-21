@@ -1,0 +1,414 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { Instanced } from './CityView'
+import { geometries, materials } from './materials'
+import {
+  addPlace,
+  addStreet,
+  brush,
+  createGrid,
+  deleteBlock,
+  deletePlace,
+  deleteStreet,
+  deriveEdges,
+  edgeMidpoint,
+  heightAt,
+  moveNode,
+  nearestNode,
+  planGrid,
+  raiseBlock,
+  rayTerrain,
+  sampleEdge,
+  setCurve,
+  setUse,
+} from './model'
+import { PLACES, SIDEWALK_W, TOOL_BY_ID } from './constants'
+
+const plane = new THREE.Plane()
+const hit = new THREE.Vector3()
+const rayAtHeight = (ray, y) => {
+  plane.set(new THREE.Vector3(0, 1, 0), -y)
+  return ray.intersectPlane(plane, hit) ? { x: hit.x, z: hit.z } : null
+}
+
+const handleMap = (s) => (h) => ({ x: h.x, y: h.y + 1.2, z: h.z, sx: s, sy: s, sz: s })
+const nodeHandleMap = handleMap(2.2)
+const curveHandleMap = handleMap(1.6)
+const boxMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry ?? 0, sx: c.w, sy: c.h ?? 1.5, sz: c.d })
+
+// Cajas finas que siguen una línea de puntos (vista previa de calles)
+function stripBoxes(pts, width) {
+  const out = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    out.push({ x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) + 0.1, z: (a.z + b.z) / 2, w: width, d: Math.hypot(dx, dz), h: 0.5, ry: Math.atan2(dx, dz) })
+  }
+  return out
+}
+
+const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.faceEdge?.[e.faceIndex] : null)
+
+// Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, children }) {
+  const docRef = useRef(doc)
+  docRef.current = doc
+  const drag = useRef(null)
+  const commit = (d) => {
+    docRef.current = d
+    setDoc(d)
+  }
+  const [rect, setRect] = useState(null)
+  const [parkRect, setParkRect] = useState(null)
+  const [cursor, setCursor] = useState(null)
+  const [chain, setChain] = useState(null) // inicio de la calle que se está dibujando
+  const [lineEnd, setLineEnd] = useState(null)
+  const [ghost, setGhost] = useState(null)
+  const toolDef = TOOL_BY_ID[tool] || {}
+  const variant = toolDef.variantKey ? options.variants[toolDef.variantKey] : null
+  const placeDef = toolDef.place && toolDef.id !== 'parqueLibre' ? PLACES[toolDef.place] : null
+  const blockTools = !!toolDef.use || tool === 'altura'
+  const pickTools = tool === 'borrar' || tool === 'nombrar'
+  const streetTool = tool === 'calle' || tool === 'puente'
+  const active = !navigating && tool !== 'mirar'
+
+  // Terminar el arrastre aunque se suelte fuera de la ciudad
+  useEffect(() => {
+    const up = () => {
+      const d = drag.current
+      drag.current = null
+      if (d?.type === 'rect' && d.end) {
+        const plan = planGrid(docRef.current, d.start, d.end, options.blockSize)
+        checkpoint()
+        setDoc(createGrid(docRef.current, plan))
+      }
+      if (d?.type === 'park' && d.end) {
+        const w = Math.abs(d.end.x - d.start.x)
+        const dd = Math.abs(d.end.z - d.start.z)
+        if (w > 6 && dd > 6) {
+          const x = (d.start.x + d.end.x) / 2
+          const z = (d.start.z + d.end.z) / 2
+          checkpoint()
+          setDoc(addPlace(docRef.current, { type: 'parque', x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
+        }
+      }
+      setRect(null)
+      setParkRect(null)
+    }
+    window.addEventListener('pointerup', up)
+    return () => window.removeEventListener('pointerup', up)
+  }, [setDoc, checkpoint, options.blockSize])
+
+  // Al cambiar de herramienta se limpia todo lo que estaba a medias
+  useEffect(() => {
+    setHoverId(null)
+    setCursor(null)
+    setChain(null)
+    setLineEnd(null)
+    setGhost(null)
+  }, [tool, setHoverId])
+
+  // Esc termina la calle (antes de que App lo use para volver a Mirar)
+  useEffect(() => {
+    if (!chain) return
+    const k = (e) => {
+      if (e.key !== 'Escape') return
+      e.stopImmediatePropagation()
+      setChain(null)
+      setLineEnd(null)
+    }
+    window.addEventListener('keydown', k, true)
+    return () => window.removeEventListener('keydown', k, true)
+  }, [chain])
+
+  // Tramos de calle, para que los locales miren a la vereda
+  const streetSegs = useMemo(() => {
+    if (!placeDef) return []
+    const segs = []
+    for (const e of deriveEdges(doc).values()) {
+      const pts = sampleEdge(doc, e.a, e.b)
+      for (let i = 0; i < pts.length - 1; i++) segs.push([pts[i], pts[i + 1]])
+    }
+    return segs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeDef, doc.nodes, doc.blocks, doc.streets, doc.curves])
+
+  const placePose = (pt) => {
+    let best = null
+    let bd = Infinity
+    for (const [a, b] of streetSegs) {
+      const dx = b.x - a.x
+      const dz = b.z - a.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / l2))
+      const sx = a.x + dx * t
+      const sz = a.z + dz * t
+      const dd = Math.hypot(pt.x - sx, pt.z - sz)
+      if (dd < bd) {
+        bd = dd
+        best = { sx, sz, dx, dz }
+      }
+    }
+    const d = docRef.current
+    if (!best || bd > d.road / 2 + SIDEWALK_W + placeDef.d + 25) return { x: pt.x, z: pt.z, ry: 0 }
+    let ry = Math.atan2(-best.dz, best.dx)
+    let fx = Math.sin(ry)
+    let fz = Math.cos(ry)
+    if (fx * (best.sx - pt.x) + fz * (best.sz - pt.z) < 0) {
+      ry += Math.PI
+      fx = -fx
+      fz = -fz
+    }
+    const off = d.road / 2 + SIDEWALK_W + 0.3 + placeDef.d / 2
+    return { x: best.sx - fx * off, z: best.sz - fz * off, ry }
+  }
+
+  // Punto del mouse sobre el piso (manzana, calle o terreno)
+  const groundPoint = (e) => {
+    const u = e.object.userData
+    if (u.blockId || u.road) return { x: e.point.x, y: e.point.y, z: e.point.z }
+    const p = rayTerrain(docRef.current.terrain, e.ray)
+    return p ? { ...p, y: Math.max(0, p.y) } : null
+  }
+
+  const snapPoint = (p) => {
+    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8)
+    return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
+  }
+
+  const applyBlockTool = (id, first) => {
+    let d = docRef.current
+    if (!id || !d.blocks[id]) return
+    if (toolDef.use) d = setUse(d, id, toolDef.use, variant)
+    else if (tool === 'altura') {
+      if (!first) return
+      d = raiseBlock(d, id, shift ? -options.step : options.step)
+    }
+    if (d !== docRef.current) commit(d)
+  }
+
+  const applyErase = (e) => {
+    const u = e.object.userData
+    let d = docRef.current
+    if (u.placeId) d = deletePlace(d, u.placeId)
+    else if (u.blockId) d = deleteBlock(d, u.blockId)
+    else {
+      const key = roadKeyOf(e)
+      if (key) d = deleteStreet(d, key)
+    }
+    if (d !== docRef.current) commit(d)
+  }
+
+  const brushAt = (ray) => {
+    const p = rayTerrain(docRef.current.terrain, ray)
+    if (!p) return
+    const d = docRef.current
+    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift)
+    commit({ ...d, terrainRev: d.terrainRev + 1 })
+  }
+
+  const onPointerDown = (e) => {
+    if (!active || e.button !== 0) return
+    e.stopPropagation()
+    const u = e.object.userData
+    if (tool === 'manzanas' || tool === 'parqueLibre') {
+      const p = rayTerrain(docRef.current.terrain, e.ray)
+      if (p) drag.current = { type: tool === 'manzanas' ? 'rect' : 'park', start: p }
+    } else if (streetTool) {
+      const p = groundPoint(e)
+      if (!p) return
+      const pt = snapPoint(p)
+      if (!chain) return setChain(pt)
+      const r = addStreet(docRef.current, chain, pt, tool === 'puente')
+      if (r.doc !== docRef.current) {
+        checkpoint()
+        commit(r.doc)
+      }
+      setChain({ id: r.end, ...r.doc.nodes[r.end] })
+    } else if (placeDef) {
+      const p = groundPoint(e)
+      if (!p) return
+      checkpoint()
+      commit(addPlace(docRef.current, { type: toolDef.place, variant, ...placePose(p), y: p.y }))
+    } else if (tool === 'nombrar') {
+      if (u.placeId) onName('place', u.placeId)
+      else if (u.blockId) onName('block', u.blockId)
+    } else if (tool === 'borrar') {
+      checkpoint()
+      drag.current = { type: 'erase' }
+      applyErase(e)
+    } else if (blockTools) {
+      if (!u.blockId) return
+      checkpoint()
+      drag.current = { type: 'paint' }
+      applyBlockTool(u.blockId, true)
+    } else if (tool === 'agua' || tool === 'montana') {
+      checkpoint()
+      // Copia nueva del terreno, así el deshacer conserva la anterior
+      const d = docRef.current
+      const next = { ...d, terrain: d.terrain.slice(), terrainRev: d.terrainRev + 1 }
+      docRef.current = next
+      drag.current = { type: 'brush' }
+      brushAt(e.ray)
+    }
+  }
+
+  const onPointerMove = (e) => {
+    if (!active) return
+    e.stopPropagation()
+    const d = drag.current
+    const u = e.object.userData
+    if (blockTools || pickTools) {
+      let id = u.blockId ?? null
+      if (pickTools && u.placeId) id = u.placeId
+      if (tool === 'borrar' && !id) {
+        const key = roadKeyOf(e)
+        if (key && docRef.current.streets?.[key]) id = `s:${key}`
+      }
+      if (blockTools && u.placeId) id = null
+      if (id !== hoverId) setHoverId(id)
+    }
+    if (tool === 'agua' || tool === 'montana') setCursor(rayTerrain(docRef.current.terrain, e.ray))
+    if (placeDef) {
+      const p = groundPoint(e)
+      if (p) setGhost({ ...placePose(p), y: p.y, w: placeDef.w, d: placeDef.d, h: placeDef.h })
+    }
+    if (streetTool && chain) {
+      const p = groundPoint(e)
+      if (p) setLineEnd(snapPoint(p))
+    }
+    if (!d) return
+    if (d.type === 'rect' || d.type === 'park') {
+      const p = rayTerrain(docRef.current.terrain, e.ray)
+      if (!p) return
+      d.end = p
+      if (d.type === 'rect') setRect(planGrid(docRef.current, d.start, p, options.blockSize))
+      else {
+        const x = (d.start.x + p.x) / 2
+        const z = (d.start.z + p.z) / 2
+        setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: 1 })
+      }
+    } else if (d.type === 'paint') {
+      applyBlockTool(u.blockId, false)
+    } else if (d.type === 'erase') {
+      applyErase(e)
+    } else if (d.type === 'brush') {
+      brushAt(e.ray)
+    } else if (d.type === 'node') {
+      const n = docRef.current.nodes[d.id]
+      const p = rayAtHeight(e.ray, n.y)
+      if (p) commit(moveNode(docRef.current, d.id, p.x, p.z))
+    } else if (d.type === 'curve') {
+      const A = docRef.current.nodes[d.a]
+      const B = docRef.current.nodes[d.b]
+      const p = rayAtHeight(e.ray, (A.y + B.y) / 2)
+      if (p) commit(setCurve(docRef.current, d.key, { x: 2 * p.x - (A.x + B.x) / 2, z: 2 * p.z - (A.z + B.z) / 2 }))
+    }
+  }
+
+  // Puntos para mover esquinas y curvar calles
+  const handles = useMemo(() => {
+    if (tool !== 'calles') return null
+    const nodes = Object.entries(doc.nodes).map(([id, n]) => ({ id, ...n }))
+    const curves = [...deriveEdges(doc).values()].map((e) => ({ ...e, ...edgeMidpoint(doc, e.a, e.b) }))
+    return { nodes, curves }
+  }, [tool, doc])
+
+  const preview = useMemo(() => {
+    const out = []
+    if (rect) {
+      const half = doc.road / 2
+      for (let i = 0; i < rect.nx; i++) {
+        for (let j = 0; j < rect.nz; j++) {
+          const x = rect.x0 + rect.sx * (i + 0.5) * rect.pitch
+          const z = rect.z0 + rect.sz * (j + 0.5) * rect.pitch
+          out.push({ x, z, y: Math.max(0, heightAt(doc.terrain, x, z)), w: rect.pitch - half * 2, d: rect.pitch - half * 2 })
+        }
+      }
+    }
+    if (parkRect) out.push(parkRect)
+    if (ghost) out.push(ghost)
+    if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
+    if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
+    if (hoverId?.startsWith('s:')) {
+      const s = doc.streets[hoverId.slice(2)]
+      if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
+    }
+    return out
+  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc])
+
+  return (
+    <group
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onDoubleClick={() => {
+        setChain(null)
+        setLineEnd(null)
+      }}
+      onPointerLeave={() => {
+        setHoverId(null)
+        setGhost(null)
+      }}
+    >
+      {children}
+      {/* Superficie invisible bien abajo, para recibir el mouse en cualquier lugar */}
+      <mesh rotation-x={-Math.PI / 2} position-y={-60} material={materials.catcher}>
+        <planeGeometry args={[60000, 60000]} />
+      </mesh>
+
+      {preview.length > 0 && (
+        <Instanced items={preview} geometry={geometries.box} material={materials.preview} map={boxMap} castShadow={false} receiveShadow={false} />
+      )}
+
+      {cursor && (
+        <mesh position={[cursor.x, cursor.y + 0.6, cursor.z]} rotation-x={-Math.PI / 2} material={materials.brushRing} renderOrder={10}>
+          <ringGeometry args={[options.brushSize * 0.96, options.brushSize, 64]} />
+        </mesh>
+      )}
+
+      {handles && (
+        <>
+          <Instanced
+            items={handles.curves}
+            geometry={geometries.sphere}
+            material={materials.handleCurve}
+            map={curveHandleMap}
+            castShadow={false}
+            receiveShadow={false}
+            renderOrder={11}
+            onPointerDown={(e) => {
+              if (e.button !== 0 || navigating) return
+              e.stopPropagation()
+              const c = handles.curves[e.instanceId]
+              checkpoint()
+              drag.current = { type: 'curve', key: c.key, a: c.a, b: c.b }
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation()
+              const c = handles.curves[e.instanceId]
+              checkpoint()
+              commit(setCurve(docRef.current, c.key, null))
+            }}
+          />
+          <Instanced
+            items={handles.nodes}
+            geometry={geometries.sphere}
+            material={materials.handleNode}
+            map={nodeHandleMap}
+            castShadow={false}
+            receiveShadow={false}
+            renderOrder={12}
+            onPointerDown={(e) => {
+              if (e.button !== 0 || navigating) return
+              e.stopPropagation()
+              checkpoint()
+              drag.current = { type: 'node', id: handles.nodes[e.instanceId].id }
+            }}
+          />
+        </>
+      )}
+    </group>
+  )
+}

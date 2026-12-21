@@ -1,24 +1,31 @@
-import { useMemo, useState } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
-import City from './city/City'
+import { MOUSE } from 'three'
 import Environment from './city/Environment'
-import { generateCity } from './city/generateCity'
+import Editor from './city/Editor'
+import { CityView, Terrain, Water } from './city/CityView'
+import { buildLayout } from './city/layout'
+import { emptyDoc, setName, upgradeDoc } from './city/model'
+import { fromSeed } from './city/fromSeed'
+import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
+import Toolbar from './Toolbar'
 import {
   createCity,
   deleteCity,
   getLastCityId,
   listCities,
+  loadDoc,
   renameCity,
+  saveDoc,
   setLastCityId,
 } from './storage/cities'
 
-// La primera vez que se abre, crea una ciudad para empezar
 function loadInitial() {
   let cities = listCities()
   if (!cities.length) {
-    createCity('Mi primera ciudad')
+    createCity('Mi primera ciudad', 'armada')
     cities = listCities()
   }
   const last = getLastCityId()
@@ -26,25 +33,149 @@ function loadInitial() {
   return { cities, currentId: current.id }
 }
 
+// Flechas del teclado para mover la cámara
+function KeyboardPan() {
+  const controls = useThree((s) => s.controls)
+  useEffect(() => {
+    if (!controls) return
+    controls.listenToKeyEvents(window)
+    return () => controls.stopListenToKeyEvents()
+  }, [controls])
+  return null
+}
+
+const NAV_BUTTONS = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }
+const TOOL_BUTTONS = { LEFT: -1, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
+
 export default function App() {
   const [{ cities, currentId }, setState] = useState(loadInitial)
   const [night, setNight] = useState(false)
+  const [tool, setTool] = useState('mirar')
+  const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS })
+  const [naming, setNaming] = useState(null) // { kind, id, title, value }
+  const [shift, setShift] = useState(false)
+  const [space, setSpace] = useState(false)
+  const [hoverId, setHoverId] = useState(null)
+  // La ciudad abierta: { id, doc } juntos para no guardar una en el lugar de otra
+  const [open, setOpen] = useState(null)
+  const history = useRef({ past: [], future: [] })
+  const [, setHistRev] = useState(0)
 
   const current = cities.find((c) => c.id === currentId) || cities[0]
-  const city = useMemo(() => generateCity(current.seed), [current.seed])
+  const doc = open?.id === current.id ? open.doc : null
 
-  const open = (id) => {
+  // Cargar la ciudad elegida
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      let d = await loadDoc(current.id)
+      if (!d) {
+        d = current.seed != null ? fromSeed(current.seed) : emptyDoc()
+        await saveDoc(current.id, d)
+      }
+      d = upgradeDoc(d)
+      if (!alive) return
+      history.current = { past: [], future: [] }
+      setHistRev((r) => r + 1)
+      setOpen({ id: current.id, doc: d })
+    })()
+    return () => {
+      alive = false
+    }
+  }, [current.id, current.seed])
+
+  // Guardar los cambios (medio segundo después del último)
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(() => saveDoc(open.id, open.doc), 500)
+    return () => clearTimeout(t)
+  }, [open])
+
+  const openRef = useRef(open)
+  openRef.current = open
+  const setDoc = useCallback((d) => setOpen((o) => (o ? { ...o, doc: d } : o)), [])
+  const bump = () => setHistRev((r) => r + 1)
+  const checkpoint = useCallback(() => {
+    const o = openRef.current
+    if (!o) return
+    history.current.past.push(o.doc)
+    if (history.current.past.length > 40) history.current.past.shift()
+    history.current.future = []
+    bump()
+  }, [])
+  const jump = useCallback((from, to) => {
+    const o = openRef.current
+    const target = history.current[from].pop()
+    if (!o || !target) return
+    history.current[to].push(o.doc)
+    const next = { ...o, doc: target }
+    openRef.current = next
+    setOpen(next)
+    bump()
+  }, [])
+  const undo = useCallback(() => jump('past', 'future'), [jump])
+  const redo = useCallback(() => jump('future', 'past'), [jump])
+
+  // Teclado: Shift, espacio para mirar, ⌘Z / ⇧⌘Z, Esc
+  useEffect(() => {
+    const down = (e) => {
+      if (e.target.tagName === 'INPUT') return
+      if (e.key === 'Shift') setShift(true)
+      if (e.code === 'Space') {
+        setSpace(true)
+        e.preventDefault()
+      }
+      if (e.key === 'Escape') setTool('mirar')
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
+      }
+    }
+    const up = (e) => {
+      if (e.key === 'Shift') setShift(false)
+      if (e.code === 'Space') setSpace(false)
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+    }
+  }, [undo, redo])
+
+  const layout = useMemo(
+    () => (doc ? buildLayout(doc) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places],
+  )
+
+  const navigating = tool === 'mirar' || space
+
+  const askName = useCallback((kind, id) => {
+    const d = openRef.current?.doc
+    const item = kind === 'block' ? d?.blocks[id] : d?.places[id]
+    if (!item) return
+    const title = kind === 'block' ? USES[item.use]?.label || 'Manzana' : PLACES[item.type]?.label || 'Lugar'
+    setNaming({ kind, id, title, value: item.name || '' })
+  }, [])
+  const saveName = (value) => {
+    const o = openRef.current
+    if (!o || !naming) return
+    checkpoint()
+    setDoc(setName(o.doc, naming.kind, naming.id, value.trim()))
+    setNaming(null)
+  }
+
+  const openCity = (id) => {
     setLastCityId(id)
     setState((s) => ({ ...s, currentId: id }))
   }
-
-  const create = (name) => {
-    const c = createCity(name)
+  const create = (name, mode) => {
+    const c = createCity(name, mode)
     setState({ cities: listCities(), currentId: c.id })
   }
-
   const rename = (id, name) => setState((s) => ({ ...s, cities: renameCity(id, name) }))
-
   const remove = (id) => {
     const rest = deleteCity(id)
     const nextId = id === currentId ? rest[0].id : currentId
@@ -53,12 +184,78 @@ export default function App() {
   }
 
   return (
-    <div className="relative h-full w-full bg-slate-900">
-      <Canvas shadows dpr={[1, 2]} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 5000 }}>
+    <div className="relative h-full w-full select-none bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
+      <Canvas shadows dpr={[1, 2]} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }}>
         <Environment night={night} />
-        <City key={current.id} city={city} />
-        <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2.15} minDistance={15} maxDistance={1100} />
+        <KeyboardPan />
+        {doc && layout && (
+          <Editor
+            doc={doc}
+            setDoc={setDoc}
+            checkpoint={checkpoint}
+            tool={tool}
+            options={options}
+            shift={shift}
+            navigating={navigating}
+            hoverId={hoverId}
+            setHoverId={setHoverId}
+            onName={askName}
+          >
+            <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
+            <Water />
+            <CityView layout={layout} road={doc.road} hoverId={hoverId} />
+          </Editor>
+        )}
+        <OrbitControls
+          makeDefault
+          enableDamping
+          keyPanSpeed={25}
+          zoomToCursor
+          zoomSpeed={1.6}
+          screenSpacePanning={false}
+          mouseButtons={navigating ? NAV_BUTTONS : TOOL_BUTTONS}
+          maxPolarAngle={Math.PI / 2.1}
+          minDistance={10}
+          maxDistance={5000}
+        />
       </Canvas>
+
+      {naming && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            saveName(naming.value)
+          }}
+          className="absolute left-1/2 top-24 z-10 w-80 -translate-x-1/2 rounded-2xl bg-black/70 p-4 text-white shadow-xl backdrop-blur"
+        >
+          <div className="mb-2 text-sm text-white/80">Nombre para {naming.title.toLowerCase()}</div>
+          <input
+            autoFocus
+            value={naming.value}
+            onChange={(e) => setNaming({ ...naming, value: e.target.value })}
+            onKeyDown={(e) => e.key === 'Escape' && setNaming(null)}
+            placeholder="Por ejemplo: Universidad Carolina"
+            className="w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400"
+          />
+          <div className="mt-3 flex justify-end gap-2 text-sm">
+            {naming.value && (
+              <button type="button" onClick={() => saveName('')} className="mr-auto rounded-lg px-3 py-1.5 text-white/70 hover:bg-white/15">
+                Quitar nombre
+              </button>
+            )}
+            <button type="button" onClick={() => setNaming(null)} className="rounded-lg bg-white/15 px-3 py-1.5 hover:bg-white/25">
+              Cancelar
+            </button>
+            <button type="submit" className="rounded-lg bg-sky-500 px-3 py-1.5 hover:bg-sky-400">
+              Guardar
+            </button>
+          </div>
+        </form>
+      )}
+
+      {!doc && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/70">Cargando ciudad…</div>
+      )}
 
       <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4">
         <CityPanel
@@ -66,14 +263,23 @@ export default function App() {
           current={current}
           night={night}
           onCreate={create}
-          onOpen={open}
+          onOpen={openCity}
           onRename={rename}
           onDelete={remove}
           onToggleNight={() => setNight((n) => !n)}
         />
-        <p className="w-fit rounded-lg bg-black/40 px-3 py-1.5 text-xs text-white/80 backdrop-blur">
-          Arrastrá para girar · rueda para acercar · clic derecho para moverte
-        </p>
+        <div className="flex justify-center">
+          <Toolbar
+            tool={tool}
+            setTool={setTool}
+            options={options}
+            setOptions={setOptions}
+            canUndo={history.current.past.length > 0}
+            canRedo={history.current.future.length > 0}
+            onUndo={undo}
+            onRedo={redo}
+          />
+        </div>
       </div>
     </div>
   )

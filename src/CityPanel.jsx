@@ -7,6 +7,7 @@ const input =
 export default function CityPanel({ cities, current, night, onCreate, onOpen, onRename, onDelete, onToggleNight }) {
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
+  const [mode, setMode] = useState('vacia')
   const [renaming, setRenaming] = useState(false)
   const [renameText, setRenameText] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(null)
@@ -15,7 +16,7 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
   const submitCreate = (e) => {
     e.preventDefault()
     if (!newName.trim()) return
-    onCreate(newName)
+    onCreate(newName, mode)
     setNewName('')
     setCreating(false)
   }
@@ -56,7 +57,6 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
           </button>
         </div>
       )}
-      <p className="text-xs text-white/60">Semilla {current?.seed}</p>
 
       {/* Crear */}
       {creating ? (
@@ -70,6 +70,17 @@ export default function CityPanel({ cities, current, night, onCreate, onOpen, on
             onKeyDown={(e) => e.key === 'Escape' && setCreating(false)}
             maxLength={40}
           />
+          <div className="flex gap-3 text-xs">
+            {[
+              ['vacia', 'Vacía'],
+              ['armada', 'Ya armada'],
+            ].map(([v, l]) => (
+              <label key={v} className="flex cursor-pointer items-center gap-1">
+                <input type="radio" name="modo" checked={mode === v} onChange={() => setMode(v)} className="accent-sky-400" />
+                {l}
+              </label>
+            ))}
+          </div>
           <div className="flex gap-2">
             <button className={`${btn} bg-sky-500/80 hover:bg-sky-500`} type="submit" disabled={!newName.trim()}>
               Crear y guardar

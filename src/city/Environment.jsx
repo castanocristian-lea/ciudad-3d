@@ -10,12 +10,11 @@ const SUN = new THREE.Color('#fff3df')
 const MOON = new THREE.Color('#9fb4ff')
 const sky = new THREE.Color()
 
-// Luces, cielo y niebla. Pasa suave de día a noche.
+// Luces y cielo (sin niebla). Pasa suave de día a noche.
 export default function Environment({ night }) {
   const k = useRef(night ? 1 : 0)
   const sun = useRef()
   const hemi = useRef()
-  const fog = useRef()
   const { scene } = useThree()
 
   useFrame((_, dt) => {
@@ -24,7 +23,6 @@ export default function Environment({ night }) {
     cityUniforms.uNight.value = t
     sky.copy(DAY_SKY).lerp(NIGHT_SKY, t)
     scene.background = sky
-    if (fog.current) fog.current.color.copy(sky)
     if (sun.current) {
       sun.current.intensity = THREE.MathUtils.lerp(2.8, 0.35, t)
       sun.current.color.copy(SUN).lerp(MOON, t)
@@ -35,7 +33,6 @@ export default function Environment({ night }) {
 
   return (
     <>
-      <fog ref={fog} attach="fog" args={['#9cc8ec', 400, 1500]} />
       <hemisphereLight ref={hemi} args={['#e3f0ff', '#6b7a55', 1.2]} />
       <directionalLight
         ref={sun}
@@ -52,7 +49,7 @@ export default function Environment({ night }) {
         shadow-bias={-0.0004}
         shadow-normalBias={0.5}
       />
-      {night && <Stars radius={900} depth={200} count={5000} factor={18} fade speed={0.4} />}
+      {night && <Stars radius={4000} depth={200} count={5000} factor={18} fade speed={0.4} />}
     </>
   )
 }

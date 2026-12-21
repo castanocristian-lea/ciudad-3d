@@ -1,0 +1,26 @@
+# Ciudad 3D — guía rápida (leer esto antes de abrir archivos)
+
+Vite + React 19 + @react-three/fiber 9 + drei 10 + three 0.170 + Tailwind 3 + idb-keyval. Solo local, gratis.
+Dev: `npm run dev -- --port 5180 --strictPort` → http://localhost:5180. Chequeo: `npx vite build`.
+Usuario habla español (rioplatense); textos de la UI en español. Diseño en conjunto: proponer, no imponer.
+
+## Mapa de archivos (src/)
+- `App.jsx` — estado global: ciudades (lista + doc abierto), undo/redo (checkpoint), opciones (blockSize, brushSize, step, variants), diálogo de nombre, Canvas + OrbitControls (zoomToCursor, maxDistance 5000, far 40000).
+- `CityPanel.jsx` — panel arriba-izq: nombre de ciudad, nueva ciudad, noche, "Mis ciudades".
+- `Toolbar.jsx` — menú de abajo por GRUPOS (constants.GROUPS); fila de herramientas del grupo; barra de ayuda con sliders y chips de variantes.
+- `city/constants.js` — WORLD 6000 m, SEG 600 (celda 10 m), USES (zonas de manzana), PLACES (locales sueltos con w/d/h), VARIANTS, TOOLS, TOOL_BY_ID, GROUPS. **Agregar herramientas acá primero.**
+- `city/model.js` — doc puro (sin React): emptyDoc, upgradeDoc, createGrid/planGrid, setUse, raiseBlock, moveNode, setCurve, addStreet/deleteStreet, addPlace/deletePlace, setName, deleteBlock, brush (terreno), rayTerrain, heightAt, deriveEdges, sampleEdge, nearestNode.
+- `city/layout.js` — doc → listas para dibujar (towers, shops, houses, roofs, boxes, trees, lamps, dashes, discs, roads{key,pts,bridge}, slabs, signs, hits, labels). GENERATORS por uso de manzana (casas/edificios/comercios con variantes, hospital, parque, colegio, universidad…); HOUSE/BUILDINGS/SHOPS = estilos; SHOP_STYLES = locales (mala, kiosco, farmacia, parrilla, pizzeria, cafe, sushi, hamburguesas, heladeria); supermarket, freePark; puentes en bridgeProfile.
+- `city/CityView.jsx` — dibuja el layout con InstancedMesh (`Instanced`), Terrain, Water (+ pasto exterior sin borde), Roads (faceEdge por triángulo para borrar), Sign (CanvasTexture), Label (drei Html), hits invisibles con userData.placeId.
+- `city/Editor.jsx` — eventos del mouse por herramienta (manzanas drag, calle/puente cadena con Esc/doble clic, locales con placePose mirando a la calle, parqueLibre drag, nombrar, borrar, pintar zonas, pinceles de terreno, handles de esquinas/curvas).
+- `city/Environment.jsx` — luces y cielo (sin niebla, a pedido). `city/materials.js` — materiales/geometrías compartidas.
+- Guardado: IndexedDB con idb-keyval (en src/storage/cities.js ): lista de ciudades + `doc:<id>`. `city/fromSeed.js` = ciudad inicial generada; `city/random.js` = azar con semilla.
+
+## Modelo del doc (v2)
+nodes {id:{x,y,z}} · blocks {id:{n:[4 nodos], use, variant, seed, dens, name}} · curves {"a|b": ctrl} · streets {"a|b": {a,b,bridge}} (calles sueltas) · places {pN:{type, variant, x,y,z, ry, w?,d?, name, seed}} · terrain Float32Array (SEG+1)², terrainRev · road (ancho) · v:2.
+Cajas: {x,y,z,w,d,h,ry,color}; ry = atan2(dx,dz); frente de un place = local +z.
+
+## Reglas
+- No commitear ni pushear salvo que el usuario lo pida. Sin GitHub todavía.
+- Ciudad de prueba "Prueba Claude" es mía (borrarla cuando el usuario quiera).
+- Para cambios: tocar constants → model → layout → Editor/Toolbar, en ese orden; no releer archivos enteros, usar grep.

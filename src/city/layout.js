@@ -1,0 +1,693 @@
+// Convierte los datos editables en listas de cosas para dibujar.
+import { mulberry32, pick, range } from './random'
+import { deriveEdges, sampleEdge } from './model'
+import { PLACES, SIDEWALK_H, SIDEWALK_W } from './constants'
+
+const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
+const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
+const HOUSE_COLORS = ['#f2e4c9', '#e8d5b5', '#f5efe6', '#dfe8e1', '#efd9d0', '#e6e0f0', '#f3e7b9']
+const ROOF_COLORS = ['#8c3b2e', '#6e3b2a', '#4a4a4a', '#7a4b3a', '#5b3a30']
+const SHOP_COLORS = ['#e9c46a', '#f4a261', '#e76f51', '#9fd8cb', '#f1faee', '#ffd6a5', '#cdb4db', '#bde0fe']
+const SIGN_COLORS = ['#e63946', '#2a9d8f', '#f77f00', '#3a86ff', '#ffbe0b', '#8338ec']
+const TREE_COLORS = ['#3f7d3a', '#4d8a3f', '#356b34', '#5a9442', '#2f6230']
+
+export const PATCH_COLORS = {
+  vacio: '#a89f7f',
+  casas: '#7ea65c',
+  parque: '#5f9a4a',
+  colegio: '#7ea65c',
+  universidad: '#6b9f55',
+  hospital: '#7ea65c',
+}
+
+const GLASS_COLORS = ['#5b7c99', '#4a6a85', '#7fa3bf', '#3d5a73', '#88a9c3', '#6c8aa3']
+const PASTEL_COLORS = ['#e8d8b0', '#d9b8a0', '#cfd8c0', '#e6c9c9', '#d8d0e8', '#f0e0c0', '#c8d8e0', '#e9cfa8']
+const MODERN_COLORS = ['#f4f4f2', '#e6e6e3', '#cfd2d4', '#3c4044', '#b9a690', '#8a8f94']
+const OFFICE_COLORS = ['#8e9aa6', '#6e7c8a', '#a7b1ba', '#55606b', '#9aa7a3']
+const RED_ROOFS = ['#a0482e', '#8c3b2e', '#b5553a', '#94442f']
+const CAR_COLORS = ['#c0392b', '#2c3e50', '#ecf0f1', '#7f8c8d', '#2980b9', '#f1c40f', '#27ae60', '#111111']
+
+const len = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
+
+function signedArea(p) {
+  let s = 0
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i]
+    const b = p[(i + 1) % p.length]
+    s += a.x * b.z - b.x * a.z
+  }
+  return s / 2
+}
+
+// Achica un polígono hacia adentro una distancia d (el polígono debe venir en sentido antihorario)
+function inset(pts, d) {
+  const n = pts.length
+  const out = []
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n]
+    const p1 = pts[i]
+    const p2 = pts[(i + 1) % n]
+    let e1x = p1.x - p0.x
+    let e1z = p1.z - p0.z
+    let e2x = p2.x - p1.x
+    let e2z = p2.z - p1.z
+    const l1 = Math.hypot(e1x, e1z) || 1
+    const l2 = Math.hypot(e2x, e2z) || 1
+    e1x /= l1
+    e1z /= l1
+    e2x /= l2
+    e2z /= l2
+    const n1x = -e1z
+    const n1z = e1x
+    let mx = n1x - e2z
+    let mz = n1z + e2x
+    const ml = Math.hypot(mx, mz) || 1
+    mx /= ml
+    mz /= ml
+    const cos = Math.max(mx * n1x + mz * n1z, 0.35)
+    out.push({ x: p1.x + (mx * d) / cos, y: p1.y, z: p1.z + (mz * d) / cos })
+  }
+  return out
+}
+
+// Recorre el borde de la manzana y devuelve el anillo de puntos y dónde cae cada esquina
+function blockRing(doc, block) {
+  let ring = []
+  let corners = []
+  for (let i = 0; i < 4; i++) {
+    const pts = sampleEdge(doc, block.n[i], block.n[(i + 1) % 4])
+    corners.push(ring.length)
+    ring.push(...pts.slice(0, -1))
+  }
+  if (signedArea(ring) < 0) {
+    const n = ring.length
+    ring = ring.reverse()
+    corners = corners.map((c) => (n - 1 - c + n) % n).reverse()
+  }
+  return { ring, corners }
+}
+
+export function buildLayout(doc) {
+  const L = {
+    slabs: [],
+    towers: [],
+    shops: [],
+    houses: [],
+    roofs: [],
+    boxes: [],
+    trees: [],
+    lamps: [],
+    dashes: [],
+    discs: [],
+    roads: [],
+    signs: [],
+    hits: [],
+    labels: [],
+  }
+  const half = doc.road / 2
+
+  // Calles (de manzanas y sueltas) y puentes
+  for (const e of deriveEdges(doc).values()) {
+    let pts = sampleEdge(doc, e.a, e.b)
+    if (e.bridge) pts = bridgeProfile(pts, L, half)
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge })
+    addDashes(L.dashes, pts, half + 1.5)
+    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
+  }
+  for (const n of Object.values(doc.nodes)) L.discs.push({ x: n.x, y: n.y, z: n.z, r: half })
+
+  // Manzanas
+  for (const [id, block] of Object.entries(doc.blocks)) {
+    const { ring, corners } = blockRing(doc, block)
+    const top = block.n.reduce((s, n) => s + doc.nodes[n].y, 0) / 4 + SIDEWALK_H
+    const slab = inset(ring, half)
+    const innerRing = inset(ring, half + SIDEWALK_W)
+    const C = corners.map((i) => innerRing[i])
+    L.slabs.push({
+      id,
+      top,
+      ring: slab,
+      patch: PATCH_COLORS[block.use] ? { ring: innerRing, color: PATCH_COLORS[block.use] } : null,
+      sig: `${block.use}|${top.toFixed(2)}|${slab.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(';')}`,
+    })
+    addLamps(L.lamps, inset(ring, half + 0.8), top)
+    const rnd = mulberry32(block.seed)
+    const F = makeFrame(C, top)
+    const mark = LISTS.map((k) => L[k].length)
+    GENERATORS[block.use]?.(rnd, F, L, block)
+    if (block.name) {
+      let y = top
+      LISTS.forEach((k, i) => {
+        for (let j = mark[i]; j < L[k].length; j++) y = Math.max(y, L[k][j].y + L[k][j].h)
+      })
+      L.labels.push({ id, text: block.name, x: (C[0].x + C[2].x) / 2, y: y + 6, z: (C[0].z + C[2].z) / 2 })
+    }
+  }
+
+  // Lugares sueltos: primero se saca lo que había en ese lugar, después se construyen
+  const places = Object.entries(doc.places || {})
+  const prints = places.map(([, p]) => footprint(p))
+  if (prints.length) {
+    const free = (it) => !prints.some((f) => inRect(f, it.x, it.z))
+    for (const k of [...LISTS, 'trees']) L[k] = L[k].filter(free)
+  }
+  for (const [id, p] of places) {
+    const rnd = mulberry32(p.seed)
+    if (p.type === 'parque') freePark(rnd, p, L, id)
+    else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
+    else shopPlace(rnd, p, L, id)
+  }
+  return L
+}
+
+const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes']
+
+// ---------- Puentes y calles sueltas ----------
+function densify(pts, step) {
+  const out = [pts[0]]
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const n = Math.max(1, Math.ceil(len(a, b) / step))
+    for (let k = 1; k <= n; k++) {
+      const t = k / n
+      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t })
+    }
+  }
+  return out
+}
+
+function bridgeProfile(pts, L, half) {
+  const p = densify(pts, 4)
+  const acc = [0]
+  for (let i = 1; i < p.length; i++) acc.push(acc[i - 1] + len(p[i - 1], p[i]))
+  const total = acc[acc.length - 1] || 1
+  const rise = Math.min(12, Math.max(3, total * 0.07))
+  const out = p.map((q, i) => ({ ...q, y: q.y + rise * Math.sin((Math.PI * acc[i]) / total) }))
+  // Pilares
+  for (let d = 16; d < total - 10; d += 22) {
+    const i = acc.findIndex((a) => a >= d)
+    const q = out[i]
+    L.boxes.push({ x: q.x, y: -14, z: q.z, w: 2.2, d: 2.2, h: q.y - 1.2 + 14, ry: 0, color: '#9a958c' })
+  }
+  // Barandas
+  for (let i = 0; i < out.length - 1; i++) {
+    const a = out[i]
+    const b = out[i + 1]
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    const l = Math.hypot(dx, dz) || 1
+    for (const s of [-1, 1]) {
+      L.boxes.push({
+        x: (a.x + b.x) / 2 + (-dz / l) * (half + 0.15) * s,
+        y: Math.min(a.y, b.y) + 0.04,
+        z: (a.z + b.z) / 2 + (dx / l) * (half + 0.15) * s,
+        w: 0.3,
+        d: l + 0.05,
+        h: 1.1 + Math.abs(a.y - b.y),
+        ry: Math.atan2(dx, dz),
+        color: '#d9d4c7',
+      })
+    }
+  }
+  return out
+}
+
+function addStreetLamps(lamps, pts, off) {
+  let carry = 8
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const l = len(a, b)
+    const nx = -(b.z - a.z) / (l || 1)
+    const nz = (b.x - a.x) / (l || 1)
+    let d = carry
+    while (d < l) {
+      const t = d / l
+      const x = a.x + (b.x - a.x) * t
+      const z = a.z + (b.z - a.z) * t
+      const y = a.y + (b.y - a.y) * t
+      for (const s of [-1, 1]) lamps.push({ x: x + nx * off * s, y, z: z + nz * off * s })
+      d += 24
+    }
+    carry = d - l
+  }
+}
+
+// ---------- Lugares sueltos ----------
+// Marco local del lugar: x a lo ancho del frente, z hacia la calle (+z = frente)
+function placeFrame(p) {
+  const c = Math.cos(p.ry)
+  const s = Math.sin(p.ry)
+  const W = (lx, lz) => ({ x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c })
+  const box = (lx, lz, w, d, y, h, color) => ({ ...W(lx, lz), y, w, d, h, ry: p.ry, color })
+  return { W, box }
+}
+
+function footprint(p) {
+  if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
+  const def = PLACES[p.type]
+  return { x: p.x, z: p.z, ry: p.ry, w: def.w + 4, d: def.d + 8 }
+}
+
+function inRect(f, x, z) {
+  const dx = x - f.x
+  const dz = z - f.z
+  const c = Math.cos(f.ry)
+  const s = Math.sin(f.ry)
+  return Math.abs(dx * c - dz * s) < f.w / 2 && Math.abs(dx * s + dz * c) < f.d / 2
+}
+
+const SHOP_STYLES = {
+  mala: { text: 'MALÁ ARGENTA', facade: '#f7f5ef', awning: '#74acdf', bg: '#74acdf', fg: '#ffffff', sun: true, tables: 3 },
+  kiosco: { text: 'KIOSCO', facade: '#ffe0b2', awning: '#ff9800', bg: '#ff9800', fg: '#ffffff' },
+  farmacia: { text: 'FARMACIA', facade: '#ffffff', awning: '#2e7d32', bg: '#2e7d32', fg: '#ffffff', cross: true },
+  parrilla: { text: 'PARRILLA', facade: '#8a5a3c', awning: '#3b2a20', bg: '#2b1d14', fg: '#f4a261', tables: 3, chimney: true },
+  pizzeria: { text: 'PIZZERÍA', facade: '#f1e3c8', awning: '#c0392b', bg: '#1e7a3c', fg: '#ffffff', tables: 2 },
+  cafe: { text: 'CAFÉ', facade: '#e9dcc9', awning: '#6b4f3a', bg: '#3e2c23', fg: '#f3e9dc', tables: 3, umbrellas: true },
+  sushi: { text: 'SUSHI', facade: '#2b2b2b', awning: '#b22222', bg: '#111111', fg: '#ff4d4d', tables: 1 },
+  hamburguesas: { text: 'BURGERS', facade: '#c62828', awning: '#ffc107', bg: '#ffc107', fg: '#c62828', tables: 2 },
+  heladeria: { text: 'HELADOS', facade: '#fde2e4', awning: '#a2d2ff', bg: '#ffafcc', fg: '#ffffff', tables: 2, umbrellas: true },
+}
+
+function addPlaceMeta(L, id, p, T, w, d, h) {
+  L.hits.push({ id, ...T.W(0, 0), y: p.y, w, d, h, ry: p.ry })
+  if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: p.y + h + 5 })
+}
+
+function shopPlace(rnd, p, L, id) {
+  const def = PLACES[p.type]
+  const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type]
+  const { w, d, h } = def
+  const T = placeFrame(p)
+  const y = p.y
+  L.shops.push(T.box(0, 0, w, d, y, h, st.facade))
+  L.boxes.push(T.box(0, 0, w + 0.3, d + 0.3, y + h, 0.45, '#d8d8d8'))
+  L.boxes.push(T.box(0, d / 2 + 0.9, w * 0.92, 1.8, y + 2.9, 0.22, st.awning))
+  L.signs.push({ ...T.W(0, d / 2 + 0.08), y: y + h - 0.75, ry: p.ry, w: Math.min(w * 0.85, 12), h: Math.min(1.1, h * 0.3), text: st.text, bg: st.bg, fg: st.fg, sun: !!st.sun })
+  const n = st.tables || 0
+  for (let k = 0; k < n; k++) {
+    const lx = (k - (n - 1) / 2) * 2.8
+    const lz = d / 2 + 2.3
+    L.boxes.push(T.box(lx, lz, 0.9, 0.9, y, 0.75, '#e8e8e8'))
+    L.boxes.push(T.box(lx - 0.8, lz, 0.45, 0.45, y, 0.45, '#555555'))
+    L.boxes.push(T.box(lx + 0.8, lz, 0.45, 0.45, y, 0.45, '#555555'))
+    if (st.umbrellas) {
+      L.boxes.push(T.box(lx, lz, 0.08, 0.08, y, 2.2, '#dddddd'))
+      L.roofs.push(T.box(lx, lz, 2.6, 2.6, y + 2.1, 0.6, st.awning))
+    }
+  }
+  if (st.chimney) L.boxes.push(T.box(w * 0.3, -d * 0.25, 1, 1, y + h, 2.8, '#6d4c41'))
+  if (st.cross) {
+    L.boxes.push(T.box(0, d / 2 - 0.6, 0.5, 0.4, y + h + 0.4, 2.2, '#2ecc71'))
+    L.boxes.push(T.box(0, d / 2 - 0.6, 2.2, 0.4, y + h + 1.25, 0.5, '#2ecc71'))
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+function supermarket(rnd, p, L, id) {
+  const { w, d, h } = PLACES.supermercado
+  const T = placeFrame(p)
+  const y = p.y
+  const bz = -d / 2 + 10
+  L.shops.push(T.box(0, bz, w, 20, y, h, '#f1f1f1'))
+  L.boxes.push(T.box(0, bz, w + 0.2, 20.2, y + h, 0.8, '#2e7d32'))
+  L.signs.push({ ...T.W(0, bz + 10.08), y: y + h - 1.3, ry: p.ry, w: 14, h: 1.6, text: 'SUPERMERCADO', bg: '#2e7d32', fg: '#ffffff' })
+  // Estacionamiento con autos
+  L.boxes.push(T.box(0, 10, w, 16, y, 0.06, '#4a4d52'))
+  for (const lz of [6, 14]) {
+    for (let lx = -w / 2 + 2; lx < w / 2 - 1; lx += 3) {
+      L.boxes.push(T.box(lx - 1.5, lz, 0.12, 5, y + 0.06, 0.02, '#ffffff'))
+      if (rnd() < 0.6) L.boxes.push(T.box(lx, lz, 1.9, 4.3, y + 0.06, 1.4, pick(rnd, CAR_COLORS)))
+    }
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+function freePark(rnd, p, L, id) {
+  const T = placeFrame(p)
+  const y = p.y + 0.3
+  L.boxes.push(T.box(0, 0, p.w, p.d, p.y - 0.6, 0.9, '#5f9a4a'))
+  L.boxes.push(T.box(0, 0, p.w, 2.2, y, 0.04, '#d8c9a3'))
+  L.boxes.push(T.box(0, 0, 2.2, p.d, y, 0.04, '#d8c9a3'))
+  const count = Math.round((p.w * p.d) / 80)
+  for (let k = 0; k < count; k++) {
+    const lx = range(rnd, -0.46, 0.46) * p.w
+    const lz = range(rnd, -0.46, 0.46) * p.d
+    if (Math.abs(lx) < 2.5 || Math.abs(lz) < 2.5) continue
+    tree(rnd, L, T.W(lx, lz), y, range(rnd, 0.8, 1.5))
+  }
+  for (const [lx, lz] of [[4, 2.2], [-4, -2.2], [2.2, -5], [-2.2, 5]]) {
+    if (Math.abs(lx) < p.w / 2 && Math.abs(lz) < p.d / 2) L.boxes.push(T.box(lx, lz, 1.8, 0.6, y, 0.5, '#7a5a3a'))
+  }
+  L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
+  if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 12 })
+}
+
+function addDashes(dashes, pts, skip) {
+  let total = 0
+  const segs = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const l = len(pts[i], pts[i + 1])
+    segs.push({ a: pts[i], b: pts[i + 1], s: total, l })
+    total += l
+  }
+  for (let d = skip; d <= total - skip; d += 5) {
+    const seg = segs.find((s) => d >= s.s && d <= s.s + s.l) || segs[segs.length - 1]
+    const t = seg.l ? (d - seg.s) / seg.l : 0
+    const x = seg.a.x + (seg.b.x - seg.a.x) * t
+    const z = seg.a.z + (seg.b.z - seg.a.z) * t
+    const y = seg.a.y + (seg.b.y - seg.a.y) * t
+    dashes.push({ x, y: y + 0.07, z, ry: Math.atan2(seg.b.x - seg.a.x, seg.b.z - seg.a.z) })
+  }
+}
+
+function addLamps(lamps, ring, y) {
+  let carry = 6
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % ring.length]
+    const l = len(a, b)
+    let d = carry
+    while (d < l) {
+      const t = d / l
+      lamps.push({ x: a.x + (b.x - a.x) * t, y, z: a.z + (b.z - a.z) * t })
+      d += 15
+    }
+    carry = d - l
+  }
+}
+
+// Marco de la manzana: P(u, v) con u y v entre 0 y 1 (interpolando las 4 esquinas)
+function makeFrame(C, y) {
+  const P = (u, v) => ({
+    x: (1 - u) * (1 - v) * C[0].x + u * (1 - v) * C[1].x + u * v * C[2].x + (1 - u) * v * C[3].x,
+    z: (1 - u) * (1 - v) * C[0].z + u * (1 - v) * C[1].z + u * v * C[2].z + (1 - u) * v * C[3].z,
+  })
+  const lenU = (len(C[0], C[1]) + len(C[3], C[2])) / 2
+  const lenV = (len(C[0], C[3]) + len(C[1], C[2])) / 2
+  // Caja que ocupa el rectángulo [u0,u1] x [v0,v1] del marco
+  const box = (u0, u1, v0, v1, fill = 1) => {
+    const vm = (v0 + v1) / 2
+    const a = P(u0, vm)
+    const b = P(u1, vm)
+    const c = P((u0 + u1) / 2, vm)
+    const e = P((u0 + u1) / 2, v0)
+    const f = P((u0 + u1) / 2, v1)
+    return { x: c.x, y, z: c.z, w: len(a, b) * fill, d: len(e, f) * fill, ry: Math.atan2(-(b.z - a.z), b.x - a.x) }
+  }
+  return { P, box, lenU, lenV, y, area: lenU * lenV }
+}
+
+const lots = (L, target, max = 8) => Math.max(1, Math.min(max, Math.round(L / target)))
+
+function tree(rnd, L, p, y, s) {
+  L.trees.push({ x: p.x, y, z: p.z, s, color: pick(rnd, TREE_COLORS) })
+}
+
+function tower(rnd, L, b, h, palette, list = L.towers) {
+  const color = pick(rnd, palette)
+  list.push({ ...b, h, color })
+  let top = h
+  let { w, d } = b
+  if (h > 45 && rnd() < 0.45) {
+    const h2 = h * range(rnd, 0.15, 0.35)
+    list.push({ ...b, y: b.y + h, w: w * 0.7, d: d * 0.7, h: h2, color })
+    top += h2
+    w *= 0.7
+    d *= 0.7
+  }
+  if (rnd() < 0.7) {
+    const units = 1 + Math.floor(rnd() * 3)
+    for (let k = 0; k < units; k++) {
+      const ox = (rnd() - 0.5) * w * 0.5
+      const oz = (rnd() - 0.5) * d * 0.5
+      const c = Math.cos(b.ry)
+      const s = Math.sin(b.ry)
+      L.boxes.push({
+        x: b.x + ox * c + oz * s,
+        y: b.y + top,
+        z: b.z - ox * s + oz * c,
+        w: w * range(rnd, 0.12, 0.3),
+        h: range(rnd, 1.2, 3.5),
+        d: d * range(rnd, 0.12, 0.3),
+        ry: b.ry,
+        color: '#9a9a9a',
+      })
+    }
+  }
+  if (top > 90 && rnd() < 0.6) L.boxes.push({ x: b.x, y: b.y + top, z: b.z, w: 0.6, h: range(rnd, 8, 18), d: 0.6, ry: 0, color: '#d0d0d0' })
+}
+
+// Desplaza una caja a lo largo de su frente (ox) y fondo (oz)
+const shift = (b, ox, oz) => {
+  const c = Math.cos(b.ry)
+  const s = Math.sin(b.ry)
+  return { ...b, x: b.x + ox * c + oz * s, z: b.z - ox * s + oz * c }
+}
+
+function pool(rnd, L, F, u, v, ry) {
+  const p = F.P(u, v)
+  L.boxes.push({ x: p.x, y: F.y, z: p.z, w: range(rnd, 3, 4.5), d: range(rnd, 5, 7), h: 0.12, ry, color: '#47b3e0' })
+}
+
+const HOUSE = {
+  clasica(rnd, F, L, u0, u1, v0, v1) {
+    const box = F.box(u0, u1, v0, v1, range(rnd, 0.55, 0.7))
+    const h = range(rnd, 3.4, 6.2)
+    L.houses.push({ ...box, h, color: pick(rnd, HOUSE_COLORS) })
+    L.roofs.push({ ...box, y: box.y + h, w: box.w * 1.08, d: box.d * 1.08, h: range(rnd, 1.8, 3), color: pick(rnd, ROOF_COLORS) })
+    if (rnd() < 0.5) tree(rnd, L, F.P(u0 + (u1 - u0) * (rnd() < 0.5 ? 0.12 : 0.88), v0 + (v1 - v0) * range(rnd, 0.2, 0.8)), F.y, range(rnd, 0.6, 0.95))
+  },
+  modernas(rnd, F, L, u0, u1, v0, v1) {
+    const box = F.box(u0, u1, v0, v1, range(rnd, 0.58, 0.68))
+    const h = range(rnd, 3.2, 3.8)
+    const c1 = pick(rnd, MODERN_COLORS)
+    L.shops.push({ ...box, h, color: c1 })
+    const top = shift({ ...box, y: box.y + h, w: box.w * 0.62, d: box.d * 0.8, h: range(rnd, 2.8, 3.3) }, box.w * (rnd() < 0.5 ? -0.18 : 0.18), 0)
+    L.shops.push({ ...top, color: pick(rnd, MODERN_COLORS) })
+    if (rnd() < 0.35) pool(rnd, L, F, u0 + (u1 - u0) * 0.8, v0 + (v1 - v0) * 0.85, box.ry)
+  },
+  chalets(rnd, F, L, u0, u1, v0, v1) {
+    const box = F.box(u0, u1, v0, v1 - (v1 - v0) * 0.25, range(rnd, 0.45, 0.55))
+    const h = range(rnd, 3.6, 4.4)
+    L.houses.push({ ...box, h, color: pick(rnd, HOUSE_COLORS) })
+    L.roofs.push({ ...box, y: box.y + h, w: box.w * 1.1, d: box.d * 1.1, h: range(rnd, 2.2, 3.2), color: pick(rnd, ROOF_COLORS) })
+    if (rnd() < 0.7) pool(rnd, L, F, (u0 + u1) / 2, v0 + (v1 - v0) * 0.86, box.ry)
+    for (let k = 0; k < 2; k++) tree(rnd, L, F.P(u0 + (u1 - u0) * range(rnd, 0.1, 0.9), v0 + (v1 - v0) * range(rnd, 0.75, 0.95)), F.y, range(rnd, 0.7, 1.1))
+  },
+}
+
+function adosadas(rnd, F, L) {
+  const n = lots(F.lenU, 6.5, 16)
+  for (const [v0, v1] of [[0, 0.32], [0.68, 1]]) {
+    for (let k = 0; k < n; k++) {
+      const box = F.box(k / n, (k + 1) / n, v0, v1, 1)
+      const b = { ...box, w: box.w * 0.99, d: box.d * 0.85 }
+      const h = range(rnd, 7, 10.5)
+      L.houses.push({ ...b, h, color: pick(rnd, PASTEL_COLORS) })
+      L.roofs.push({ ...b, y: b.y + h, w: b.w * 1.02, d: b.d * 1.05, h: range(rnd, 2.5, 3.5), color: pick(rnd, RED_ROOFS) })
+    }
+  }
+  for (let k = 0; k < Math.round(F.lenU / 9); k++) tree(rnd, L, F.P(range(rnd, 0.05, 0.95), range(rnd, 0.4, 0.6)), F.y, range(rnd, 0.7, 1.1))
+}
+
+// Edificios alrededor de un patio (manzana cerrada, como en Praga)
+function perimeter(rnd, F, L, { hMin, hMax, colors, roof }) {
+  const dep = 0.27
+  const sides = []
+  const nu = lots(F.lenU, 16, 10)
+  for (let k = 0; k < nu; k++) {
+    sides.push(F.box(k / nu, (k + 1) / nu, 0, dep, 1))
+    sides.push(F.box(k / nu, (k + 1) / nu, 1 - dep, 1, 1))
+  }
+  const nv = lots(F.lenV * (1 - 2 * dep), 16, 8)
+  for (let k = 0; k < nv; k++) {
+    const a = dep + ((1 - 2 * dep) * k) / nv
+    const b = dep + ((1 - 2 * dep) * (k + 1)) / nv
+    sides.push(F.box(0, dep, a, b, 1))
+    sides.push(F.box(1 - dep, 1, a, b, 1))
+  }
+  for (const box of sides) {
+    const h = range(rnd, hMin, hMax)
+    L.towers.push({ ...box, w: box.w * 0.995, d: box.d * 0.995, h, color: pick(rnd, colors) })
+    if (roof) L.roofs.push({ ...box, y: box.y + h, w: box.w * 1.02, d: box.d * 1.04, h: range(rnd, 3.5, 5.5), color: pick(rnd, RED_ROOFS) })
+  }
+  for (let k = 0; k < 5; k++) tree(rnd, L, F.P(range(rnd, 0.35, 0.65), range(rnd, 0.35, 0.65)), F.y, range(rnd, 0.8, 1.2))
+}
+
+const BUILDINGS = {
+  clasicos(rnd, F, L, block) {
+    const nu = lots(F.lenU, 15, 5)
+    const nv = lots(F.lenV, 15, 5)
+    const dens = block.dens ?? 0.6
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, range(rnd, 0.72, 0.9))
+        tower(rnd, L, box, 10 + dens * (14 + Math.pow(rnd(), 1.6) * 90), dens > 0.5 ? TOWER_COLORS : MID_COLORS)
+      }
+    }
+  },
+  torres(rnd, F, L) {
+    const nu = lots(F.lenU, 24, 3)
+    const nv = lots(F.lenV, 24, 3)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, range(rnd, 0.6, 0.75))
+        tower(rnd, L, box, range(rnd, 60, 170), GLASS_COLORS)
+      }
+    }
+  },
+  departamentos(rnd, F, L) {
+    perimeter(rnd, F, L, { hMin: 16, hMax: 30, colors: MID_COLORS })
+  },
+  historicos(rnd, F, L) {
+    perimeter(rnd, F, L, { hMin: 13, hMax: 19, colors: PASTEL_COLORS, roof: true })
+  },
+  oficinas(rnd, F, L) {
+    const nu = lots(F.lenU, 26, 3)
+    const nv = lots(F.lenV, 26, 3)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, 0.82)
+        tower(rnd, L, box, range(rnd, 18, 40), OFFICE_COLORS)
+      }
+    }
+  },
+}
+
+const SHOPS = {
+  locales(rnd, F, L) {
+    const nu = lots(F.lenU, 12)
+    const nv = lots(F.lenV, 12)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, range(rnd, 0.82, 0.95))
+        const h = range(rnd, 4.2, 9)
+        L.shops.push({ ...box, h, color: pick(rnd, SHOP_COLORS) })
+        if (rnd() < 0.7) L.boxes.push({ ...box, y: box.y + h, w: box.w * 0.6, d: 0.4, h: range(rnd, 1.2, 2.2), color: pick(rnd, SIGN_COLORS) })
+      }
+    }
+  },
+  galeria(rnd, F, L) {
+    const main = F.box(0.06, 0.94, 0.06, 0.6)
+    L.shops.push({ ...main, h: 11, color: '#e4e0d8' })
+    L.boxes.push({ ...main, y: main.y + 11, w: main.w * 1.01, d: main.d * 1.01, h: 1.4, color: pick(rnd, SIGN_COLORS) })
+    L.boxes.push({ ...F.box(0.06, 0.94, 0.66, 0.95), h: 0.06, color: '#4a4d52' })
+    const n = Math.floor((F.lenU * 0.88) / 3)
+    for (const v of [0.72, 0.89]) {
+      for (let k = 0; k < n; k++) {
+        if (rnd() > 0.65) continue
+        const p = F.P(0.06 + ((k + 0.5) / n) * 0.88, v)
+        L.boxes.push({ x: p.x, y: F.y + 0.06, z: p.z, w: 1.9, d: 4.3, h: 1.4, ry: main.ry, color: pick(rnd, CAR_COLORS) })
+      }
+    }
+  },
+  mercado(rnd, F, L) {
+    const nu = lots(F.lenU, 6, 12)
+    const nv = lots(F.lenV, 6, 12)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        if (rnd() > 0.85) continue
+        const box = F.box(a / nu, (a + 1) / nu, b / nv, (b + 1) / nv, 0.65)
+        L.shops.push({ ...box, h: 2.6, color: pick(rnd, ['#d9c6a5', '#cbb28a', '#e0d2b4']) })
+        L.boxes.push({ ...box, y: box.y + 2.6, w: box.w * 1.15, d: box.d * 1.15, h: 0.25, color: pick(rnd, SIGN_COLORS) })
+      }
+    }
+  },
+}
+
+const GENERATORS = {
+  casas(rnd, F, L, block) {
+    const v = block.variant || 'clasica'
+    if (v === 'adosadas') return adosadas(rnd, F, L)
+    const target = v === 'chalets' ? 18 : v === 'modernas' ? 13 : 11
+    const nu = lots(F.lenU, target)
+    const nv = lots(F.lenV, target)
+    for (let a = 0; a < nu; a++) {
+      for (let b = 0; b < nv; b++) {
+        const kind = v === 'mezcla' ? pick(rnd, ['clasica', 'clasica', 'modernas', 'chalets']) : v
+        HOUSE[kind](rnd, F, L, a / nu, (a + 1) / nu, b / nv, (b + 1) / nv)
+      }
+    }
+  },
+
+  edificios(rnd, F, L, block) {
+    const v = block.variant || 'clasicos'
+    const kind = v === 'mezcla' ? pick(rnd, Object.keys(BUILDINGS)) : v
+    BUILDINGS[kind](rnd, F, L, block)
+  },
+
+  comercios(rnd, F, L, block) {
+    const v = block.variant || 'locales'
+    const kind = v === 'mezcla' ? pick(rnd, ['locales', 'locales', 'galeria', 'mercado']) : v
+    SHOPS[kind](rnd, F, L)
+  },
+
+  hospital(rnd, F, L) {
+    const main = F.box(0.08, 0.62, 0.08, 0.5)
+    L.towers.push({ ...main, h: 30, color: '#eef0f2' })
+    L.towers.push({ ...F.box(0.08, 0.92, 0.55, 0.78), h: 12, color: '#dfe6ea' })
+    const roof = { ...main, y: main.y + 30 }
+    L.boxes.push({ ...roof, w: 9, d: 2.6, h: 0.6, color: '#d62828' })
+    L.boxes.push({ ...roof, w: 2.6, d: 9, h: 0.6, color: '#d62828' })
+    // Helipuerto con H
+    const hp = F.box(0.68, 0.92, 0.08, 0.46)
+    const s = Math.min(hp.w, hp.d) * 0.9
+    L.boxes.push({ ...hp, w: s, d: s, h: 0.15, color: '#5a5f66' })
+    const y = hp.y + 0.15
+    L.boxes.push({ ...shift(hp, -2, 0), y, w: 0.8, d: 5, h: 0.03, color: '#ffffff' })
+    L.boxes.push({ ...shift(hp, 2, 0), y, w: 0.8, d: 5, h: 0.03, color: '#ffffff' })
+    L.boxes.push({ ...hp, y, w: 4, d: 0.8, h: 0.03, color: '#ffffff' })
+    // Ambulancias en la entrada
+    for (const u of [0.25, 0.4]) {
+      const p = F.P(u, 0.53)
+      L.boxes.push({ x: p.x, y: F.y, z: p.z, w: 2.2, d: 5.2, h: 2.4, ry: main.ry, color: '#ffffff' })
+      L.boxes.push({ x: p.x, y: F.y + 2.4, z: p.z, w: 2.3, d: 0.6, h: 0.3, ry: main.ry, color: '#d62828' })
+    }
+    for (let k = 0; k < 8; k++) tree(rnd, L, F.P(range(rnd, 0.05, 0.95), range(rnd, 0.82, 0.96)), F.y, range(rnd, 0.7, 1.1))
+  },
+
+  parque(rnd, F, L) {
+    // Senderos en cruz
+    L.boxes.push({ ...F.box(0, 1, 0.47, 0.53), y: F.y, h: 0.06, color: '#d8c9a3' })
+    L.boxes.push({ ...F.box(0.47, 0.53, 0, 1), y: F.y, h: 0.06, color: '#d8c9a3' })
+    const count = Math.round(F.area / 70)
+    for (let k = 0; k < count; k++) {
+      const u = range(rnd, 0.05, 0.95)
+      const v = range(rnd, 0.05, 0.95)
+      if (Math.abs(u - 0.5) < 0.07 || Math.abs(v - 0.5) < 0.07) continue
+      tree(rnd, L, F.P(u, v), F.y, range(rnd, 0.8, 1.5))
+    }
+  },
+
+  colegio(rnd, F, L) {
+    const color = pick(rnd, ['#e0b64f', '#c96a4a', '#d9a066'])
+    L.towers.push({ ...F.box(0.06, 0.7, 0.06, 0.32), h: 10, color })
+    L.towers.push({ ...F.box(0.06, 0.3, 0.32, 0.78), h: 10, color })
+    // Cancha
+    L.boxes.push({ ...F.box(0.42, 0.94, 0.45, 0.94), h: 0.1, color: '#c4553a' })
+    L.boxes.push({ ...F.box(0.675, 0.685, 0.47, 0.92), y: F.y + 0.1, h: 0.02, color: '#ffffff' })
+    // Mástil y bandera
+    const p = F.P(0.85, 0.2)
+    L.boxes.push({ x: p.x, y: F.y, z: p.z, w: 0.15, h: 9, d: 0.15, ry: 0, color: '#dddddd' })
+    L.boxes.push({ x: p.x + 0.9, y: F.y + 7.6, z: p.z, w: 1.8, h: 1.2, d: 0.05, ry: 0, color: '#74acdf' })
+    for (let k = 0; k < 6; k++) tree(rnd, L, F.P(range(rnd, 0.35, 0.95), range(rnd, 0.05, 0.38)), F.y, range(rnd, 0.7, 1.1))
+  },
+
+  universidad(rnd, F, L) {
+    const color = pick(rnd, ['#d9cdb4', '#cbb994', '#b9a07a'])
+    L.towers.push({ ...F.box(0.05, 0.95, 0.04, 0.22), h: 15, color })
+    L.towers.push({ ...F.box(0.04, 0.22, 0.28, 0.82), h: 12, color })
+    L.towers.push({ ...F.box(0.78, 0.96, 0.28, 0.82), h: 12, color })
+    // Torre con reloj
+    const t = F.box(0.44, 0.56, 0.82, 0.96)
+    const s = Math.min(t.w, t.d)
+    L.towers.push({ ...t, w: s, d: s, h: 30, color })
+    L.roofs.push({ ...t, y: t.y + 30, w: s * 1.1, d: s * 1.1, h: 8, color: '#5b3a30' })
+    // Patio con árboles
+    for (let k = 0; k < 10; k++) {
+      tree(rnd, L, F.P(0.32 + (k % 5) * 0.09, k < 5 ? 0.36 : 0.7), F.y, 0.9)
+    }
+  },
+}
