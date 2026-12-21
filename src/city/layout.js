@@ -121,6 +121,10 @@ export function buildLayout(doc) {
     }
     roadNodes.add(e.a).add(e.b)
     if (e.lane) addLane(L, pts, half, e.lane)
+    if (!e.bridge) {
+      const tl = pathLen(pts)
+      if (tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
+    }
     addDashes(L.dashes, pts, half + 5.5)
     if (!e.bridge) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
@@ -143,6 +147,7 @@ export function buildLayout(doc) {
       sig: `${block.use}|${top.toFixed(2)}|${slab.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(';')}`,
     })
     addLamps(L.lamps, inset(ring, half + 0.8), top)
+    if (SIDEWALK_LIFE[block.use]) addSidewalkLife(L, inset(ring, half + 2.1), corners, top, block, mulberry32(block.seed + 21))
     const rnd = mulberry32(block.seed)
     const F = makeFrame(C, top)
     const mark = LISTS.map((k) => L[k].length)
@@ -575,8 +580,8 @@ function addCars(L, doc, prints = []) {
     const acc = [0]
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
     const total = acc[acc.length - 1]
-    for (let d = half + 8; d < total - half - 8; d += range(rnd, 9, 22)) {
-      if (rnd() < 0.45) continue
+    for (let d = half + 8; d < total - half - 8; d += range(rnd, 7, 16)) {
+      if (rnd() < 0.4) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
       const a = pts[i - 1]
       const b = pts[i]
@@ -585,13 +590,18 @@ function addCars(L, doc, prints = []) {
       const tx = (b.x - a.x) / l
       const tz = (b.z - a.z) / l
       const side = rnd() < 0.5 ? 1 : -1
-      const x = a.x + (b.x - a.x) * t + -tz * half * 0.45 * side
-      const z = a.z + (b.z - a.z) * t + tx * half * 0.45 * side
+      // Algunos van por el carril, otros estacionados junto al cordón
+      const off = rnd() < 0.5 ? half - 1.3 : half * 0.45
+      const x = a.x + (b.x - a.x) * t + -tz * off * side
+      const z = a.z + (b.z - a.z) * t + tx * off * side
       const y = a.y + (b.y - a.y) * t + 0.05
       const ry = Math.atan2(tx, tz) + (side < 0 ? Math.PI : 0)
       if (prints.some((f) => inRect(f, x, z))) continue
       L.boxes.push({ x, y: y + 0.25, z, w: 1.9, d: 4.4, h: 0.85, ry, color: pick(rnd, CAR_COLORS) })
       L.boxes.push({ x: x - Math.sin(ry) * 0.25, y: y + 1.1, z: z - Math.cos(ry) * 0.25, w: 1.7, d: 2.3, h: 0.65, ry, color: '#26303a' })
+      // Ruedas y luces traseras
+      for (const o of [-1.4, 1.4]) L.boxes.push({ x: x + Math.sin(ry) * o, y, z: z + Math.cos(ry) * o, w: 2.0, d: 0.7, h: 0.55, ry, color: '#1b1d20' })
+      L.boxes.push({ x: x - Math.sin(ry) * 2.21, y: y + 0.75, z: z - Math.cos(ry) * 2.21, w: 1.6, d: 0.04, h: 0.18, ry, color: '#b3261e' })
     }
   }
 }
@@ -1832,6 +1842,41 @@ function applyPlaceEra(L, mark, p, rnd) {
   }
 }
 
+// Vereda: árboles con cantero, bancos y cestos (no en las esquinas)
+const SIDEWALK_LIFE = { casas: 1, edificios: 1, comercios: 1, colegio: 1, universidad: 1, hospital: 1, parque: 0.4, carcel: 0, industria: 0.3 }
+const STREET_TREE = ['#4f7f3a', '#5a8a3f', '#467536', '#6b9a46']
+function addSidewalkLife(L, ring, corners, y, block, rnd) {
+  const C = corners.map((i) => ring[i])
+  const density = SIDEWALK_LIFE[block.use]
+  const kind = block.era === 'austro' ? 'redondo' : block.era === 'actual' ? 'alamo' : rnd() < 0.5 ? 'redondo' : 'copa'
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % ring.length]
+    const l = len(a, b)
+    if (l < 1) continue
+    const tx = (b.x - a.x) / l
+    const tz = (b.z - a.z) / l
+    const ry = Math.atan2(tx, tz)
+    for (let d = 5.5; d < l; d += 11) {
+      const x = a.x + tx * d
+      const z = a.z + tz * d
+      if (C.some((c) => Math.hypot(c.x - x, c.z - z) < 7)) continue
+      const r = rnd()
+      if (r < 0.75 * density) {
+        L.boxes.push({ x, y, z, w: 1.5, d: 1.5, h: 0.06, ry, color: '#4a3f33' })
+        L.trees.push({ x, y, z, s: range(rnd, 0.55, 0.8), color: pick(rnd, STREET_TREE), kind })
+      } else if (r < 0.75 * density + 0.12) {
+        // Banco mirando a la calle
+        L.boxes.push({ x, y: y + 0.4, z, w: 0.5, d: 1.7, h: 0.08, ry, color: '#8a5a3a' })
+        L.boxes.push({ x: x + tz * 0.22, y: y + 0.48, z: z - tx * 0.22, w: 0.08, d: 1.7, h: 0.5, ry, color: '#8a5a3a' })
+        for (const o of [-0.7, 0.7]) L.boxes.push({ x: x + tx * o, y, z: z + tz * o, w: 0.45, d: 0.08, h: 0.4, ry, color: '#2f3236' })
+      } else if (r < 0.75 * density + 0.2) {
+        L.cyls.push({ x, y, z, r: 0.3, h: 0.9, color: pick(rnd, ['#2f5d3a', '#3b3f44', '#6d6a63']) })
+      }
+    }
+  }
+}
+
 // ---------- Detalles de fachada ----------
 const shade = (hex, k) => {
   const n = parseInt(hex.slice(1), 16)
@@ -1860,6 +1905,47 @@ function onFace(L, b, f, t, y, w, out, h, color, gap = 0) {
   const tz = -f.nx
   const k = f.half + gap + out / 2
   L.boxes.push({ x: b.x + f.nx * k + tx * t, y, z: b.z + f.nz * k + tz * t, w, d: out, h, ry: Math.atan2(f.nx, f.nz), color })
+}
+
+// ¿Ya tiene techo inclinado encima? (entonces no lleva cosas en la terraza)
+function roofed(L, i0, b) {
+  for (let i = i0; i < L.roofs.length; i++) {
+    const r = L.roofs[i]
+    if (Math.abs(r.x - b.x) < b.w / 2 + 0.5 && Math.abs(r.z - b.z) < b.d / 2 + 0.5 && r.y >= b.y + b.h - 1) return true
+  }
+  return false
+}
+
+function roofTop(L, b, top, rnd, era) {
+  const at = (u, v) => shift(b, u * b.w * 0.5, v * b.d * 0.5)
+  // Salida de escalera / sala de máquinas
+  if (b.h > 7 && rnd() < 0.7) {
+    const q = at(range(rnd, -0.4, 0.4), range(rnd, -0.4, 0.4))
+    L.boxes.push({ ...q, y: top, w: Math.min(3.2, b.w * 0.3), d: Math.min(2.6, b.d * 0.3), h: 2.4, color: shade(b.color, 0.85) })
+  }
+  // Tanque de agua (de los clásicos, sobre patas)
+  if (b.h > 7 && era !== 'actual' && rnd() < 0.55) {
+    const q = at(range(rnd, -0.5, 0.5), range(rnd, -0.5, 0.5))
+    L.boxes.push({ ...q, y: top, w: 1.6, d: 1.6, h: 1.2, color: '#5d5f62' })
+    L.cyls.push({ x: q.x, y: top + 1.2, z: q.z, r: 0.95, h: 1.7, color: pick(rnd, ['#d9d6cf', '#2f6fa3', '#c9c3b4', '#3b3f44']) })
+  }
+  // Equipos de aire acondicionado
+  const n = Math.floor(range(rnd, 0, Math.min(5, (b.w * b.d) / 60)))
+  for (let i = 0; i < n; i++) {
+    const q = at(range(rnd, -0.7, 0.7), range(rnd, -0.7, 0.7))
+    L.boxes.push({ ...q, y: top, w: 1.1, d: 0.8, h: 0.8, color: pick(rnd, ['#cfd3d6', '#b9bec2', '#e2e4e6']) })
+    L.boxes.push({ ...q, y: top + 0.8, w: 0.7, d: 0.5, h: 0.06, color: '#3a3f44' })
+  }
+  // Paneles solares (2026) o antena
+  if (era === 'actual' && rnd() < 0.7) {
+    for (let i = 0; i < 3; i++) {
+      const q = at(-0.5 + i * 0.5, 0.45)
+      L.boxes.push({ ...q, y: top + 0.3, w: Math.min(2.4, b.w * 0.28), d: 1.4, h: 0.08, color: '#24313f' })
+    }
+  } else if (b.h > 12 && rnd() < 0.35) {
+    const q = at(range(rnd, -0.6, 0.6), range(rnd, -0.6, 0.6))
+    L.boxes.push({ ...q, y: top, w: 0.12, d: 0.12, h: range(rnd, 3, 7), color: '#8a8f94' })
+  }
 }
 
 function detailBlock(L, mark, center, block, rnd) {
@@ -1909,6 +1995,9 @@ function detailBlock(L, mark, center, block, rnd) {
         }
         continue
       }
+
+      // Terraza: tanques de agua, aire acondicionado, salida de escalera, antenas
+      if (era !== 'austro' && !roofed(L, mark[3], b)) roofTop(L, b, top, rnd, era)
 
       // Cornisa / remate en techos planos
       if (era !== 'ochenta') L.boxes.push({ ...b, y: top - 0.15, w: b.w + 0.5, d: b.d + 0.5, h: 0.45, color: shade(b.color, era === 'austro' ? 1.2 : 0.85) })
