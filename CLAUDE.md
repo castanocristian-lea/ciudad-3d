@@ -14,7 +14,7 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 - `city/layout.js` — doc → listas para dibujar (towers, shops, houses, roofs, boxes, trees, lamps, dashes, discs, roads{key,pts,bridge}, slabs, signs, hits, labels). GENERATORS por uso de manzana (casas/edificios/comercios con variantes, hospital, parque, colegio, universidad…); HOUSE/BUILDINGS/SHOPS = estilos; SHOP_STYLES = locales (mala, kiosco, farmacia, parrilla, pizzeria, cafe, sushi, hamburguesas, heladeria); supermarket, freePark; puentes en bridgeProfile.
 - `city/CityView.jsx` — dibuja el layout con InstancedMesh (`Instanced`), Terrain, Water (+ pasto exterior sin borde), Roads (faceEdge por triángulo para borrar), Sign (CanvasTexture), Label (drei Html), hits invisibles con userData.placeId.
 - `city/Editor.jsx` — eventos del mouse por herramienta (manzanas drag, calle/puente cadena con Esc/doble clic, locales con placePose mirando a la calle, parqueLibre drag, nombrar, borrar, pintar zonas, pinceles de terreno, handles de esquinas/curvas).
-- `city/Environment.jsx` — luces y cielo (sin niebla, a pedido). `city/materials.js` — materiales/geometrías compartidas.
+- `city/Environment.jsx` — cielo degradé (shader), sol cuya sombra sigue a la cámara, reflejos con Lightformer (sin niebla, a pedido). `city/Effects.jsx` — postproceso (@react-three/postprocessing): N8AO, Bloom, SMAA, Vignette. Autos: addCars en layout.js. `city/materials.js` — materiales/geometrías compartidas.
 - Guardado: IndexedDB con idb-keyval (en src/storage/cities.js ): lista de ciudades + `doc:<id>`. `city/fromSeed.js` = ciudad inicial generada; `city/random.js` = azar con semilla.
 
 ## Modelo del doc (v2)
