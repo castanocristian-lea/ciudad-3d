@@ -112,6 +112,7 @@ export function buildLayout(doc) {
   const roadNodes = new Set()
   for (const e of deriveEdges(doc).values()) {
     let pts = sampleEdge(doc, e.a, e.b)
+    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain)
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge, rail: e.rail })
     if (e.rail) {
@@ -379,6 +380,46 @@ function spans(pts, d0, d1) {
   return { out, total: acc }
 }
 const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
+
+// Calles y vías sueltas siguen el relieve (lomas y bajadas) en vez de ir en línea recta
+function followTerrain(pts, terrain) {
+  if (!terrain) return pts
+  const out = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]
+    const b = pts[i + 1]
+    const n = Math.max(1, Math.ceil(len(a, b) / 6))
+    for (let k = 0; k < n; k++) {
+      const t = k / n
+      out.push({ x: a.x + (b.x - a.x) * t, y: 0, z: a.z + (b.z - a.z) * t })
+    }
+  }
+  out.push({ ...pts[pts.length - 1] })
+  if (out.length < 4) return pts
+  // Altura más alta a lo ancho (en una ladera el costado de arriba no tapa la calle)
+  const raw = out.map((p, i) => {
+    const q = out[Math.min(out.length - 1, i + 1)]
+    const r = out[Math.max(0, i - 1)]
+    const l = Math.hypot(q.x - r.x, q.z - r.z) || 1
+    const nx = (q.z - r.z) / l
+    const nz = -(q.x - r.x) / l
+    let h = 0
+    for (const o of [-6, -3, 0, 3, 6]) h = Math.max(h, heightAt(terrain, p.x + nx * o, p.z + nz * o))
+    return h
+  })
+  raw[0] = pts[0].y
+  raw[raw.length - 1] = pts[pts.length - 1].y
+  // Suavizado para que no salte; nunca queda debajo del pasto
+  const sm = raw.map((_, i) => {
+    let sum = 0
+    let c = 0
+    for (let j = Math.max(0, i - 3); j <= Math.min(raw.length - 1, i + 3); j++) sum += raw[j], c++
+    return sum / c
+  })
+  sm[0] = raw[0]
+  sm[sm.length - 1] = raw[raw.length - 1]
+  return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + (i && i < out.length - 1 ? 0.25 : 0) }))
+}
 
 // Caja larga a lo largo de un tramo, corrida "off" hacia un costado
 function strip(L, sp, off, w, y, h, color) {
