@@ -1,7 +1,7 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, sampleEdge } from './model'
-import { PLACES, SIDEWALK_H, SIDEWALK_W } from './constants'
+import { PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -358,7 +358,7 @@ function forest(rnd, p, L, id, terrain) {
   for (let k = 0; k < count; k++) {
     const q = T.W(range(rnd, -0.5, 0.5) * p.w, range(rnd, -0.5, 0.5) * p.d)
     const y = heightAt(terrain, q.x, q.z)
-    if (y < 0.2) continue
+    if (y < WATER_Y + 0.3) continue
     L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors) })
     if (rnd() < F.bush) L.trees.push({ x: q.x + range(rnd, -2, 2), y, z: q.z + range(rnd, -2, 2), s: range(rnd, 0.4, 0.7), color: pick(rnd, F.colors) })
   }

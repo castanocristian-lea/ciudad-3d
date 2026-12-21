@@ -86,10 +86,18 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         setDoc(createGrid(docRef.current, plan))
       }
-      if (d?.type === 'park' && d.end) {
+      if (d?.type === 'park') {
+        // Un clic sin arrastrar planta uno de tamaño mediano
+        const size = d.place === 'parque' ? 40 : 120
+        let end = d.end
+        if (!end || Math.abs(end.x - d.start.x) < 6 || Math.abs(end.z - d.start.z) < 6) {
+          d.start = { x: d.start.x - size / 2, z: d.start.z - size / 2 }
+          end = { x: d.start.x + size, z: d.start.z + size }
+        }
+        d.end = end
         const w = Math.abs(d.end.x - d.start.x)
         const dd = Math.abs(d.end.z - d.start.z)
-        if (w > 6 && dd > 6) {
+        {
           const x = (d.start.x + d.end.x) / 2
           const z = (d.start.z + d.end.z) / 2
           checkpoint()
