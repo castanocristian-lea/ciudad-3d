@@ -71,6 +71,43 @@ function rectsOverlap(a, b) {
 
 const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.faceEdge?.[e.faceIndex] : null)
 
+// Camino por calles existentes entre dos esquinas (si es casi recto); null si no hay
+function streetPath(doc, p, q) {
+  const a = nearestNode(doc.nodes, p.x, p.z, 10)
+  const b = nearestNode(doc.nodes, q.x, q.z, 10)
+  if (!a || !b || a === b) return null
+  const adj = {}
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail) continue
+    ;(adj[e.a] ||= []).push([e.b, e.key])
+    ;(adj[e.b] ||= []).push([e.a, e.key])
+  }
+  const N = doc.nodes
+  const d = (u, v) => Math.hypot(N[u].x - N[v].x, N[u].z - N[v].z)
+  const dist = { [a]: 0 }
+  const prev = {}
+  const todo = new Set([a])
+  while (todo.size) {
+    let u = null
+    for (const k of todo) if (u === null || dist[k] < dist[u]) u = k
+    todo.delete(u)
+    if (u === b) break
+    if (dist[u] > d(a, b) * 1.3) continue
+    for (const [v, key] of adj[u] || []) {
+      const nd = dist[u] + d(u, v)
+      if (dist[v] === undefined || nd < dist[v]) {
+        dist[v] = nd
+        prev[v] = [u, key]
+        todo.add(v)
+      }
+    }
+  }
+  if (dist[b] === undefined || dist[b] > d(a, b) * 1.15) return null
+  const keys = []
+  for (let v = b; v !== a; v = prev[v][0]) keys.push(prev[v][1])
+  return { keys, end: b }
+}
+
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
 export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, children }) {
   const docRef = useRef(doc)
@@ -189,6 +226,25 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Dónde y de qué tamaño queda un local: dentro de la manzana, mirando a la calle más cercana
   const placePose = (pt, blockId, size) => {
     const d = docRef.current
+    if (size.spot) {
+      // Monumento: queda donde se hace clic, mirando a la calle más cercana
+      let ry = 0
+      let bd = Infinity
+      for (const [a, b] of streetSegs) {
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const l2 = dx * dx + dz * dz || 1
+        const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / l2))
+        const sx = a.x + dx * t
+        const sz = a.z + dz * t
+        const dd = Math.hypot(pt.x - sx, pt.z - sz)
+        if (dd < bd) {
+          bd = dd
+          ry = Math.atan2(sx - pt.x, sz - pt.z)
+        }
+      }
+      return { x: pt.x, z: pt.z, ry, w: size.w, d: size.d, h: size.h }
+    }
     if (size.mid) {
       // Parada en el medio de la calle: sobre el eje, a lo largo de la calle
       let best = null
@@ -352,6 +408,20 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!p) return
       const pt = snapPoint(p)
       if (!chain) return setChain(pt)
+      // Tranvía sobre calles que ya existen: se ponen rieles en esas calles (no una vía aparte)
+      const path = tool === 'via' && (variant || 'tren') === 'tranvia' ? streetPath(docRef.current, chain, pt) : null
+      if (path) {
+        checkpoint()
+        let nd = docRef.current
+        for (const k of path.keys) nd = setLane(nd, k, 'tranvia')
+        commit(nd)
+        if (shift) setChain({ id: path.end, ...nd.nodes[path.end] })
+        else {
+          setChain(null)
+          setLineEnd(null)
+        }
+        return
+      }
       const r = addStreet(docRef.current, chain, pt, tool === 'puente' ? variant || 'arco' : false, tool === 'via' ? variant || 'tren' : undefined)
       if (r.doc !== docRef.current) {
         checkpoint()
@@ -378,7 +448,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const newId = `p${d.nextId}`
       commit(addPlace(d, { type: toolDef.place, variant, ...pose }))
       // Estaciones y comisarías: pedir el nombre enseguida
-      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos'].includes(toolDef.place)) onName('place', newId)
+      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente'].includes(toolDef.place)) onName('place', newId)
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return

@@ -304,12 +304,12 @@ function RoadSets({ roads, road }) {
     <>
       <Roads roads={sets.calles} width={road} />
       {sets.tren.length > 0 && <Roads roads={sets.tren} width={10.5} material={materials.ballast} />}
-      {sets.tranvia.length > 0 && <Roads roads={sets.tranvia} width={7} material={materials.tramBed} />}
+      {sets.tranvia.length > 0 && <Roads roads={sets.tranvia} width={7} material={materials.tramBed} lift={0.01} />}
     </>
   )
 }
 
-function Roads({ roads, width, material = materials.asphalt }) {
+function Roads({ roads, width, material = materials.asphalt, lift = 0.04 }) {
   const geo = useMemo(() => {
     const v = []
     const faceEdge = []
@@ -327,8 +327,8 @@ function Roads({ roads, width, material = materials.asphalt }) {
         tx /= l
         tz /= l
         const p = pts[i]
-        L.push({ x: p.x - tz * half, y: p.y + 0.04, z: p.z + tx * half })
-        R.push({ x: p.x + tz * half, y: p.y + 0.04, z: p.z - tx * half })
+        L.push({ x: p.x - tz * half, y: p.y + lift, z: p.z + tx * half })
+        R.push({ x: p.x + tz * half, y: p.y + lift, z: p.z - tx * half })
       }
       // Los puentes son una losa de 1,2 m; las calles bajan hasta el fondo para tapar huecos
       const down = (p) => ({ ...p, y: bridge ? p.y - 1.2 : BASE_Y })
@@ -358,7 +358,7 @@ function Roads({ roads, width, material = materials.asphalt }) {
     g.computeVertexNormals()
     g.userData.faceEdge = faceEdge
     return g
-  }, [roads, width])
+  }, [roads, width, lift])
   useLayoutEffect(() => () => geo.dispose(), [geo])
   return <mesh geometry={geo} material={material} receiveShadow castShadow userData={{ road: true }} />
 }

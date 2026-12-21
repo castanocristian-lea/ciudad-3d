@@ -173,6 +173,7 @@ export function buildLayout(doc) {
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
+    else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
   }
   addCars(L, doc, prints)
@@ -414,24 +415,26 @@ function addRailTrack(L, pts, kind) {
   const tracks = tren ? [-2.2, 2.2] : [-1.6, 1.6]
   for (const sp of out) {
     for (const o of tracks) {
-      for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.12, 0.3, 0.16, RAIL)
-      const step = tren ? 1.3 : 1.6
+      // El tranvía va con rieles al ras (cruza calles sin escalón); el tren, sobre durmientes
+      for (const r of [-0.72, 0.72]) strip(L, sp, o + r, tren ? 0.12 : 0.14, tren ? 0.3 : 0.06, tren ? 0.16 : 0.05, tren ? RAIL : '#6f7276')
+      if (!tren) continue
+      const step = 1.3
       for (let d = step / 2; d < sp.l; d += step) {
         const t = d / sp.l
         L.boxes.push({
           x: sp.a.x + (sp.b.x - sp.a.x) * t + sp.rx * o,
           y: sp.a.y + (sp.b.y - sp.a.y) * t + 0.12,
           z: sp.a.z + (sp.b.z - sp.a.z) * t + sp.rz * o,
-          w: tren ? 2.6 : 2.2,
+          w: 2.6,
           d: 0.26,
           h: 0.18,
           ry: sp.ry,
-          color: tren ? '#5b4636' : '#a3a39d',
+          color: '#5b4636',
         })
       }
     }
   }
-  catenary(L, out, tren ? [-4.6, 4.6] : [0], tracks, tren ? 45 : 35)
+  catenary(L, out, tren ? [-4.6, 4.6] : [-3.8, 3.8], tracks, tren ? 45 : 40)
 }
 
 const LANES = {
@@ -722,6 +725,232 @@ const STATIONS = { tren: 1, subte: 1, colectivo: 1, tranvia: 1 }
 function sign(L, T, p, lz, y, w, h, text, bg, fg = '#ffffff') {
   const t = p.name ? p.name.toUpperCase() : text
   L.signs.push({ ...T.W(0, lz), y, ry: p.ry, w: Math.max(w, Math.min(t.length * h * 0.55, 40)), h, text: t, bg, fg })
+}
+
+// ---------- Monumentos (por época) ----------
+const STONE = '#cbbd9e'
+const GOLD = '#d4a93a'
+const BRONZE = '#4f7a66'
+const CONCRETE = '#a6a29a'
+const GLASS = '#8fb8cf'
+const STEEL = '#c9d1d6'
+
+// Obelisco afinado hecho de tramos
+function taper(L, T, y0, h, b0, b1, color, n = 8) {
+  for (let k = 0; k < n; k++) {
+    const t = k / n
+    const w = b0 + (b1 - b0) * (t + 0.5 / n)
+    L.boxes.push(T.box(0, 0, w, w, y0 + h * t, h / n + 0.01, color))
+  }
+}
+
+// Plaza de baldosas debajo del monumento
+function plinthPlaza(L, T, p, r, color = '#d9d4c8') {
+  L.boxes.push(T.box(0, 0, r, r, p.y, 0.15, color))
+}
+
+// Arco de medio punto en el plano de la puerta (a lo largo de "z")
+function archOver(L, T, y, span, rise, thick, depth, color) {
+  const n = 12
+  for (let k = 0; k < n; k++) {
+    const z0 = -span / 2 + (span * k) / n
+    const z1 = -span / 2 + (span * (k + 1)) / n
+    const zm = (z0 + z1) / 2
+    const hh = rise * Math.sqrt(Math.max(0, 1 - (zm / (span / 2)) ** 2))
+    L.boxes.push(T.box(0, zm, depth, z1 - z0 + 0.02, y + hh, thick, color))
+  }
+}
+
+const MONUMENTS = {
+  obelisco(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const e = p.variant || 'austro'
+    plinthPlaza(L, T, p, 10)
+    if (e === 'austro') {
+      // Columna barroca con estatuas y remate dorado (como la columna mariana)
+      L.boxes.push(T.box(0, 0, 6.5, 6.5, y + 0.15, 1, STONE))
+      L.boxes.push(T.box(0, 0, 5, 5, y + 1.15, 2.6, '#d6c9ab'))
+      for (const [lx, lz] of [[-2.6, -2.6], [2.6, -2.6], [-2.6, 2.6], [2.6, 2.6]]) {
+        L.boxes.push(T.box(lx, lz, 0.9, 0.9, y + 1.15, 1.2, STONE))
+        L.boxes.push(T.box(lx, lz, 0.55, 0.45, y + 2.35, 1.5, '#b9ab8c'))
+      }
+      taper(L, T, y + 3.75, 18, 2.2, 1.1, STONE)
+      L.boxes.push(T.box(0, 0, 1.6, 1.6, y + 21.75, 0.5, STONE))
+      L.boxes.push(T.box(0, 0, 0.7, 0.5, y + 22.25, 2.2, GOLD))
+      L.boxes.push(T.box(0, 0, 1.4, 0.12, y + 24, 0.12, GOLD))
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2
+        L.boxes.push(T.box(Math.cos(a) * 4.6, Math.sin(a) * 4.6, 0.12, 0.12, y + 0.15, 1.1, '#2b2e33'))
+      }
+    } else if (e === 'ochenta') {
+      // Obelisco de hormigón blanco, con placa
+      L.boxes.push(T.box(0, 0, 7, 7, y + 0.15, 0.8, CONCRETE))
+      taper(L, T, y + 0.95, 28, 3.4, 2.1, '#e7e4dc', 6)
+      L.roofs.push(T.box(0, 0, 2.3, 2.3, y + 28.95, 2.6, '#e7e4dc'))
+      L.boxes.push(T.box(0, 1.8, 1.6, 0.1, y + 2.2, 1, '#6d6a63'))
+      for (const lz of [-3.4, 3.4]) L.boxes.push(T.box(0, lz, 7, 0.4, y + 0.15, 0.5, '#8b877f'))
+    } else {
+      // Aguja de acero y vidrio iluminada
+      L.boxes.push(T.box(0, 0, 8, 8, y + 0.15, 0.3, '#3b3f44'))
+      for (let k = 0; k < 10; k++) {
+        const t = k / 10
+        L.boxes.push({ ...T.box(0, 0, 2.6 - t * 2, 2.6 - t * 2, y + 0.45 + k * 3.2, 3.21, k % 2 ? STEEL : GLASS), ry: p.ry + t * 0.8 })
+      }
+      L.boxes.push(T.box(0, 0, 0.15, 0.15, y + 32.4, 6, '#e0e0e0'))
+      L.lamps.push({ ...T.W(0, 0), y: y + 33.5 })
+    }
+    addPlaceMeta(L, id, p, T, 8, 8, 25)
+  },
+
+  torre(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const e = p.variant || 'austro'
+    plinthPlaza(L, T, p, 16)
+    if (e === 'austro') {
+      // Torre gótica de piedra oscura con techo de pizarra (estilo Torre de la Pólvora)
+      const dark = '#5f574c'
+      L.towers.push(T.box(0, 0, 11, 11, y + 0.15, 32, '#6d6458'))
+      for (let k = 1; k < 4; k++) L.boxes.push(T.box(0, 0, 11.4, 11.4, y + k * 8, 0.5, dark))
+      L.boxes.push(T.box(0, 5.6, 4, 0.4, y + 0.15, 6.5, '#3a2f26'))
+      L.cyls.push({ ...T.W(0, 5.65), y: y + 22, r: 1.6, h: 0.3, color: GOLD })
+      for (const [lx, lz] of [[-5.2, -5.2], [5.2, -5.2], [-5.2, 5.2], [5.2, 5.2]]) {
+        L.boxes.push(T.box(lx, lz, 1.4, 1.4, y + 30, 4, '#6d6458'))
+        L.roofs.push(T.box(lx, lz, 1.8, 1.8, y + 34, 4, '#2f3a42'))
+      }
+      L.roofs.push(T.box(0, 0, 11.6, 11.6, y + 32.15, 16, '#2f3a42'))
+      L.boxes.push(T.box(0, 0, 0.3, 0.3, y + 48, 3, GOLD))
+    } else if (e === 'ochenta') {
+      // Torre de televisión de hormigón con cápsulas (como Žižkov)
+      for (const [lx, lz, r] of [[0, 0, 2.4], [-3.2, 2, 1.7], [3.2, 2, 1.7]]) L.cyls.push({ ...T.W(lx, lz), y: y + 0.15, r, h: 110, color: '#b9b6ae' })
+      for (const [hh, s] of [[62, 9], [70, 10], [78, 7]]) {
+        L.cyls.push({ ...T.W(0, 0.6), y: y + hh, r: s / 2, h: 6, color: '#d8d6d0' })
+        L.cyls.push({ ...T.W(0, 0.6), y: y + hh + 2, r: s / 2 + 0.05, h: 1.2, color: '#3e4a56' })
+      }
+      L.boxes.push(T.box(0, 0, 0.5, 0.5, y + 110, 24, '#d0d0d0'))
+      for (let k = 0; k < 6; k++) L.boxes.push(T.box(0, 0, 0.9, 0.9, y + 112 + k * 4, 0.4, k % 2 ? '#e53935' : '#ffffff'))
+    } else {
+      // Mirador de vidrio que gira al subir
+      for (let k = 0; k < 18; k++) {
+        L.towers.push({ ...T.box(0, 0, 9 - k * 0.15, 9 - k * 0.15, y + 0.15 + k * 3.4, 3.41, k % 3 ? GLASS : '#dfe7ec'), ry: p.ry + k * 0.07 })
+      }
+      L.boxes.push({ ...T.box(0, 0, 13, 13, y + 61.4, 0.6, '#e8eef2'), ry: p.ry + 1.26 })
+      L.boxes.push({ ...T.box(0, 0, 12.4, 12.4, y + 62, 1.1, '#9fd3f0'), ry: p.ry + 1.26 })
+      L.boxes.push(T.box(0, 0, 0.2, 0.2, y + 63.1, 10, '#e0e0e0'))
+    }
+    addPlaceMeta(L, id, p, T, 12, 12, 40)
+  },
+
+  puerta(rnd, p, L, id) {
+    // Cruza la calle: los pilares quedan en las veredas (a lo largo de "z")
+    const T = placeFrame(p)
+    const y = p.y
+    const e = p.variant || 'austro'
+    const d = p.d || 22
+    const span = 14
+    const pier = (d - span) / 2
+    const pz = span / 2 + pier / 2
+    if (e === 'austro') {
+      for (const s of [-1, 1]) {
+        L.towers.push(T.box(0, s * pz, 8, pier, y, 16, '#7a6f60'))
+        L.roofs.push(T.box(0, s * pz, 8.4, pier + 0.4, y + 16, 7, '#2f3a42'))
+        L.boxes.push(T.box(0, s * pz, 8.3, pier + 0.3, y + 5, 0.5, '#5f574c'))
+      }
+      L.towers.push(T.box(0, 0, 8, span, y + 10, 6, '#7a6f60'))
+      archOver(L, T, y + 6.5, span, 3.5, 0.6, 8.1, '#5f574c')
+      L.boxes.push(T.box(0, 0, 8.4, span + 0.4, y + 16, 0.6, '#5f574c'))
+      L.roofs.push(T.box(0, 0, 8.6, span, y + 16.6, 6, '#2f3a42'))
+      L.cyls.push({ ...T.W(4.05, 0), y: y + 12.5, r: 1.1, h: 0.2, color: GOLD })
+    } else if (e === 'ochenta') {
+      // Pórtico brutalista de hormigón
+      for (const s of [-1, 1]) L.boxes.push(T.box(0, s * pz, 6, pier, y, 12, CONCRETE))
+      L.boxes.push(T.box(0, 0, 7, d + 1, y + 12, 3, '#b5b1a8'))
+      for (let k = 0; k < 6; k++) L.boxes.push(T.box(3.55, -d / 2 + 2 + k * (d - 4) / 5, 0.2, 1.2, y + 12.4, 2.2, '#8b877f'))
+      L.signs.push({ ...T.W(3.6, 0), y: y + 13.5, ry: p.ry + Math.PI / 2, w: Math.min(d * 0.6, 12), h: 1.2, text: (p.name || 'BIENVENIDOS').toUpperCase(), bg: '#3e4a56', fg: '#ffffff' })
+    } else {
+      // Arco de acero liviano
+      for (const s of [-1, 1]) L.boxes.push(T.box(0, s * (d / 2 - 1), 1.2, 2, y, 1, '#3b3f44'))
+      archOver(L, T, y + 0.8, d - 2, 17, 0.8, 1.2, STEEL)
+      archOver(L, T, y + 1.2, d - 4, 15.5, 0.25, 1.4, GLASS)
+      L.lamps.push({ ...T.W(0, 0), y: y + 11.6 })
+    }
+    addPlaceMeta(L, id, p, T, 8, d, 16)
+  },
+
+  estatua(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const e = p.variant || 'austro'
+    plinthPlaza(L, T, p, 12)
+    const B = (lx, lz, bw, bd, by, bh, c, ry = 0) => L.boxes.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), ry: p.ry + ry })
+    if (e === 'austro') {
+      // Estatua ecuestre de bronce sobre pedestal (como San Wenceslao)
+      B(0, 0, 4.4, 7, 0.15, 0.8, STONE)
+      B(0, 0, 3.4, 6, 0.95, 3.6, '#d6c9ab')
+      B(0, 0, 3.8, 6.4, 4.55, 0.4, STONE)
+      // Caballo
+      B(0, 0, 1.3, 3.4, 6.4, 1.5, BRONZE)
+      for (const [lx, lz] of [[-0.45, -1.3], [0.45, -1.3], [-0.45, 1.2], [0.45, 1.2]]) B(lx, lz, 0.3, 0.3, 4.95, 1.5, BRONZE)
+      B(0, 1.9, 0.7, 1.4, 7.3, 0.8, BRONZE, 0)
+      B(0, 2.4, 0.55, 0.9, 7.9, 0.9, BRONZE)
+      B(0, -1.9, 0.25, 0.6, 6.4, 1.2, BRONZE)
+      // Jinete con lanza
+      B(0, 0.1, 0.9, 0.7, 7.9, 1.6, BRONZE)
+      B(0, 0.1, 0.5, 0.5, 9.5, 0.55, BRONZE)
+      B(0.6, 0.6, 0.12, 0.12, 7.4, 4.5, BRONZE)
+      B(0.6, 0.6, 0.6, 0.06, 11.4, 0.5, GOLD)
+    } else if (e === 'ochenta') {
+      // Escultura abstracta de hormigón: bloques apilados y girados
+      B(0, 0, 6, 6, 0.15, 0.6, CONCRETE)
+      for (let k = 0; k < 5; k++) B(0, 0, 3.6 - k * 0.35, 1.4, 0.75 + k * 1.5, 1.5, k % 2 ? '#bdb8ae' : '#9e9a92', k * 0.45)
+      B(0, 3, 2.2, 0.15, 0.75, 0.8, '#6d6a63')
+    } else {
+      // Escultura de acero brillante: cinta que gira
+      B(0, 0, 7, 7, 0.15, 0.2, '#2f3236')
+      for (let k = 0; k < 14; k++) {
+        const a = k * 0.45
+        B(Math.cos(a) * 1.6, Math.sin(a) * 1.6, 2.4, 0.5, 0.35 + k * 0.65, 0.66, k % 2 ? STEEL : '#e9eef1', a)
+      }
+      L.lamps.push({ ...T.W(3, 3), y: y - 4.5 })
+    }
+    addPlaceMeta(L, id, p, T, 7, 7, 10)
+  },
+
+  fuente(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const e = p.variant || 'austro'
+    const W = '#5fa8d3'
+    plinthPlaza(L, T, p, 14)
+    const q = T.W(0, 0)
+    if (e === 'austro') {
+      L.cyls.push({ ...q, y: y + 0.15, r: 5, h: 0.9, color: STONE })
+      L.cyls.push({ ...q, y: y + 0.2, r: 4.5, h: 0.9, color: W })
+      L.cyls.push({ ...q, y: y + 1, r: 0.8, h: 2.4, color: STONE })
+      L.cyls.push({ ...q, y: y + 3.4, r: 2, h: 0.4, color: STONE })
+      L.cyls.push({ ...q, y: y + 3.5, r: 1.7, h: 0.35, color: W })
+      L.cyls.push({ ...q, y: y + 3.8, r: 0.4, h: 1.8, color: STONE })
+      L.boxes.push(T.box(0, 0, 0.5, 0.5, y + 5.6, 1.2, BRONZE))
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2
+        L.cyls.push({ ...T.W(Math.cos(a) * 1.9, Math.sin(a) * 1.9), y: y + 1.1, r: 0.12, h: 2.3, color: '#cfe8f7' })
+      }
+    } else if (e === 'ochenta') {
+      L.boxes.push(T.box(0, 0, 10, 10, y + 0.15, 0.7, CONCRETE))
+      L.boxes.push(T.box(0, 0, 9, 9, y + 0.2, 0.7, W))
+      for (const [lx, lz, hh] of [[-2, -2, 2.5], [2, -2, 1.5], [-2, 2, 1], [2, 2, 3], [0, 0, 4]]) L.boxes.push(T.box(lx, lz, 1.6, 1.6, y + 0.15, hh, '#b5b1a8'))
+    } else {
+      // Fuente seca a ras del piso con chorros
+      L.boxes.push(T.box(0, 0, 12, 12, y + 0.15, 0.05, '#4a4f55'))
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+        const hh = 0.8 + ((i + j + 4) % 3) * 0.7
+        L.cyls.push({ ...T.W(i * 2.2, j * 2.2), y: y + 0.2, r: 0.12, h: hh, color: '#d6ecf8' })
+      }
+      L.lamps.push({ ...T.W(5.5, 5.5), y })
+    }
+    addPlaceMeta(L, id, p, T, 10, 10, 6)
+  },
 }
 
 // ---------- Vialidad ----------
