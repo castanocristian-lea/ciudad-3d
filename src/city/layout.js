@@ -116,6 +116,10 @@ export function buildLayout(doc) {
   const roadNodes = new Set()
   const nodeR = {}
   L.cuts = []
+  const hwOf = (e) => (ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
+  // Primero: el ancho de cada esquina (la calle más ancha que llega), para no meter faroles ni autos adentro del cruce
+  for (const e of deriveEdges(doc).values()) for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hwOf(e))
+  L.nodeR = nodeR
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
@@ -145,7 +149,7 @@ export function buildLayout(doc) {
       addDashes(L.dashes, pts, half + 5.5)
     }
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw })
-    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8)
+    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8, (nodeR[e.a] || hw) + SIDEWALK_W, (nodeR[e.b] || hw) + SIDEWALK_W)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
   addStreetSigns(L, doc, half)
@@ -886,9 +890,12 @@ function addCars(L, doc, prints = []) {
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
     const total = acc[acc.length - 1]
     const rh = r.half || half
+    const [na, nb] = r.key.split('|')
+    const ra = Math.max(rh, L.nodeR?.[na] || 0) + 6
+    const rb = Math.max(rh, L.nodeR?.[nb] || 0) + 6
     // Autopistas y avenidas más cargadas; calles comunes, pocos autos
     const busy = HW[r.kind] || AVE[r.kind] ? 0.4 : 0.72
-    for (let d = rh + 8; d < total - rh - 8; d += range(rnd, 9, 20)) {
+    for (let d = ra; d < total - rb; d += range(rnd, 9, 20)) {
       if (rnd() < busy) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
       const a = pts[i - 1]
@@ -922,8 +929,11 @@ function addCars(L, doc, prints = []) {
   }
 }
 
-function addStreetLamps(lamps, pts, off) {
+function addStreetLamps(lamps, pts, off, skip0 = 0, skip1 = 0) {
   let carry = 8
+  let total = 0
+  for (let i = 0; i < pts.length - 1; i++) total += len(pts[i], pts[i + 1])
+  let base = 0
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]
     const b = pts[i + 1]
@@ -936,10 +946,12 @@ function addStreetLamps(lamps, pts, off) {
       const x = a.x + (b.x - a.x) * t
       const z = a.z + (b.z - a.z) * t
       const y = a.y + (b.y - a.y) * t
-      for (const s of [-1, 1]) lamps.push({ x: x + nx * off * s, y, z: z + nz * off * s })
+      // Nunca dentro de una esquina
+      if (base + d > skip0 && base + d < total - skip1) for (const s of [-1, 1]) lamps.push({ x: x + nx * off * s, y, z: z + nz * off * s })
       d += 24
     }
     carry = d - l
+    base += l
   }
 }
 
