@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KIND_LIST, carGeos, cityUniforms, materials } from './materials'
+import { CAR_KINDS, CAR_KIND_LIST, carGeos, cityUniforms, materials } from './materials'
 import { signalAxis } from './layout'
 
 // ---------- Semáforos ----------
@@ -189,7 +189,7 @@ export function Traffic({ roads, cars, hide }) {
         // Auto de adelante
         const ahead = list[j + 1]
         if (ahead) {
-          const gap = (ahead.d - s.d) * s.dir - 7.5
+          const gap = (ahead.d - s.d) * s.dir - ((CAR_KINDS[ahead.c.kind]?.L || 4.5) + (CAR_KINDS[s.c.kind]?.L || 4.5)) / 2 - 3
           want = Math.min(want, Math.max(0, gap) * 0.9)
         }
         // El auto que se está manejando

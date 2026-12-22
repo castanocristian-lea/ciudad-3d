@@ -317,7 +317,7 @@ function conifer() {
 // ---------- Autos ----------
 // Perfil lateral (x = largo, y = alto) que se extruye a lo ancho con bordes redondeados.
 // A-B = parabrisas, C-D = luneta: el vidrio se dibuja entre esos puntos.
-const CAR_KINDS = {
+export const CAR_KINDS = {
   sedan: { L: 4.5, W: 1.82, wy: 0.33, wx: 1.38, pts: [[-2.25, 0.3], [2.25, 0.3], [2.25, 0.74], [1.25, 0.95], [0.55, 1.42], [-0.85, 1.42], [-1.55, 1.0], [-2.25, 0.92]], A: 3, B: 4, C: 5, D: 6 },
   hatch: { L: 3.9, W: 1.74, wy: 0.31, wx: 1.25, pts: [[-1.95, 0.3], [1.95, 0.3], [1.95, 0.72], [1.2, 0.9], [0.4, 1.45], [-1.55, 1.45], [-1.95, 1.15], [-1.95, 0.7]], A: 3, B: 4, C: 5, D: 6 },
   suv: { L: 4.7, W: 1.95, wy: 0.4, wx: 1.45, pts: [[-2.35, 0.42], [2.35, 0.42], [2.35, 1.0], [1.45, 1.16], [0.75, 1.78], [-2.05, 1.8], [-2.35, 1.5], [-2.35, 0.95]], A: 3, B: 4, C: 5, D: 6 },

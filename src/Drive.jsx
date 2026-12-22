@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { carGeos, materials } from './city/materials'
+import { CAR_KINDS, carGeos, materials } from './city/materials'
 import { NAV } from './Navigation'
 import { live } from './city/Traffic'
 import { cityUniforms } from './city/materials'
@@ -9,7 +9,52 @@ import { cityUniforms } from './city/materials'
 // Manejar un auto por la ciudad, desde adentro (o desde atrás con C).
 // W/↑ acelera · S/↓ frena y da marcha atrás · A/D o ←/→ dobla · Espacio freno de mano · C cambia la cámara · Esc sale.
 // Solo por calles: si se sale del asfalto, choca y frena.
-const SEAT = { sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9] }
+const SEAT = { sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
+
+// Bocina: dos tonos mientras se mantiene la tecla
+let audio = null
+function hornOn() {
+  try {
+    audio ||= new (window.AudioContext || window.webkitAudioContext)()
+    if (audio.state === 'suspended') audio.resume()
+    const gain = audio.createGain()
+    gain.gain.setValueAtTime(0, audio.currentTime)
+    gain.gain.linearRampToValueAtTime(0.35, audio.currentTime + 0.03)
+    const filt = audio.createBiquadFilter()
+    filt.type = 'lowpass'
+    filt.frequency.value = 2200
+    const osc = [392, 494].map((f) => {
+      const o = audio.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.value = f
+      o.connect(filt)
+      o.start()
+      return o
+    })
+    filt.connect(gain).connect(audio.destination)
+    return () => {
+      gain.gain.cancelScheduledValues(audio.currentTime)
+      gain.gain.setValueAtTime(gain.gain.value, audio.currentTime)
+      gain.gain.linearRampToValueAtTime(0, audio.currentTime + 0.06)
+      osc.forEach((o) => o.stop(audio.currentTime + 0.08))
+    }
+  } catch {
+    return () => {}
+  }
+}
+// Tic-tac del guiño
+function tick(hi) {
+  if (!audio) return
+  const o = audio.createOscillator()
+  const gn = audio.createGain()
+  o.type = 'square'
+  o.frequency.value = hi ? 1400 : 1100
+  gn.gain.setValueAtTime(0.12, audio.currentTime)
+  gn.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.03)
+  o.connect(gn).connect(audio.destination)
+  o.start()
+  o.stop(audio.currentTime + 0.04)
+}
 
 // Obstáculos: edificios, cajas altas (barandas, carteles, postes) y autos estacionados, en una grilla
 const CELL = 8
@@ -88,6 +133,14 @@ export function Drive({ car, roads, layout, onExit }) {
   const cabin = useRef()
   const dash = useMemo(() => new THREE.MeshStandardMaterial({ color: '#1c1e21', roughness: 0.8 }), [])
   const keys = useRef(new Set())
+  const horn = useRef(null)
+  const taps = useRef({ side: 0, at: 0 })
+  const blink = useRef(null)
+  const blinkL = useRef()
+  const blinkR = useRef()
+  const dashL = useRef()
+  const dashR = useRef()
+  const lastPh = useRef(false)
   const st = useRef(null)
   const look = useRef(0)
   const view = useRef('adentro')
@@ -103,6 +156,8 @@ export function Drive({ car, roads, layout, onExit }) {
   const spot = useRef()
   const tail = useRef()
   const tailMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#5a0d08', toneMapped: false }), [])
+  const greenMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#39ff6a', toneMapped: false }), [])
+  const blinkMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#ffa000', toneMapped: false }), [])
   const paint = useMemo(() => {
     const m = materials.carBody.clone()
     m.color.set(car?.color || '#c33')
@@ -148,9 +203,34 @@ export function Drive({ car, roads, layout, onExit }) {
       if (e.key === 'Escape') return onExit()
       if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'atras' : 'adentro'
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
+      // El sonido del navegador se habilita con la primera tecla
+      try {
+        audio ||= new (window.AudioContext || window.webkitAudioContext)()
+        if (audio.state === 'suspended') audio.resume()
+      } catch {}
+      // Que Espacio no apriete el último botón tocado (por ejemplo 🚗)
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur?.()
+      if (e.code === 'Space' && !e.repeat) horn.current ||= hornOn()
+      // Doble toque rápido en una flecha (o A/D): guiño para ese lado; se apaga solo al terminar de doblar
+      const side = e.code === 'ArrowLeft' || e.code === 'KeyA' ? 1 : e.code === 'ArrowRight' || e.code === 'KeyD' ? -1 : 0
+      if (side && !e.repeat) {
+        const now = performance.now()
+        const t = taps.current
+        if (t.side === side && now - t.at < 450) {
+          const s = st.current
+          blink.current = blink.current?.side === side ? null : { side, yaw0: s?.yaw || 0, turned: false }
+          t.at = 0
+        } else taps.current = { side, at: now }
+      }
       keys.current.add(e.code)
     }
-    const ku = (e) => keys.current.delete(e.code)
+    const ku = (e) => {
+      keys.current.delete(e.code)
+      if (e.code === 'Space' && horn.current) {
+        horn.current()
+        horn.current = null
+      }
+    }
     el.addEventListener('pointerdown', down)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -163,6 +243,9 @@ export function Drive({ car, roads, layout, onExit }) {
       window.removeEventListener('keydown', kd)
       window.removeEventListener('keyup', ku)
       keys.current.clear()
+      horn.current?.()
+      horn.current = null
+      blink.current = null
     }
   }, [car, gl, onExit])
 
@@ -179,7 +262,7 @@ export function Drive({ car, roads, layout, onExit }) {
     if (gas) s.v += (s.v < 0 ? 14 : 6.5) * k
     else if (brake) s.v -= (s.v > 0 ? 14 : 4) * k
     else s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 2.2 * k)
-    if (K.has('Space')) s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 20 * k)
+    if (K.has('ShiftLeft') || K.has('ShiftRight')) s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 20 * k)
     s.v = Math.max(-6, Math.min(vmax, s.v))
     // Dobla más despacio a mucha velocidad
     const steer = (left ? 1 : 0) - (right ? 1 : 0)
@@ -225,7 +308,7 @@ export function Drive({ car, roads, layout, onExit }) {
       b.updateMatrixWorld()
     }
     if (!look.current || K.size) look.current *= 1 - Math.min(1, k * (K.size ? 3 : 0.4))
-    if (cabin.current) cabin.current.visible = view.current === 'adentro'
+    if (cabin.current) cabin.current.visible = view.current === 'adentro' && !CAR_KINDS[car.kind]?.moto
     if (view.current === 'adentro') {
       const seat = new THREE.Vector3(...(SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
       camera.position.copy(seat)
@@ -239,6 +322,25 @@ export function Drive({ car, roads, layout, onExit }) {
     }
     // La sombra del sol sigue al auto
     if (controls) controls.target.set(s.x, s.y, s.z)
+    // Guiños: titilan; al completar el giro y enderezar el volante se apagan solos
+    const B = blink.current
+    if (B) {
+      let d = s.yaw - B.yaw0
+      d = Math.atan2(Math.sin(d), Math.cos(d))
+      if (Math.abs(d) > 0.9) B.turned = true
+      if (B.turned && !steer) blink.current = null
+    }
+    const ph = !!blink.current && performance.now() % 700 < 380
+    if (ph !== lastPh.current && blink.current) tick(ph)
+    lastPh.current = ph
+    if (blinkL.current) blinkL.current.visible = ph && blink.current?.side === 1
+    if (blinkR.current) blinkR.current.visible = ph && blink.current?.side === -1
+    for (const [id, sd] of [['guinoL', 1], ['guinoR', -1]]) {
+      const el2 = document.getElementById(id)
+      if (el2) el2.style.opacity = blink.current?.side === sd ? (ph ? '1' : '0.15') : '0.15'
+    }
+    if (dashL.current) dashL.current.visible = ph && blink.current?.side === 1
+    if (dashR.current) dashR.current.visible = ph && blink.current?.side === -1
     const el = document.getElementById('velocimetro')
     if (el) el.textContent = `${Math.round(Math.abs(s.v) * 3.6)} km/h`
   })
@@ -247,9 +349,11 @@ export function Drive({ car, roads, layout, onExit }) {
   const g = carGeos[car.kind] || carGeos.sedan
   const [sx, sy, sz] = SEAT[car.kind] || SEAT.sedan
   const f = sy / 1.12
-  const W = car.kind === 'van' ? 2 : car.kind === 'suv' ? 1.95 : 1.8
+  const KD = CAR_KINDS[car.kind] || CAR_KINDS.sedan
+  const W = KD.W || 1.8
   const base = sz + 1.25 // donde empieza el parabrisas
-  const half = ({ sedan: 4.5, hatch: 3.9, suv: 4.7, van: 5.2 }[car.kind] || 4.5) / 2
+  const half = (KD.L || 4.5) / 2
+  const moto = !!KD.moto
   const hood = Math.max(0.4, half - base - 0.05)
   return (
     <group ref={body}>
@@ -263,15 +367,35 @@ export function Drive({ car, roads, layout, onExit }) {
           </mesh>
         ))}
       </group>
+      {/* Guiños: adelante y atrás de cada lado (+x = izquierda del auto) */}
+      {[[blinkL, 1], [blinkR, -1]].map(([ref, sd]) => (
+        <group key={sd} ref={ref} visible={false}>
+          {[half + 0.04, -half - 0.04].map((zz) => (
+            <mesh key={zz} position={[sd * (W / 2 - 0.12), moto ? 1.05 : 0.8, zz]} material={blinkMat}>
+              <boxGeometry args={[0.2, 0.14, 0.08]} />
+            </mesh>
+          ))}
+          {!moto && (
+            <mesh position={[sd * (W / 2 + 0.03), 0.95, half * 0.45]} material={blinkMat}>
+              <boxGeometry args={[0.04, 0.08, 0.22]} />
+            </mesh>
+          )}
+        </group>
+      ))}
       <spotLight ref={spot} position={[0, 0.8, half]} angle={0.55} penumbra={0.6} distance={60} decay={1.2} color="#fff1d0" intensity={0} castShadow={false} />
       {/* Interior: capó, tablero, volante, parantes y techo (se ven desde el asiento) */}
-      <group ref={cabin}>
+      <group ref={cabin} visible={!moto}>
         <mesh position={[0, 0.8 * f, base + hood / 2]} material={paint}>
           <boxGeometry args={[W - 0.12, 0.05, hood]} />
         </mesh>
         <mesh position={[0, 0.8 * f, base - 0.1]} material={dash}>
           <boxGeometry args={[W - 0.12, 0.16, 0.5]} />
         </mesh>
+        {[[dashL, 1], [dashR, -1]].map(([ref, sd]) => (
+          <mesh key={sd} ref={ref} visible={false} position={[sx + sd * 0.12, 0.9 * f, sz + 0.78]} material={greenMat}>
+            <boxGeometry args={[0.07, 0.05, 0.02]} />
+          </mesh>
+        ))}
         <mesh position={[sx, 0.86 * f, sz + 0.62]} rotation={[-0.45, 0, 0]} material={dash}>
           <torusGeometry args={[0.18, 0.022, 8, 24]} />
         </mesh>
@@ -296,9 +420,11 @@ export function DriveHud({ onExit }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
       <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-black/65 px-5 py-2.5 text-white shadow-2xl backdrop-blur">
+        <div id="guinoL" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>◀</div>
         <div id="velocimetro" className="w-24 text-center text-2xl font-bold tabular-nums">0 km/h</div>
+        <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
-          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar · Espacio freno de mano
+          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · Espacio bocina · Shift freno de mano
           <br />C cámara adentro/atrás · arrastrar mira al costado · Esc bajarse
         </div>
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>

@@ -118,6 +118,57 @@ const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.fa
 
 // Camino por calles existentes entre dos esquinas (si es casi recto); null si no hay
 // Clic sobre una calle: devuelve la esquina más cercana de esa cuadra (para que la vía siga la calle)
+// Baranda pegada a una calle: si los dos clics quedan junto a la misma calle (o a calles seguidas),
+// devuelve la línea paralela a la calle entre esos dos puntos, del lado donde se hizo clic
+function railAlongStreet(doc, p, q) {
+  const near = (x, z) => {
+    let best = null
+    for (const e of deriveEdges(doc).values()) {
+      const pts = sampleEdge(doc, e.a, e.b)
+      let acc = 0
+      for (let i = 0; i < pts.length - 1; i++) {
+        const A = pts[i]
+        const B = pts[i + 1]
+        const ex = B.x - A.x
+        const ez = B.z - A.z
+        const l = Math.hypot(ex, ez) || 1
+        const t = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / (l * l)))
+        const dx = x - A.x - ex * t
+        const dz = z - A.z - ez * t
+        const d = Math.hypot(dx, dz)
+        // lado: + a la izquierda del sentido a→b
+        if (!best || d < best.d) best = { d, e, pts, at: acc + l * t, side: Math.sign(ex * dz - ez * dx) || 1 }
+        acc += l
+      }
+    }
+    return best
+  }
+  const a = near(p.x, p.z)
+  const b = near(q.x, q.z)
+  if (!a || !b || a.d > 25 || b.d > 25 || a.e.key !== b.e.key || a.side !== b.side) return null
+  const off = ((a.d + b.d) / 2) * a.side
+  const lo = Math.min(a.at, b.at)
+  const hi = Math.max(a.at, b.at)
+  const out = []
+  let acc = 0
+  const P = a.pts
+  for (let i = 0; i < P.length - 1; i++) {
+    const A = P[i]
+    const B = P[i + 1]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1e-6
+    const nx = -(B.z - A.z) / l
+    const nz = (B.x - A.x) / l
+    const at = (d) => ({ x: A.x + ((B.x - A.x) * (d - acc)) / l - nx * off, y: A.y + ((B.y - A.y) * (d - acc)) / l, z: A.z + ((B.z - A.z) * (d - acc)) / l - nz * off })
+    if (acc + l >= lo && acc <= hi) {
+      if (!out.length) out.push(at(Math.max(lo, acc)))
+      out.push(at(Math.min(hi, acc + l)))
+    }
+    acc += l
+  }
+  if (out.length < 3) return null
+  return a.at <= b.at ? out : out.reverse()
+}
+
 function streetCorner(doc, x, z) {
   let best = null
   for (const e of deriveEdges(doc).values()) {
@@ -532,7 +583,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const l = Math.hypot(dx, dz)
       if (l < 0.5) return
       checkpoint()
-      commit(addPlace(docRef.current, { type: 'baranda', x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l }))
+      const curve = railAlongStreet(docRef.current, chain, p)
+      if (curve) {
+        const m = curve[Math.floor(curve.length / 2)]
+        const pts = curve.map((c) => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2) }))
+        commit(addPlace(docRef.current, { type: 'baranda', x: m.x, z: m.z, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l, pts }))
+      } else commit(addPlace(docRef.current, { type: 'baranda', x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l }))
       if (e.shiftKey) setChain({ ...p, y: sy })
       else {
         setChain(null)
@@ -711,7 +767,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
     if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
-    else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], tool === 'baranda' ? 0.5 : doc.road))
+    else if (chain && lineEnd && tool === 'baranda') out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], 0.5))
+    else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
     if (dragDoc) {
       const d = drag.current

@@ -1434,6 +1434,17 @@ function trafficPost(L, x, y, z, ry, ax, az, era, h = 4.6) {
 const ROADWORKS = {
   // Baranda de hierro a lo largo (local z): postes cada ~2 m y dos travesaños
   baranda(rnd, p, L, id) {
+    if (p.pts?.length > 1) {
+      // Sigue la curva de la calle: un tramo recto por cada par de puntos
+      for (let i = 0; i < p.pts.length - 1; i++) {
+        const A = p.pts[i]
+        const B = p.pts[i + 1]
+        const l = Math.hypot(B.x - A.x, B.z - A.z)
+        if (l < 0.05) continue
+        ROADWORKS.baranda(rnd, { ...p, pts: null, x: (A.x + B.x) / 2, z: (A.z + B.z) / 2, ry: Math.atan2(B.x - A.x, B.z - A.z), d: l + 0.06 }, L, id)
+      }
+      return
+    }
     const T = placeFrame(p)
     const y = p.y
     const len = p.d || 2
@@ -1448,7 +1459,7 @@ const ROADWORKS = {
     const y = p.y
     const S = SIGNS[p.variant] || SIGNS.pare
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
-    B(0, 0, 0.09, 0.09, y, 2.6, POST)
+    B(0, 0, 0.08, 0.08, y, p.variant === 'nombreCalle' ? 2.6 : p.variant === 'unico' ? 2.5 : 2.82, POST)
     if (p.variant === 'nombreCalle') {
       const t = (p.name || 'CALLE').toUpperCase()
       const w = Math.min(Math.max(1.4, t.length * 0.22), 4)
@@ -1456,10 +1467,15 @@ const ROADWORKS = {
       for (const s of [0, Math.PI]) L.signs.push({ ...T.W(0, s ? -0.04 : 0.04), y: y + 2.76, ry: p.ry + s, w, h: 0.34, text: t, bg: '#1e4f9a', fg: '#ffffff' })
     } else {
       // La chapa mira a los autos que vienen por la calle
+      // Señal europea: chapa con su forma (octógono, triángulo, círculo…) delante del poste, nunca atravesada
       const ry = p.ry + Math.PI / 2
-      if (S.ring) B(0, 0, 0.04, S.w + 0.12, y + 2.05, S.h + 0.12, S.ring)
-      B(-0.03, 0, 0.03, S.w, y + 2.1, S.h, '#9e9e9e')
-      L.signs.push({ ...T.W(0.03, 0), y: y + 2.1 + S.h / 2, ry, w: S.w, h: S.h, text: p.name && p.variant === 'velocidad' ? p.name : S.text, bg: S.bg, fg: S.fg })
+      const v = SIGNS[p.variant] ? p.variant : 'pare'
+      const sz = v === 'unico' ? [1.0, 0.45] : v === 'ceda' || v === 'escuela' ? [0.9, 0.8] : [0.75, 0.75]
+      const top = y + 2.1 + sz[1]
+      L.signs.push({ ...T.W(0.07, 0), y: y + 2.1 + sz[1] / 2, ry, w: sz[0], h: sz[1], euro: v, text: p.name && v === 'velocidad' ? p.name : v === 'velocidad' ? '40' : '' })
+      // Abrazaderas
+      for (const hy of [0.18, sz[1] - 0.18]) B(0.03, 0, 0.05, 0.14, y + 2.1 + hy - 0.03, 0.06, POST)
+      void top
     }
     addPlaceMeta(L, id, p, T, 1, 1, 3)
   },

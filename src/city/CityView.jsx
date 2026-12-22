@@ -538,7 +538,154 @@ function StreetSigns({ signs }) {
   return groups.map(([k, items]) => <Instanced key={k} items={items} geometry={unitPlane} material={nameTexture(items[0].text, items[0].style)} map={signMap} castShadow={false} receiveShadow={false} />)
 }
 
+// Señales de tránsito europeas dibujadas a mano (imitación, con su forma; fondo transparente)
+const euroCache = new Map()
+function euroTexture(kind, text, back) {
+  const key = kind + '|' + text + '|' + (back ? 1 : 0)
+  if (euroCache.has(key)) return euroCache.get(key)
+  const W = kind === 'unico' ? 288 : kind === 'ceda' || kind === 'escuela' ? 288 : 256
+  const H = kind === 'unico' ? 128 : 256
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = H
+  const g = c.getContext('2d')
+  const R = '#c8102e'
+  const BL = '#0a4ea2'
+  const path = () => {
+    g.beginPath()
+    if (kind === 'pare') {
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i * Math.PI) / 4
+        g.lineTo(128 + Math.cos(a) * 124, 128 + Math.sin(a) * 124)
+      }
+    } else if (kind === 'ceda') g.moveTo(8, 14), g.lineTo(W - 8, 14), g.lineTo(W / 2, H - 6)
+    else if (kind === 'escuela') g.moveTo(W / 2, 8), g.lineTo(W - 8, H - 14), g.lineTo(8, H - 14)
+    else if (kind === 'unico' || kind === 'peatonal') g.roundRect(4, 4, W - 8, H - 8, 18)
+    else g.arc(128, 128, 124, 0, Math.PI * 2)
+    g.closePath()
+  }
+  path()
+  if (back) {
+    g.fillStyle = '#8d9399'
+    g.fill()
+  } else {
+    const fillIn = (col, k) => {
+      g.save()
+      g.translate(W / 2, H / 2 + (kind === 'ceda' ? -H * 0.08 : kind === 'escuela' ? H * 0.08 : 0))
+      g.scale(k, k)
+      g.translate(-W / 2, -H / 2)
+      path()
+      g.fillStyle = col
+      g.fill()
+      g.restore()
+    }
+    g.lineJoin = 'round'
+    if (kind === 'pare') {
+      g.fillStyle = '#ffffff'
+      g.fill()
+      fillIn(R, 0.92)
+      g.fillStyle = '#ffffff'
+      g.font = '800 78px Arial, sans-serif'
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillText('STOP', 128, 132)
+    } else if (kind === 'ceda') {
+      g.fillStyle = R
+      g.fill()
+      fillIn('#ffffff', 0.62)
+    } else if (kind === 'escuela') {
+      g.fillStyle = R
+      g.fill()
+      fillIn('#ffffff', 0.68)
+      // Dos chicos caminando
+      g.fillStyle = '#111'
+      const kid = (x, s2) => {
+        g.beginPath()
+        g.arc(x, 128 - 34 * s2, 11 * s2, 0, Math.PI * 2)
+        g.fill()
+        g.fillRect(x - 9 * s2, 128 - 20 * s2, 18 * s2, 40 * s2)
+        g.beginPath()
+        g.moveTo(x - 8 * s2, 128 + 18 * s2), g.lineTo(x - 18 * s2, 128 + 58 * s2), g.lineTo(x - 8 * s2, 128 + 58 * s2), g.lineTo(x, 128 + 25 * s2)
+        g.moveTo(x + 8 * s2, 128 + 18 * s2), g.lineTo(x + 16 * s2, 128 + 58 * s2), g.lineTo(x + 6 * s2, 128 + 58 * s2), g.lineTo(x, 128 + 25 * s2)
+        g.fill()
+      }
+      kid(W / 2 - 22, 1.05)
+      kid(W / 2 + 24, 0.85)
+    } else if (kind === 'velocidad') {
+      g.fillStyle = R
+      g.fill()
+      fillIn('#ffffff', 0.78)
+      g.fillStyle = '#111'
+      g.font = `800 ${text.length > 2 ? 84 : 112}px Arial, sans-serif`
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.fillText(text || '40', 128, 136)
+    } else if (kind === 'noEstacionar') {
+      g.fillStyle = R
+      g.fill()
+      fillIn(BL, 0.8)
+      g.strokeStyle = R
+      g.lineWidth = 26
+      g.beginPath()
+      g.moveTo(128 - 72, 128 - 72)
+      g.lineTo(128 + 72, 128 + 72)
+      g.stroke()
+    } else if (kind === 'unico') {
+      g.fillStyle = BL
+      g.fill()
+      g.strokeStyle = '#fff'
+      g.lineWidth = 5
+      g.stroke()
+      g.fillStyle = '#fff'
+      g.beginPath()
+      g.moveTo(40, 52), g.lineTo(190, 52), g.lineTo(190, 26), g.lineTo(252, 64), g.lineTo(190, 102), g.lineTo(190, 76), g.lineTo(40, 76)
+      g.closePath()
+      g.fill()
+    } else if (kind === 'peatonal') {
+      g.fillStyle = BL
+      g.fill()
+      g.fillStyle = '#fff'
+      g.beginPath()
+      g.moveTo(128, 30), g.lineTo(226, 214), g.lineTo(30, 214)
+      g.closePath()
+      g.fill()
+      // Senda y peatón
+      g.fillStyle = '#111'
+      for (let i = 0; i < 5; i++) g.fillRect(70 + i * 26, 192, 16, 14)
+      g.beginPath()
+      g.arc(132, 92, 11, 0, Math.PI * 2)
+      g.fill()
+      g.fillRect(122, 106, 18, 46)
+      g.beginPath()
+      g.moveTo(124, 150), g.lineTo(104, 186), g.lineTo(116, 188), g.lineTo(134, 156)
+      g.moveTo(136, 150), g.lineTo(156, 186), g.lineTo(144, 188), g.lineTo(128, 156)
+      g.fill()
+    }
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  euroCache.set(key, tex)
+  return tex
+}
+
 function Sign({ s }) {
+  if (s.euro) {
+    const front = euroTexture(s.euro, s.text, false)
+    const back = euroTexture(s.euro, s.text, true)
+    return (
+      <group position={[s.x, s.y, s.z]} rotation-y={s.ry}>
+        <mesh raycast={noRaycast}>
+          <planeGeometry args={[s.w, s.h]} />
+          <meshBasicMaterial map={front} transparent alphaTest={0.5} toneMapped={false} />
+        </mesh>
+        <mesh raycast={noRaycast} position-z={-0.015} rotation-y={Math.PI}>
+          <planeGeometry args={[s.w, s.h]} />
+          <meshStandardMaterial map={back} transparent alphaTest={0.5} roughness={0.6} metalness={0.4} />
+        </mesh>
+      </group>
+    )
+  }
   const tex = signTexture(s)
   return (
     <mesh position={[s.x, s.y, s.z]} rotation-y={s.ry} raycast={noRaycast}>
