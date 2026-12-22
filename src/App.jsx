@@ -428,6 +428,14 @@ export default function App() {
             onToggleNight={() => setTime((t) => (t === 'dia' ? 'atardecer' : t === 'atardecer' ? 'noche' : 'dia'))}
             onCollapse={() => setMenuOpen(false)}
             showNames={showNames}
+            onReset={
+              doc
+                ? () => {
+                    checkpoint()
+                    setDoc(emptyDoc())
+                  }
+                : null
+            }
             onToggleNames={() =>
               setShowNames((v) => {
                 localStorage.setItem('ciudad3d.nombres', v ? 'no' : 'si')

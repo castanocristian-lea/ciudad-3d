@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 
 const btn = 'rounded-lg bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25 disabled:opacity-40'
 const input =
   'w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400'
 
-export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames }) {
+export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames, onReset }) {
+  const [confirmReset, setConfirmReset] = useState(false)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   const [mode, setMode] = useState('vacia')
@@ -100,8 +102,41 @@ export default function CityPanel({ cities, current, night, time, onCreate, onOp
           <button className={btn} onClick={onToggleNames} title={showNames ? 'Ocultar los nombres' : 'Mostrar los nombres'}>
             {showNames ? '🏷️ Nombres' : '🚫 Nombres'}
           </button>
+          {onReset && (
+            <button className={btn} onClick={() => setConfirmReset(true)} title="Borrar todo y dejar la ciudad vacía">
+              🧹 Vaciar
+            </button>
+          )}
         </div>
       )}
+      {/* En un portal: el panel tiene blur y dentro de él "fixed" quedaría encerrado */}
+      {confirmReset &&
+        createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55" onClick={() => setConfirmReset(false)}>
+          <div className="w-[22rem] rounded-2xl bg-slate-900/95 p-5 text-white shadow-2xl ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
+            <div className="text-base font-semibold">¿Vaciar {current?.name || 'la ciudad'}?</div>
+            <p className="mt-2 text-sm text-white/75">
+              Se borra todo: calles, manzanas, locales, monumentos, agua y montañas. Queda el terreno plano y vacío, con el mismo nombre.
+            </p>
+            <p className="mt-2 text-xs text-white/55">Si te arrepentís, ⌘Z lo deshace (mientras no recargues la página).</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button className={btn} autoFocus onClick={() => setConfirmReset(false)}>
+                Cancelar
+              </button>
+              <button
+                className={`${btn} bg-red-500/85 hover:bg-red-500`}
+                onClick={() => {
+                  setConfirmReset(false)
+                  onReset()
+                }}
+              >
+                Sí, vaciar
+              </button>
+            </div>
+          </div>
+        </div>,
+          document.body,
+        )}
 
       {/* Lista de ciudades guardadas */}
       <button
