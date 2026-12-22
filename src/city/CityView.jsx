@@ -1,11 +1,33 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
 import { CAR_KIND_LIST, CUT_N, carGeos, cutUniforms, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt } from './model'
-import { Signals, Traffic } from './Traffic'
+import { Signals, Traffic, live } from './Traffic'
+import { makeClub } from './music'
+
+// Música de las discotecas: se escucha la más cercana a quien maneja, camina o mira (la cámara)
+function ClubMusic({ spots }) {
+  const club = useMemo(() => makeClub(), [])
+  useEffect(() => () => club.stop(), [club])
+  useFrame(({ camera }) => {
+    const P = live.player ? { x: live.player.x, y: camera.position.y, z: live.player.z } : camera.position
+    let best = null
+    for (const m of spots || []) {
+      const d = Math.hypot(m.x - P.x, (m.y - P.y) * 0.6, m.z - P.z)
+      if (!best || d < best.d) best = { d, m }
+    }
+    if (!best || best.d > 110 || document.hidden) return club.update(null, 0, 0)
+    // Adentro / en la puerta (< 16 m): fuerte y clara; más lejos se apaga y queda solo el bajo
+    const d = best.d
+    const vol = d < 16 ? 1 : Math.pow(1 - (d - 16) / 94, 1.6)
+    const open = d < 16 ? 1 : Math.max(0, 1 - (d - 16) / 30) * 0.35
+    club.update(best.m.kind, vol, open)
+  })
+  return null
+}
 
 const noRaycast = () => null
 
@@ -786,6 +808,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Roofs roofs={layout.roofs} />
       <Cars cars={layout.cars} hide={hideCar} />
       <Traffic roads={layout.roads} cars={layout.cars} hide={hideCar} signs={layout.trafficSigns} />
+      <ClubMusic spots={layout.music} />
       <Signals signals={layout.signals} />
       <StreetSigns signs={layout.streetSigns} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />

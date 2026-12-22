@@ -1,7 +1,7 @@
 import { DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { setBridgeStyle, setUse, updatePlace } from './city/model'
 
-const SHOPS = ['mala', 'restaurante', 'supermercado', 'kiosco', 'farmacia']
+const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
 const GREEN = ['parque', 'bosque', 'selva']
 const TRANSPORT = ['tren', 'subte', 'colectivo', 'tranvia']
 const SERVICES = ['comisaria', 'bomberos']

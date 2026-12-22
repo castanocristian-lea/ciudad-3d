@@ -97,6 +97,7 @@ function blockRing(doc, block) {
 export function buildLayout(doc) {
   const L = {
     trafficSigns: [],
+    music: [],
     slabs: [],
     towers: [],
     shops: [],
@@ -217,6 +218,9 @@ export function buildLayout(doc) {
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
+    else if (p.type === 'banco') bank(rnd, p, L, id)
+    else if (p.type === 'cajero') atm(rnd, p, L, id)
+    else if (p.type === 'disco') disco(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
@@ -1002,6 +1006,9 @@ const SHOP_STYLES = {
   cafe: { text: 'CAFÉ', facade: '#e9dcc9', awning: '#6b4f3a', bg: '#3e2c23', fg: '#f3e9dc', tables: 3, umbrellas: true },
   sushi: { text: 'SUSHI', facade: '#2b2b2b', awning: '#b22222', bg: '#111111', fg: '#ff4d4d', tables: 1 },
   hamburguesas: { text: 'BURGERS', facade: '#c62828', awning: '#ffc107', bg: '#ffc107', fg: '#c62828', tables: 2 },
+  bar_cerveceria: { text: 'CERVECERÍA', facade: '#7b4a2a', awning: '#2f1d12', bg: '#1d120b', fg: '#f2b134', tables: 3, barrels: true },
+  bar_pub: { text: 'THE IRISH PUB', facade: '#14452f', awning: '#0e2f20', bg: '#0e2f20', fg: '#e7c76b', tables: 1, barrels: true },
+  bar_notable: { text: 'BAR NOTABLE', facade: '#efe6d2', awning: '#5a1e1e', bg: '#5a1e1e', fg: '#f4e2b8', tables: 3 },
   heladeria: { text: 'HELADOS', facade: '#fde2e4', awning: '#a2d2ff', bg: '#ffafcc', fg: '#ffffff', tables: 2, umbrellas: true },
 }
 
@@ -1055,8 +1062,95 @@ function empanadaShop(rnd, p, L, T, w, d, h) {
   for (let k = 0; k < 4; k++) empanada(L, T, -w * 0.18 - g / 2 + 0.5 + k * ((g - 1) / 3), d / 2 + 0.3, y + 1.7, 0.32, 0, 0.18)
 }
 
+// Cajero automático: mueble con pantalla y teclado, cartel azul arriba
+function atmMachine(L, T, lx, lz, y, ry0 = 0) {
+  L.boxes.push({ ...T.box(lx, lz, 1.0, 0.7, y, 1.75, '#5f6870'), ry: T.ry + ry0 })
+  L.signs.push({ ...T.W(lx, lz + 0.36), y: y + 1.35, ry: T.ry + ry0, w: 0.55, h: 0.36, text: '', bg: '#29a3ff', fg: '#29a3ff' })
+  L.boxes.push({ ...T.box(lx, lz + 0.38, 0.5, 0.12, y + 0.85, 0.06, '#2a2d31'), ry: T.ry + ry0 })
+  L.signs.push({ ...T.W(lx, lz + 0.36), y: y + 1.95, ry: T.ry + ry0, w: 0.95, h: 0.28, text: 'ATM · CAJERO', bg: '#0a3d91', fg: '#ffffff' })
+  L.boxes.push({ ...T.box(lx, lz, 1.1, 0.8, y + 1.75, 0.38, '#0a3d91'), ry: T.ry + ry0 })
+}
+function atm(rnd, p, L, id) {
+  const T = placeFrame(p)
+  L.boxes.push(T.box(0, 0, 2.2, 1.4, p.y, 0.08, '#9aa0a6'))
+  atmMachine(L, T, 0, 0, p.y)
+  addPlaceMeta(L, id, p, T, 2, 1.4, 2.4)
+}
+
+// Banco: clásico (escalinata, columnas y frontón) o moderno (vidrio azul); siempre con cajero en la fachada
+function bank(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const name = p.name ? p.name.toUpperCase() : 'BANCO'
+  if (p.variant === 'moderno') {
+    L.towers.push(T.box(0, 0, w, d, y, h, '#5d8fb8'))
+    L.boxes.push(T.box(0, 0, w + 0.4, d + 0.4, y + h, 0.5, '#e6e9ec'))
+    for (let k = 0; k <= 4; k++) L.boxes.push(T.box(-w / 2 + (k * w) / 4, d / 2 + 0.05, 0.18, 0.1, y, h, '#e6e9ec'))
+    L.boxes.push(T.box(0, d / 2 + 0.1, w * 0.35, 0.2, y, 3, '#2b3b48'))
+    L.signs.push({ ...T.W(0, d / 2 + 0.16), y: y + h - 1, ry: p.ry, w: Math.min(w * 0.7, 9), h: 1, text: name, bg: '#0a3d91', fg: '#ffffff' })
+  } else {
+    L.shops.push(T.box(0, -0.6, w, d - 1.2, y, h, '#e8dfcc'))
+    // Escalinata
+    for (let k = 0; k < 3; k++) L.boxes.push(T.box(0, d / 2 - 0.6 + 0.35 * (2 - k), w * 0.75 - k * 0.4, 0.4 + 0.7 * k, y, 0.18 * (k + 1), '#d8d0bf'))
+    // Columnas y frontón
+    const n = 6
+    for (let k = 0; k < n; k++) {
+      const lx = -w * 0.33 + (k * w * 0.66) / (n - 1)
+      L.cyls.push({ ...T.W(lx, d / 2 - 0.2), y: y + 0.54, r: 0.38, h: h - 1.6, color: '#f1ead9' })
+    }
+    L.boxes.push(T.box(0, d / 2 - 0.3, w * 0.76, 1.2, y + h - 1.06, 0.8, '#efe7d4'))
+    for (let k = 0; k < 6; k++) L.boxes.push(T.box(0, d / 2 - 0.3, w * 0.76 * (1 - k / 6), 1.1, y + h - 0.26 + k * 0.28, 0.28, '#e9e0cb'))
+    L.signs.push({ ...T.W(0, d / 2 + 0.31), y: y + h - 0.66, ry: p.ry, w: Math.min(w * 0.6, 8), h: 0.55, text: name, bg: '#efe7d4', fg: '#3b3a36' })
+    L.boxes.push(T.box(0, d / 2 - 1.15, 2.2, 0.2, y + 0.54, 3, '#4a3626'))
+  }
+  atmMachine(L, T, w / 2 - 1.4, d / 2 + 0.05, y)
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// Discotecas: latina (colores y palmeras), techno (caja negra con luces LED), rock (ladrillo y cartel con rayo)
+const DISCO = {
+  latino: { text: 'LA RUMBA', facade: '#3a1030', neon: ['#ff2fa8', '#ffb300', '#00e5ff'], fg: '#ffde59', bg: '#ff2fa8' },
+  techno: { text: 'BUNKER', facade: '#0d0f12', neon: ['#00e5ff', '#8a2be2', '#00e5ff'], fg: '#00e5ff', bg: '#0d0f12' },
+  rock: { text: 'ROCK BAR ⚡', facade: '#5b2a22', neon: ['#ff3b1f', '#ffd400', '#ff3b1f'], fg: '#ffd400', bg: '#141414' },
+}
+function disco(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const kind = DISCO[p.variant] ? p.variant : 'latino'
+  const S = DISCO[kind]
+  L.shops.push(T.box(0, 0, w, d, y, h, S.facade))
+  L.boxes.push(T.box(0, 0, w + 0.3, d + 0.3, y + h, 0.4, '#1b1b1b'))
+  // Franjas de neón en la fachada (brillan)
+  S.neon.forEach((c, i) => L.signs.push({ ...T.W(0, d / 2 + 0.06 + i * 0.005), y: y + h - 0.35 - i * 0.55, ry: p.ry, w: w * 0.96, h: 0.12, text: '', bg: c, fg: c }))
+  for (const sx of [-1, 1]) L.signs.push({ ...T.W(sx * (w / 2 - 0.15), d / 2 + 0.07), y: y + h / 2, ry: p.ry, w: 0.14, h: h - 1, text: '', bg: S.neon[0], fg: S.neon[0] })
+  L.signs.push({ ...T.W(0, d / 2 + 0.09), y: y + h * 0.55, ry: p.ry, w: Math.min(w * 0.7, 10), h: 1.6, text: (p.name || S.text).toUpperCase(), bg: S.bg, fg: S.fg })
+  // Puerta, marquesina y cordón con postes (fila para entrar)
+  L.boxes.push(T.box(0, d / 2 + 0.05, 2.6, 0.2, y, 2.8, '#050505'))
+  L.boxes.push(T.box(0, d / 2 + 1.2, 5, 2.4, y + 3.1, 0.25, '#111111'))
+  L.signs.push({ ...T.W(0, d / 2 + 2.42), y: y + 3.22, ry: p.ry, w: 5, h: 0.2, text: '', bg: S.neon[1], fg: S.neon[1] })
+  for (let k = 0; k < 4; k++) {
+    L.boxes.push(T.box(2 + k * 1.3, d / 2 + 1.8, 0.1, 0.1, y, 1, '#c9a23a'))
+    if (k) L.boxes.push(T.box(2 + k * 1.3 - 0.65, d / 2 + 1.8, 1.3, 0.06, y + 0.8, 0.06, '#b0002a'))
+  }
+  if (kind === 'latino') for (const sx of [-1, 1]) L.trees.push({ ...T.W(sx * (w / 2 + 1.2), d / 2 + 1), y, s: 1.1, color: '#2e7d32', kind: 'palmera' })
+  if (kind === 'techno') {
+    L.boxes.push(T.box(0, -d * 0.1, w * 0.5, d * 0.5, y + h, 2.2, '#101317'))
+    L.signs.push({ ...T.W(0, -d * 0.1 + d * 0.25 + 0.02), y: y + h + 1.1, ry: p.ry, w: w * 0.48, h: 0.1, text: '', bg: '#8a2be2', fg: '#8a2be2' })
+  }
+  if (kind === 'rock') {
+    // Guitarra gigante sobre el techo
+    L.boxes.push(T.box(0, d / 2 - 1.5, 2.6, 0.4, y + h, 2.2, '#b71c1c'))
+    L.boxes.push(T.box(0, d / 2 - 1.5, 0.35, 0.3, y + h + 2.2, 3.2, '#3e2723'))
+    L.boxes.push(T.box(0, d / 2 - 1.5, 0.6, 0.32, y + h + 5.3, 0.6, '#212121'))
+  }
+  L.music.push({ ...T.W(0, 0), y: y + 2, kind })
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
 function shopPlace(rnd, p, L, id) {
-  const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type]
+  const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type === 'bar' ? 'bar_' + (p.variant || 'cerveceria') : p.type] || SHOP_STYLES.kiosco
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
   const y = p.y
@@ -1078,6 +1172,10 @@ function shopPlace(rnd, p, L, id) {
   }
   if (st.chimney) L.boxes.push(T.box(w * 0.3, -d * 0.25, 1, 1, y + h, 2.8, '#6d4c41'))
   if (p.type === 'mala') empanadaShop(rnd, p, L, T, w, d, h)
+  if (st.barrels) for (const sx of [-1, 1]) {
+    L.cyls.push({ ...T.W(sx * (w / 2 - 0.7), d / 2 + 0.7), y, r: 0.42, h: 1.1, color: '#6b4226' })
+    L.boxes.push(T.box(sx * (w / 2 - 0.7), d / 2 + 0.7, 0.9, 0.9, y + 1.1, 0.05, '#3b2a20'))
+  }
   if (st.cross) {
     L.boxes.push(T.box(0, d / 2 - 0.6, 0.5, 0.4, y + h + 0.4, 2.2, '#2ecc71'))
     L.boxes.push(T.box(0, d / 2 - 0.6, 2.2, 0.4, y + h + 1.25, 0.5, '#2ecc71'))
