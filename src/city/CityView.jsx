@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { Html } from '@react-three/drei'
 import { CAR_KIND_LIST, CUT_N, carGeos, cutUniforms, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
-import { heightAt } from './model'
+import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
 import { makeClub } from './music'
 
@@ -209,38 +209,70 @@ export function Terrain({ terrain, rev }) {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3))
     return g
   }, [])
+  const drawn = useRef(null)
   useLayoutEffect(() => {
     const pos = geo.attributes.position
     const col = geo.attributes.color
-    for (let i = 0; i < pos.count; i++) pos.setY(i, terrain[i])
-    pos.needsUpdate = true
-    geo.computeVertexNormals()
     const nrm = geo.attributes.normal
-    for (let i = 0; i < pos.count; i++) {
-      const h = terrain[i]
-      const slope = 1 - nrm.getY(i)
-      const n = hh(pos.getX(i), pos.getZ(i))
-      if (h < WATER_Y) {
-        // Fondo: arena cerca de la orilla, verde agua y después profundo
-        tmp.copy(SAND).lerp(SHALLOW, Math.min(1, (WATER_Y - h) / 2.5)).lerp(DEEP, Math.min(1, Math.max(0, (WATER_Y - h - 2) / 10)))
-      } else if (h < WATER_Y + 0.6) {
-        // Orilla y playas: arena hasta 40 cm sobre el agua
-        tmp.copy(SAND).lerp(MEADOW, Math.max(0, (h - WATER_Y - 0.4) / 0.2))
-      } else {
-        // Pasto en lo bajo, bosque oscuro en la ladera, tierra y roca arriba o donde es empinado
-        tmp.copy(MEADOW).lerp(GRASS, Math.min(1, h / 8))
-        tmp.lerp(FORESTG, Math.min(1, Math.max(0, (h - 6) / 18)) * 0.8)
-        tmp.lerp(DIRT, Math.min(1, Math.max(0, (h - 28) / 12)) * 0.7)
-        tmp2.copy(ROCK).lerp(ROCK2, n)
-        tmp.lerp(tmp2, Math.min(1, Math.max(Math.max(0, (h - 34) / 14), (slope - 0.18) * 4)))
-        const snow = Math.min(1, Math.max(0, (h - 52 + n * 6) / 8)) * (1 - Math.min(1, Math.max(0, (slope - 0.35) * 3)))
-        tmp.lerp(SNOW, snow)
+    const N = SEG + 1
+    const C2 = (2 * WORLD) / SEG
+    // Si solo cambió la zona del pincel (mismo terreno ya dibujado), se actualizan esas filas
+    const D = terrainDirty
+    let r0 = 0, r1 = SEG, c0 = 0, c1 = SEG
+    if (drawn.current === terrain && D.t === terrain) {
+      r0 = Math.max(0, D.r0 - 1)
+      r1 = Math.min(SEG, D.r1 + 1)
+      c0 = Math.max(0, D.c0 - 1)
+      c1 = Math.min(SEG, D.c1 + 1)
+    } else if (drawn.current === terrain && D.t !== terrain) return
+    D.t = null
+    drawn.current = terrain
+    const H = (r, c) => terrain[Math.min(SEG, Math.max(0, r)) * N + Math.min(SEG, Math.max(0, c))]
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const i = r * N + c
+        const h = terrain[i]
+        pos.array[i * 3 + 1] = h
+        // Normal por diferencias (mucho más rápido que computeVertexNormals en todo el mapa)
+        const nx = -(H(r, c + 1) - H(r, c - 1)) / C2
+        const nz = -(H(r + 1, c) - H(r - 1, c)) / C2
+        const l = Math.hypot(nx, 1, nz)
+        nrm.array[i * 3] = nx / l
+        nrm.array[i * 3 + 1] = 1 / l
+        nrm.array[i * 3 + 2] = nz / l
+        const slope = 1 - 1 / l
+        const n = hh(pos.array[i * 3], pos.array[i * 3 + 2])
+        if (h < WATER_Y) {
+          // Fondo: arena cerca de la orilla, verde agua y después profundo
+          tmp.copy(SAND).lerp(SHALLOW, Math.min(1, (WATER_Y - h) / 2.5)).lerp(DEEP, Math.min(1, Math.max(0, (WATER_Y - h - 2) / 10)))
+        } else if (h < WATER_Y + 0.6) {
+          // Orilla y playas: arena hasta 40 cm sobre el agua
+          tmp.copy(SAND).lerp(MEADOW, Math.max(0, (h - WATER_Y - 0.4) / 0.2))
+        } else {
+          // Pasto en lo bajo, bosque oscuro en la ladera, tierra y roca arriba o donde es empinado
+          tmp.copy(MEADOW).lerp(GRASS, Math.min(1, h / 8))
+          tmp.lerp(FORESTG, Math.min(1, Math.max(0, (h - 6) / 18)) * 0.8)
+          tmp.lerp(DIRT, Math.min(1, Math.max(0, (h - 28) / 12)) * 0.7)
+          tmp2.copy(ROCK).lerp(ROCK2, n)
+          tmp.lerp(tmp2, Math.min(1, Math.max(Math.max(0, (h - 34) / 14), (slope - 0.18) * 4)))
+          const snow = Math.min(1, Math.max(0, (h - 52 + n * 6) / 8)) * (1 - Math.min(1, Math.max(0, (slope - 0.35) * 3)))
+          tmp.lerp(SNOW, snow)
+        }
+        tmp.multiplyScalar(0.94 + n * 0.12)
+        col.array[i * 3] = tmp.r
+        col.array[i * 3 + 1] = tmp.g
+        col.array[i * 3 + 2] = tmp.b
       }
-      tmp.multiplyScalar(0.94 + n * 0.12)
-      col.setXYZ(i, tmp.r, tmp.g, tmp.b)
     }
-    col.needsUpdate = true
-    geo.computeBoundingSphere()
+    // Subir a la placa solo las filas tocadas
+    const start = r0 * N * 3
+    const count = (r1 - r0 + 1) * N * 3
+    for (const a of [pos, nrm, col]) {
+      a.clearUpdateRanges()
+      a.addUpdateRange(start, count)
+      a.needsUpdate = true
+    }
+    if (r0 === 0 && r1 === SEG) geo.computeBoundingSphere()
   }, [geo, terrain, rev])
   return <mesh geometry={geo} material={materials.terrain} receiveShadow castShadow raycast={noRaycast} />
 }

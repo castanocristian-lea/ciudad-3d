@@ -8,7 +8,8 @@ const held = new Set()
 // Velocidad de navegación compartida (la cambia la persona en la guía o con [ y ])
 export const NAV = { speed: Number(localStorage.getItem('ciudad3d.velocidad')) || 1 }
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
-const typing = (e) => ['INPUT', 'TEXTAREA'].includes(e.target?.tagName)
+// Escribiendo en un campo de texto (los sliders y casillas no cuentan)
+const typing = (e) => e.target?.tagName === 'TEXTAREA' || (e.target?.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'color'].includes(e.target.type))
 const NAV_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'])
 
 // Teclado: WASD mueve, Q/E gira, R/F inclina, +/- acerca y aleja (suave, mientras se mantiene apretada)

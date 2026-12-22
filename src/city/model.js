@@ -131,7 +131,13 @@ export function brush(t, x, z, radius, mode, invert, variant, kinds) {
       }
     }
   }
+  // Zona tocada (para que el terreno 3D actualice solo eso y no los 2,25 millones de puntos)
+  const D = terrainDirty
+  if (D.t !== t) Object.assign(D, { t, c0, c1, r0, r1 })
+  else Object.assign(D, { c0: Math.min(D.c0, c0), c1: Math.max(D.c1, c1), r0: Math.min(D.r0, r0), r1: Math.max(D.r1, r1) })
 }
+// Zona del terreno cambiada por el pincel y todavía no dibujada (la consume Terrain en CityView)
+export const terrainDirty = { t: null, c0: 0, c1: 0, r0: 0, r1: 0 }
 
 // Busca dónde toca un rayo al terreno
 export function rayTerrain(t, ray) {

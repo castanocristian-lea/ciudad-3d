@@ -58,6 +58,9 @@ function KeyboardPan() {
 const NAV_BUTTONS = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE }
 const TOOL_BUTTONS = { LEFT: -1, MIDDLE: MOUSE.PAN, RIGHT: MOUSE.ROTATE }
 
+// ¿El foco está en un campo de texto? (los sliders, casillas y botones no cuentan)
+const writing = (el) => el?.tagName === 'TEXTAREA' || el?.isContentEditable || (el?.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'color'].includes(el.type))
+
 export default function App() {
   const [{ cities, currentId }, setState] = useState(loadInitial)
   const [time, setTime] = useState('dia')
@@ -179,7 +182,8 @@ export default function App() {
   // Teclado: Shift, espacio para mirar, ⌘Z / ⇧⌘Z, Esc
   useEffect(() => {
     const down = (e) => {
-      if (e.target.tagName === 'INPUT') return
+      // Solo se ignora si se está escribiendo (la barra del pincel u otras no cuentan: si no, ⌘Z y Shift dejaban de andar)
+      if (writing(e.target)) return
       if (e.key === 'Shift') setShift(true)
       if (e.code === 'Space') {
         setSpace(true)
@@ -219,10 +223,18 @@ export default function App() {
   }, [undo, redo])
 
   const searchIdx = useMemo(() => (doc ? searchIndex(doc) : []), [doc])
+  // Terreno "lento": sigue al doc con 350 ms de demora (mientras se pinta no se rehace el agua ni los bosques)
+  const [slowTerrain, setSlowTerrain] = useState({ terrain: null, kinds: null, rev: -1 })
+  useEffect(() => {
+    if (!doc) return
+    const t = setTimeout(() => setSlowTerrain({ terrain: doc.terrain, kinds: doc.waterKind, rev: doc.terrainRev }), slowTerrain.terrain && slowTerrain.terrain.length === doc.terrain.length ? 350 : 0)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.terrain, doc?.terrainRev, doc?.waterKind])
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames],
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave],
   )
 
   const navigating = tool === 'mirar' || space || walking || !!driving
@@ -297,8 +309,9 @@ export default function App() {
             }}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
-            <Water terrain={doc.terrain} kinds={doc.waterKind} rev={doc.terrainRev} />
-            {layout && <MountainTrees terrain={doc.terrain} rev={doc.terrainRev} slabs={layout.slabs} roads={layout.roads} />}
+            {/* Agua y bosques de montaña se rehacen al terminar de pintar (no en cada paso del pincel) */}
+            {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
+            {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
