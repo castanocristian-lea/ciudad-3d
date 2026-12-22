@@ -455,6 +455,7 @@ export function Drive({ car, roads, layout, onExit }) {
       <group ref={shell}>
         <mesh geometry={g.body} material={paint} castShadow />
         <mesh geometry={g.detail} material={materials.carDetail} />
+        {g.glass && <mesh geometry={g.glass} material={materials.carGlass} />}
       </group>
       {/* Luces traseras (se prenden fuerte al frenar) y faros que iluminan la calle de noche */}
       {/* Luz de marcha atrás */}

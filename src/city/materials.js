@@ -305,7 +305,9 @@ export const materials = {
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
   // Pintura de auto: base metalizada + barniz brillante que refleja el cielo
-  carBody: new THREE.MeshPhysicalMaterial({ roughness: 0.38, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 }),
+  carBody: new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.7 }),
+  // Vidrios: oscuros y muy lisos, reflejan el cielo y la ciudad
+  carGlass: new THREE.MeshPhysicalMaterial({ color: '#141b22', roughness: 0.04, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.8 }),
   carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
@@ -432,52 +434,125 @@ function carGeometries(kind, lit) {
   const BLUE = lit ? '#0a3cff' : '#1b2a5e'
   const K = CAR_KINDS[kind]
   if (K.moto) return motoGeometries()
-  const bev = 0.1
-  const shape = new THREE.Shape(K.pts.map(([x, y]) => new THREE.Vector2(x, y)))
-  const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: 2, curveSegments: 4 })
-  body.translate(0, 0, -(K.W - bev * 2) / 2)
   const P = K.pts
-  const glassPts = [lerp2(P[K.A], P[K.B], 0.06), lerp2(P[K.A], P[K.B], 0.88), lerp2(P[K.D], P[K.C], 0.88), lerp2(P[K.D], P[K.C], 0.06)]
-  const glass = new THREE.ExtrudeGeometry(new THREE.Shape(glassPts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: K.W + 0.02, bevelEnabled: false })
-  glass.translate(0, 0, -(K.W + 0.02) / 2)
-  const parts = [painted(glass, '#1d2731')]
-  // Parante del medio
-  const mid = (P[K.B][0] + P[K.C][0]) / 2 - 0.15
-  parts.push(painted(new THREE.BoxGeometry(0.12, P[K.B][1] - P[K.A][1] - 0.05, K.W + 0.04).translate(mid, (P[K.A][1] + P[K.B][1]) / 2, 0), '#15191e'))
-  // Ruedas con taza
-  for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      const z = sz * (K.W / 2 - 0.12)
-      parts.push(painted(new THREE.CylinderGeometry(K.wy, K.wy, 0.26, 14).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#17191b'))
-      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.55, K.wy * 0.55, 0.28, 10).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#b9bec4'))
+  const big = ['van', 'ambulancia', 'camion', 'bomberos'].includes(kind)
+  const y0 = P[0][1]
+  const belt = Math.min(P[K.A][1], P[K.D][1])
+  const roofY = Math.max(...P.map((p) => p[1]))
+  // Silueta con los huecos de las ruedas recortados en la chapa
+  const r = K.wy * 1.2
+  const shape = new THREE.Shape()
+  shape.moveTo(P[0][0], P[0][1])
+  for (const cx of [-K.wx, K.wx]) {
+    shape.lineTo(cx - r, y0)
+    shape.absarc(cx, y0, r, Math.PI, 0, true)
+  }
+  // Esquinas redondeadas (capó, parabrisas, techo, baúl): curvas en vez de quiebres
+  shape.lineTo(P[1][0], P[1][1])
+  const n = P.length
+  for (let i = 2; i < n; i++) {
+    const p = P[i]
+    const a = P[i - 1]
+    const b = P[(i + 1) % n]
+    const la = Math.hypot(p[0] - a[0], p[1] - a[1])
+    const lb = Math.hypot(b[0] - p[0], b[1] - p[1])
+    const rr = Math.min(big ? 0.12 : i === K.A ? 0.15 : 0.32, la * 0.4, lb * 0.4)
+    const s0 = [p[0] + ((a[0] - p[0]) * rr) / la, p[1] + ((a[1] - p[1]) * rr) / la]
+    const s1 = [p[0] + ((b[0] - p[0]) * rr) / lb, p[1] + ((b[1] - p[1]) * rr) / lb]
+    shape.lineTo(s0[0], s0[1])
+    shape.quadraticCurveTo(p[0], p[1], s1[0], s1[1])
+  }
+  shape.closePath()
+  const bev = 0.1
+  const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: 3, curveSegments: 10 })
+  body.translate(0, 0, -(K.W - bev * 2) / 2)
+  // Forma real: la cabina se angosta hacia el techo y la trompa y la cola se redondean vistas desde arriba
+  const tumble = big ? 0.05 : 0.15
+  const sculpt = (g) => {
+    const pos = g.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i)
+      const y = pos.getY(i)
+      const up = Math.min(1, Math.max(0, (y - belt) / Math.max(0.3, roofY - belt)))
+      const ax = Math.abs(x) / (K.L / 2)
+      const t = Math.min(1, Math.max(0, (ax - 0.72) / 0.28))
+      const nose = big ? 0.04 : 0.11
+      pos.setZ(i, pos.getZ(i) * (1 - tumble * up) * (1 - nose * t * t))
+      // Techo apenas curvo (más bajo en los bordes)
+      if (y > roofY - 0.05 && !big) pos.setY(i, y - Math.abs(pos.getZ(i)) * 0.04)
     }
-  // Paragolpes, faros y luces traseras
+    pos.needsUpdate = true
+    return g
+  }
+  sculpt(body)
+  // Vidrios: laterales, parabrisas y luneta (geometría aparte, con reflejo)
+  const glassPts = [lerp2(P[K.A], P[K.B], 0.14), lerp2(P[K.A], P[K.B], 0.8), lerp2(P[K.D], P[K.C], 0.8), lerp2(P[K.D], P[K.C], 0.12)]
+  const glass = new THREE.ExtrudeGeometry(new THREE.Shape(glassPts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: K.W + 0.03, bevelEnabled: false })
+  glass.translate(0, 0, -(K.W + 0.03) / 2)
+  sculpt(glass)
+  const parts = []
+  const side = (sz, off = 0.035) => sz * (K.W / 2 + off)
+  // Parantes y marco negro de las ventanas
+  if (K.A !== K.D) {
+    const mid = (P[K.B][0] + P[K.C][0]) / 2 - 0.15
+    parts.push(painted(new THREE.BoxGeometry(0.14, P[K.B][1] - P[K.A][1] - 0.02, K.W + 0.05).translate(mid, (P[K.A][1] + P[K.B][1]) / 2, 0), '#121417'))
+    parts.push(painted(new THREE.BoxGeometry(Math.abs(P[K.A][0] - P[K.D][0]) - 0.1, 0.05, K.W + 0.05).translate((P[K.A][0] + P[K.D][0]) / 2, belt + 0.02, 0), '#121417'))
+  }
+  // Ruedas: cubierta, llanta con rayos y maza; adentro, el pasaruedas oscuro
+  for (const sx of [-1, 1]) {
+    parts.push(painted(new THREE.CylinderGeometry(r * 0.98, r * 0.98, K.W - 0.34, 16, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(sx * K.wx, y0, 0), '#0b0c0d'))
+    for (const sz of [-1, 1]) {
+      const z = sz * (K.W / 2 - 0.15)
+      parts.push(painted(new THREE.CylinderGeometry(K.wy, K.wy, 0.27, 20).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#151618'))
+      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.82, K.wy * 0.82, 0.275, 20).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#1c1d1f'))
+      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.62, K.wy * 0.62, 0.285, 18).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), big ? '#9a9fa5' : '#c3c8cd'))
+      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.5, K.wy * 0.5, 0.29, 18).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#2a2c2f'))
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2
+        parts.push(painted(new THREE.BoxGeometry(0.07, K.wy * 0.95, 0.03).translate(0, K.wy * 0.25, 0).rotateZ(a).translate(sx * K.wx, K.wy, z + sz * 0.145), big ? '#9a9fa5' : '#c3c8cd'))
+      }
+      parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.16, K.wy * 0.16, 0.3, 10).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#8d9196'))
+    }
+  }
+  // Paragolpes envolventes, zócalos, parrilla, faros, luces traseras, espejos y manijas
   const fy = P[2][1]
-  for (const sx of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(0.16, 0.22, K.W - 0.06).translate(sx * (K.L / 2 + 0.01), P[0][1] + 0.12, 0), '#2a2d31'))
+  const hl = big ? 0.1 : 0.12
+  for (const sx of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(0.2, 0.24, K.W - 0.1).translate(sx * (K.L / 2 - 0.02), y0 + 0.12, 0), '#202225'))
+  for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.wx * 2 - r * 2 - 0.1, 0.12, 0.04).translate(0, y0 + 0.07, side(sz, -0.02)), '#1a1c1f'))
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.18, K.W * 0.42).translate(K.L / 2 + 0.02, fy - 0.2, 0), '#0f1012'))
+  for (let i = 0; i < 3; i++) parts.push(painted(new THREE.BoxGeometry(0.065, 0.015, K.W * 0.4).translate(K.L / 2 + 0.025, fy - 0.26 + i * 0.06, 0), '#6b6f74'))
   for (const sz of [-1, 1]) {
-    parts.push(painted(new THREE.BoxGeometry(0.06, 0.14, 0.38).translate(K.L / 2 + 0.03, fy - 0.16, sz * (K.W / 2 - 0.32)), '#fff3cf'))
-    parts.push(painted(new THREE.BoxGeometry(0.06, 0.16, 0.36).translate(-K.L / 2 - 0.03, P[7][1] - 0.18, sz * (K.W / 2 - 0.3)), '#c0261d'))
-    // Espejos
-    parts.push(painted(new THREE.BoxGeometry(0.18, 0.12, 0.16).translate(P[K.A][0] - 0.1, P[K.A][1] + 0.08, sz * (K.W / 2 + 0.07)), '#15191e'))
+    parts.push(painted(new THREE.BoxGeometry(0.08, hl, 0.42).translate(K.L / 2 - 0.01, fy - 0.13, sz * (K.W / 2 - 0.3)), '#fff3cf'))
+    parts.push(painted(new THREE.BoxGeometry(0.06, 0.05, 0.3).translate(K.L / 2 - 0.005, fy - 0.24, sz * (K.W / 2 - 0.3)), '#e8930f'))
+    parts.push(painted(new THREE.BoxGeometry(0.08, 0.14, 0.42).translate(-K.L / 2 + 0.005, P[7][1] - 0.2, sz * (K.W / 2 - 0.28)), '#c0261d'))
+    parts.push(painted(new THREE.BoxGeometry(0.2, 0.13, 0.05).translate(-K.L / 2 + 0.12, P[7][1] - 0.2, side(sz, -0.08)), '#c0261d'))
+    // Espejo con pie
+    parts.push(painted(new THREE.BoxGeometry(0.2, 0.13, 0.2).translate(P[K.A][0] - 0.12, belt + 0.1, side(sz, 0.1)), '#141619'))
+    parts.push(painted(new THREE.BoxGeometry(0.05, 0.12, 0.02).translate(P[K.A][0] - 0.17, belt + 0.11, side(sz, 0.2)), '#9fb3c2'))
+    // Líneas de puertas y manijas
+    if (!big || kind === 'van') {
+      const xs = kind === 'van' ? [P[K.A][0] - 0.05, P[K.A][0] - 1.0] : [P[K.A][0] - 0.05, (P[K.B][0] + P[K.C][0]) / 2 - 0.15, ...(kind === 'hatch' || kind === 'mini' ? [] : [P[K.D][0] + 0.25])]
+      for (const x of xs) parts.push(painted(new THREE.BoxGeometry(0.018, belt - y0 - 0.12, 0.012).translate(x, (belt + y0) / 2 + 0.04, side(sz, -0.003)), '#1a1c1f'))
+      for (const x of xs.slice(1)) parts.push(painted(new THREE.BoxGeometry(0.16, 0.035, 0.03).translate(x + 0.22, belt - 0.15, side(sz, 0.0)), '#c8ccd0'))
+    }
   }
   // Patente
-  parts.push(painted(new THREE.BoxGeometry(0.04, 0.12, 0.5).translate(-K.L / 2 - 0.04, P[0][1] + 0.3, 0), '#f2f2f2'))
-  const roofY = Math.max(...P.map((p) => p[1]))
+  parts.push(painted(new THREE.BoxGeometry(0.04, 0.12, 0.5).translate(-K.L / 2 - 0.02, y0 + 0.36, 0), '#f2f2f2'))
   const roofX = (P[K.C][0] + P[K.B][0]) / 2
   if (K.extra === 'policia') {
     // Balizas roja y azul (titilan), franja azul y letras en la puerta
-    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, -0.33), RED))
-    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, 0.33), BLUE))
-    for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.L * 0.82, 0.16, 0.02).translate(-0.05, 0.72, sz * (K.W / 2 + 0.035)), '#1f3f8f'))
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.04, -0.33), RED))
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.04, 0.33), BLUE))
+    for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.L * 0.72, 0.16, 0.02).translate(-0.05, 0.72, side(sz, 0.0)), '#1f3f8f'))
   }
   if (K.extra === 'ambulancia') {
     parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, -0.45), RED))
     parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, 0.45), BLUE))
     for (const sz of [-1, 1]) {
-      parts.push(painted(new THREE.BoxGeometry(K.L * 0.92, 0.22, 0.02).translate(0, 1.05, sz * (K.W / 2 + 0.035)), '#d32f2f'))
+      parts.push(painted(new THREE.BoxGeometry(K.L * 0.92, 0.22, 0.02).translate(0, 1.05, side(sz)), '#d32f2f'))
       // Cruz en el costado
-      parts.push(painted(new THREE.BoxGeometry(0.62, 0.18, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
-      parts.push(painted(new THREE.BoxGeometry(0.18, 0.62, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
+      parts.push(painted(new THREE.BoxGeometry(0.62, 0.18, 0.02).translate(-1.1, 1.65, side(sz, 0.0)), '#d32f2f'))
+      parts.push(painted(new THREE.BoxGeometry(0.18, 0.62, 0.02).translate(-1.1, 1.65, side(sz, 0.0)), '#d32f2f'))
     }
   }
   if (K.extra === 'bomberos') {
@@ -488,8 +563,8 @@ function carGeometries(kind, lit) {
     for (let i = 0; i < 13; i++) parts.push(painted(new THREE.BoxGeometry(0.06, 0.06, 0.9).translate(-4 + i * 0.52, 3.25, 0), '#c9ccd0'))
     for (const x of [-3.6, 1.6]) parts.push(painted(new THREE.BoxGeometry(0.12, 0.25, 0.12).translate(x, 3.1, 0), '#3a3d42'))
     for (const sz of [-1, 1]) {
-      parts.push(painted(new THREE.BoxGeometry(K.L * 0.96, 0.14, 0.02).translate(0, 1.3, sz * (K.W / 2 + 0.035)), '#f2f2f2'))
-      for (let i = 0; i < 4; i++) parts.push(painted(new THREE.BoxGeometry(1.2, 1.1, 0.02).translate(-3.3 + i * 1.4, 2.1, sz * (K.W / 2 + 0.03)), '#a8adb3'))
+      parts.push(painted(new THREE.BoxGeometry(K.L * 0.96, 0.14, 0.02).translate(0, 1.3, side(sz)), '#f2f2f2'))
+      for (let i = 0; i < 4; i++) parts.push(painted(new THREE.BoxGeometry(1.2, 1.1, 0.02).translate(-3.3 + i * 1.4, 2.1, side(sz, 0.03)), '#a8adb3'))
     }
   }
   if (kind === 'camion') {
@@ -497,13 +572,13 @@ function carGeometries(kind, lit) {
     parts.push(painted(new THREE.BoxGeometry(0.08, 2.9, K.W + 0.02).translate(2.25, 2.0, 0), '#3a3d42'))
     parts.push(painted(new THREE.BoxGeometry(0.04, 2.6, 0.04).translate(-K.L / 2 - 0.03, 2.1, 0), '#3a3d42'))
   }
-  const detail = mergeGeometries(parts.map((g) => g.toNonIndexed ? (g.index ? g.toNonIndexed() : g) : g))
+  const detail = sculpt(mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g))))
   // El frente del auto mira a +z (igual que las cajas)
-  for (const g of [body, detail]) {
+  for (const g of [body, detail, glass]) {
     g.rotateY(-Math.PI / 2)
     g.computeVertexNormals()
   }
-  return { body, detail }
+  return { body, detail, glass }
 }
 export const carGeos = Object.fromEntries([...CAR_KIND_LIST.map((k) => [k, carGeometries(k, false)]), ...EMERGENCY.map((k) => [k + 'E', carGeometries(k, true)])])
 export const DRAW_KINDS = [...CAR_KIND_LIST, ...EMERGENCY.map((k) => k + 'E')]

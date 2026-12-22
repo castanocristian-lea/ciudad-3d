@@ -151,6 +151,7 @@ function Cars({ cars, hide }) {
     <group key={k}>
       <Instanced items={g[k]} geometry={carGeos[k].body} material={materials.carBody} map={carMap} />
       <Instanced items={g[k]} geometry={carGeos[k].detail} material={materials.carDetail} map={plainMap} castShadow={false} />
+      {carGeos[k].glass && <Instanced items={g[k]} geometry={carGeos[k].glass} material={materials.carGlass} map={plainMap} castShadow={false} />}
     </group>
   ))
 }

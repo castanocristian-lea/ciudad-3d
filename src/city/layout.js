@@ -32,7 +32,8 @@ function carKind(k, parked) {
   const fixed = { policia: '#f2f4f7', ambulancia: '#f4f4f2', bomberos: '#c4161c', camion: ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e'][Math.floor(k * 1000) % 4] }[kind]
   return fixed ? { kind, color: fixed } : { kind }
 }
-const CAR_COLORS = ['#b3261e', '#1f2f45', '#e9ecef', '#e9ecef', '#8a9198', '#8a9198', '#1d5c96', '#e0b000', '#2e6b3f', '#141414', '#141414', '#6b2737', '#c46a1b']
+// Colores de autos como en la calle: casi todos blanco, negro, gris y plata; pocos de color
+const CAR_COLORS = ['#eef0f1', '#eef0f1', '#e4e6e3', '#141518', '#141518', '#1c1e22', '#9aa0a6', '#9aa0a6', '#b9bdc1', '#5d6268', '#4a4f55', '#1f2f4a', '#2b3f5e', '#8e1c1c', '#6b2230', '#3d4a3a', '#a08f76', '#6a5a4a']
 
 const len = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
 

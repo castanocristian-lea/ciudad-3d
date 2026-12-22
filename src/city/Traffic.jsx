@@ -393,6 +393,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         o.updateMatrix()
         m.body.setMatrixAt(i, o.matrix)
         m.detail.setMatrixAt(i, o.matrix)
+        m.glass?.setMatrixAt(i, o.matrix)
         out.push({ x: s.x, y: py, z: s.z, ry: s.ry, c: s.c, brake: s.brake })
         if (pm && night > 0.05 && pi < pm.count) {
           o.position.set(s.x + Math.sin(s.ry) * 7, py + 0.06, s.z + Math.cos(s.ry) * 7)
@@ -404,6 +405,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       })
       m.body.instanceMatrix.needsUpdate = true
       m.detail.instanceMatrix.needsUpdate = true
+      if (m.glass) m.glass.instanceMatrix.needsUpdate = true
       m.body.computeBoundingSphere()
     }
     if (pm) {
@@ -432,6 +434,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
               raycast={() => null}
             />
             <instancedMesh ref={(m) => m && ((refs.current[kind] ||= {}).detail = m)} args={[carGeos[kind].detail, materials.carDetail, groups[kind].length]} frustumCulled={false} raycast={() => null} />
+            {carGeos[kind].glass && <instancedMesh ref={(m) => m && ((refs.current[kind] ||= {}).glass = m)} args={[carGeos[kind].glass, materials.carGlass, groups[kind].length]} frustumCulled={false} raycast={() => null} />}
           </group>
         ) : null,
       )}

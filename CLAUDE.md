@@ -64,3 +64,4 @@ Vista: botón de momento del día (Día → Atardecer → Noche, PRESETS en Envi
 - Árboles: SPECIES en CityView (abedul, sauce, cipres, jacaranda, cerezo, arce, olivo, pinoPinonero) + redondo/copa/conifera/alamo/palmera; bosque con variantes (GROVES en layout).
 - Chiringuito: bar variante 'chiringuito' (spot: queda donde se hace clic) → chiringuito() con música latina.
 - Menú: chips muestran el texto sin paréntesis (completo en el title), ayuda de 2 líneas (clic = entera), panel no tapa los botones de la derecha.
+- Autos (carGeometries en materials): silueta con huecos de rueda recortados (absarc) y esquinas redondeadas (quadraticCurveTo), sculpt() angosta la cabina (tumblehome) y redondea trompa/cola en planta; pasaruedas oscuro, llantas de 5 rayos, zócalos, parrilla, guiños, líneas de puertas y manijas. Vidrios = geometría aparte `glass` con materials.carGlass (Cars, Traffic y Drive la dibujan). CAR_COLORS realistas (blanco/negro/gris/plata, pocos de color).
