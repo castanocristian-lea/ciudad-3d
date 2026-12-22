@@ -197,6 +197,8 @@ export const VARIANTS = {
     { id: 'clasica', label: 'Farol clásico (Praga)' },
     { id: 'moderna', label: 'LED moderna' },
     { id: 'doble', label: 'Doble brazo' },
+    { id: 'imperial', label: '👑 Candelabro imperial (5 faroles, 10 m)' },
+    { id: 'imperial3', label: '⚜️ Candelabro imperial de 3 faroles (7,5 m)' },
   ],
   barrera: [
     { id: 'hormigon', label: 'Hormigón (New Jersey)' },

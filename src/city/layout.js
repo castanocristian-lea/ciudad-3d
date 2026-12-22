@@ -2204,7 +2204,55 @@ const ROADWORKS = {
     const y = p.y
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
     const q = T.W(0, 0)
-    if (p.variant === 'clasica') {
+    if (p.variant === 'imperial' || p.variant === 'imperial3') {
+      // Candelabro imperial (Viena, París, San Petersburgo): pedestal de granito, base de hierro fundido
+      // con anillos dorados, fuste estriado, brazos con volutas y faroles con techito y remate dorado
+      const big = p.variant === 'imperial'
+      const IRON = '#1f2a24'
+      const GOLD = '#c9a33a'
+      const cyl = (lx, lz, by, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y: by, r, h, color })
+      const lantern = (lx, lz, H, s = 1) => {
+        const r = T.W(lx, lz)
+        L.lamps.push({ x: r.x, y: H - 5.85, z: r.z, bare: true })
+        cyl(lx, lz, H - 0.42, 0.26 * s, 0.12, IRON)
+        cylCone(L, r.x, r.z, H + 0.3, 0.48 * s, 0.55 * s, IRON, 4)
+        cyl(lx, lz, H + 0.85 * s, 0.08, 0.25, GOLD)
+      }
+      const s = big ? 1 : 0.8
+      B(0, 0, 1.7 * s, 1.7 * s, y, 0.35, '#5b5e60')
+      B(0, 0, 1.35 * s, 1.35 * s, y + 0.35, 1.1 * s, '#6a6d6f')
+      B(0, 0, 1.5 * s, 1.5 * s, y + 0.35 + 1.1 * s, 0.18, '#5b5e60')
+      const b = y + 0.53 + 1.1 * s
+      cyl(0, 0, b, 0.55 * s, 0.5, IRON)
+      cyl(0, 0, b + 0.5, 0.6 * s, 0.1, GOLD)
+      cyl(0, 0, b + 0.6, 0.42 * s, 1.1 * s, IRON)
+      cyl(0, 0, b + 0.6 + 1.1 * s, 0.48 * s, 0.1, GOLD)
+      const shaft = big ? 4.6 : 3.4
+      const s0 = b + 0.7 + 1.1 * s
+      cyl(0, 0, s0, 0.2, shaft, IRON)
+      for (let k = 1; k < 3; k++) cyl(0, 0, s0 + (shaft * k) / 3, 0.27, 0.12, GOLD)
+      const top = s0 + shaft
+      cyl(0, 0, top, 0.36, 0.3, GOLD)
+      cyl(0, 0, top + 0.3, 0.26, 0.4, IRON)
+      // Brazos con voluta y farol colgando en la punta
+      const arms = big ? 4 : 2
+      const reach = big ? 1.45 : 1.25
+      for (let k = 0; k < arms; k++) {
+        const a = (k / arms) * Math.PI * 2 + (big ? Math.PI / 4 : 0)
+        const ax = Math.cos(a)
+        const az = Math.sin(a)
+        L.boxes.push({ ...T.box((ax * reach) / 2, (az * reach) / 2, 0.09, reach, top + 0.35, 0.09, IRON), ry: p.ry + Math.atan2(ax, az) })
+        L.boxes.push({ ...T.box((ax * reach) / 2, (az * reach) / 2, 0.06, reach * 0.8, top - 0.15, 0.06, IRON), ry: p.ry + Math.atan2(ax, az) })
+        cyl(ax * reach * 0.55, az * reach * 0.55, top - 0.15, 0.1, 0.5, GOLD)
+        cyl(ax * reach, az * reach, top + 0.05, 0.05, 0.4, IRON)
+        lantern(ax * reach, az * reach, top + 0.05 - 0.3, s * 0.95)
+      }
+      // Farol central más alto y corona
+      cyl(0, 0, top + 0.7, 0.12, big ? 1.1 : 0.7, IRON)
+      lantern(0, 0, top + (big ? 2.15 : 1.75), s * 1.1)
+      addPlaceMeta(L, id, p, T, 1.8, 1.8, top + 3)
+      return
+    } else if (p.variant === 'clasica') {
       B(0, 0, 0.5, 0.5, y, 0.6, '#2f3b33')
       B(0, 0, 0.18, 0.18, y, 4.2, '#2f3b33')
       B(0, 0, 0.55, 0.55, y + 4.2, 0.12, '#2f3b33')
