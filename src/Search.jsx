@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { ERAS, PLACES, USES, VARIANTS } from './city/constants'
-import { addressBook, addressOf, locate } from './city/addresses'
+import { addressBook, addressOf, crossing, locate } from './city/addresses'
 
 // Palabras extra para encontrar cosas aunque no se escriba el nombre exacto
 const EXTRA = {
@@ -121,7 +121,19 @@ export function runSearch(index, q) {
         }
       }
     }
+    // Calles que se cruzan en el dibujo sin compartir esquina
+    if (B.length) {
+      const SA = book.streets.filter((x) => nameHas(x.name, A))
+      const SB = book.streets.filter((x) => nameHas(x.name, B))
+      for (const sa of SA)
+        for (const sb of SB) {
+          if (sa === sb || found.some((f) => f.title === `${sa.name} y ${sb.name}`)) continue
+          const c = crossing(sa, sb)
+          if (c) found.push({ id: `cruce-${sa.name}-${sb.name}`, icon: '✚', title: `${sa.name} y ${sb.name}`, sub: c.gap ? 'Pasan cerca (no se conectan)' : `Esquina · ${sa.name} ${c.na}`, x: c.x, y: c.y, z: c.z, corner: true })
+        }
+    }
     if (found.length) return found
+    if (B.length) return [{ id: 'sin-cruce', icon: '⚠️', title: 'Esas calles no se cruzan', sub: 'Probá con otra esquina', x: 0, y: 0, z: 0, none: true }]
   }
   // Calle y número: "Corrientes 1234"
   const nm = raw.match(/^(.+?)\s+(\d+)$/)
@@ -150,7 +162,7 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
   const [open, setOpen] = useState(false)
   const ref = useRef()
   const results = useMemo(() => runSearch(index, q), [index, q])
-  useEffect(() => onResults(q ? results : []), [results, q, onResults])
+  useEffect(() => onResults(q ? results.filter((r) => !r.none) : []), [results, q, onResults])
   useEffect(() => {
     const k = (e) => {
       if ((e.key === '/' && e.target.tagName !== 'INPUT') || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
@@ -181,7 +193,7 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
               setOpen(false)
               e.currentTarget.blur()
             }
-            if (e.key === 'Enter' && results.length) {
+            if (e.key === 'Enter' && results.length && !results[0].none) {
               if (results.length === 1 || results[0].address || results[0].corner) onGo(results[0])
               else onShowAll(results)
               setOpen(false)
@@ -206,7 +218,7 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
                 {results.length === 1 ? '1 lugar' : `${results.length} lugares`} · ver todos en el mapa (Enter)
               </button>
               {shown.map((r) => (
-                <button key={r.id} onClick={() => (onGo(r), setOpen(false))} className="flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-white/15">
+                <button key={r.id} onClick={() => (r.none || onGo(r), setOpen(false))} className="flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-white/15">
                   <span className="text-lg">{r.icon}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{r.title}</span>

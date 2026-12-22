@@ -176,7 +176,7 @@ function streetPath(doc, p, q) {
 }
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -715,6 +715,26 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     <group
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
+      onClick={(e) => {
+        // Mirar: clic sobre un auto = manejarlo
+        if (!navigating || !onDrive || !cars || e.delta > 5) return
+        // El auto más cercano al rayo del mouse (no hace falta acertarle justo)
+        const o = e.ray.origin
+        const dv = e.ray.direction
+        const hitT = e.distance ?? Infinity
+        let best = null
+        for (const c of cars) {
+          const vx = c.x - o.x
+          const vy = c.y + 0.8 - o.y
+          const vz = c.z - o.z
+          const t = vx * dv.x + vy * dv.y + vz * dv.z
+          if (t < 0 || t > hitT + 6) continue
+          const d = Math.hypot(vx - dv.x * t, vy - dv.y * t, vz - dv.z * t)
+          const tol = Math.max(2.2, t * 0.012)
+          if (d < tol && (!best || t < best.t)) best = { t, c }
+        }
+        if (best) onDrive(best.c)
+      }}
       onDoubleClick={(e) => {
         // Mirar: doble clic vuela hasta ese punto
         if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })

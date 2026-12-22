@@ -17,6 +17,7 @@ import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
+import { Drive, DriveHud } from './Drive'
 import {
   createCity,
   deleteCity,
@@ -70,6 +71,8 @@ export default function App() {
   const [found, setFound] = useState([])
   const [fly, setFly] = useState(null)
   const [walking, setWalking] = useState(false)
+  const [driving, setDriving] = useState(null)
+  const stopDrive = useCallback(() => setDriving(null), [])
   const [speed, setSpeedState] = useState(NAV.speed)
   const setSpeed = useCallback((v) => {
     NAV.speed = v
@@ -205,7 +208,7 @@ export default function App() {
     [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames],
   )
 
-  const navigating = tool === 'mirar' || space || walking
+  const navigating = tool === 'mirar' || space || walking || !!driving
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
@@ -251,8 +254,9 @@ export default function App() {
         <Effects time={time} />
         <KeyboardPan />
         <CameraFly target={fly} />
-        <Navigation terrain={doc?.terrain} walking={walking} onWalk={startWalk} />
-        <StreetView active={walking} roads={layout?.roads} onExit={stopWalk} />
+        <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
+        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} />
+        {driving && <Drive car={driving} roads={layout?.roads} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -267,12 +271,17 @@ export default function App() {
             setHoverId={setHoverId}
             onName={askName}
             onPick={setPicked}
-            onFly={(p) => !walking && setFly({ points: [p], zoom: 0.5 })}
+            onFly={(p) => !walking && !driving && setFly({ points: [p], zoom: 0.5 })}
+            cars={layout?.cars}
+            onDrive={(c) => {
+              setWalking(false)
+              setDriving(c)
+            }}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water terrain={doc.terrain} rev={doc.terrainRev} />
             {layout && <MountainTrees terrain={doc.terrain} rev={doc.terrainRev} slabs={layout.slabs} roads={layout.roads} />}
-            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} />
+            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving} />
           </Editor>
         )}
         <OrbitControls
@@ -301,6 +310,7 @@ export default function App() {
         </div>
       )}
       <WalkButton walking={walking} onToggle={() => setWalking((w) => !w)} />
+      {driving && <DriveHud onExit={stopDrive} />}
       {doc && (
         <SearchBox
           index={searchIdx}

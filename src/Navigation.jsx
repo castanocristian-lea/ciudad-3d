@@ -125,6 +125,7 @@ const HELP = [
   ['Inclinar', 'Clic derecho arriba/abajo · R / F'],
   ['Acercar / alejar', 'Rueda del mouse (va hacia donde apuntás) · + / −'],
   ['Ir a un lugar', 'Doble clic sobre la ciudad · buscador (/ o ⌘K)'],
+  ['Manejar', 'Clic sobre un auto (en Mirar) · W/S acelerar y frenar · A/D doblar · C cámara · Esc bajarse'],
   ['Caminar por la calle', 'Botón 🚶 o zoom al máximo sobre una calle · arrastrar mira · W/S o flechas caminan · Shift corre · Esc o rueda atrás sale'],
   ['Mirar al norte', 'Clic en la brújula'],
   ['Herramientas', 'Teclas 1 … 0 abren las categorías · Esc vuelve a Mirar'],

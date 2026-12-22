@@ -121,3 +121,32 @@ export function locate(s, number) {
   const off = s.half + 5
   return { x: A.x + ex * t + (ez / l) * off * side, y: A.y + (B.y - A.y) * t, z: A.z + ez * t + (-ex / l) * off * side }
 }
+
+// Cruce entre dos calles aunque no compartan esquina (se cruzan en el dibujo o pasan muy cerca)
+export function crossing(A, B) {
+  let best = null
+  for (let i = 0; i < A.pts.length - 1; i++) {
+    const p = A.pts[i]
+    const p2 = A.pts[i + 1]
+    for (let j = 0; j < B.pts.length - 1; j++) {
+      const q = B.pts[j]
+      const q2 = B.pts[j + 1]
+      const rx = p2.x - p.x
+      const rz = p2.z - p.z
+      const sx = q2.x - q.x
+      const sz = q2.z - q.z
+      const den = rx * sz - rz * sx
+      if (Math.abs(den) > 1e-6) {
+        const t = ((q.x - p.x) * sz - (q.z - p.z) * sx) / den
+        const u = ((q.x - p.x) * rz - (q.z - p.z) * rx) / den
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return { x: p.x + rx * t, y: p.y + (p2.y - p.y) * t, z: p.z + rz * t, na: num(p.d + (p2.d - p.d) * t), gap: 0 }
+      }
+      // Si no se cortan: el par de extremos más cercano
+      for (const [a, b] of [[p, q], [p, q2], [p2, q], [p2, q2]]) {
+        const g = Math.hypot(a.x - b.x, a.z - b.z)
+        if (!best || g < best.gap) best = { x: (a.x + b.x) / 2, y: a.y, z: (a.z + b.z) / 2, na: num(a.d), gap: g }
+      }
+    }
+  }
+  return best && best.gap < 40 ? best : null
+}

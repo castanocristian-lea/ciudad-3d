@@ -91,12 +91,12 @@ const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx, color: c.co
 const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx })
 
 // Autos con forma: carrocería (color de cada auto) + vidrios, ruedas y luces
-function Cars({ cars }) {
+function Cars({ cars, hide }) {
   const g = useMemo(() => {
     const out = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []]))
-    for (const c of cars) (out[c.kind] || out.sedan).push(c)
+    for (const c of cars) if (c !== hide) (out[c.kind] || out.sedan).push(c)
     return out
-  }, [cars])
+  }, [cars, hide])
   return CAR_KIND_LIST.map((k) => (
     <group key={k}>
       <Instanced items={g[k]} geometry={carGeos[k].body} material={materials.carBody} map={carMap} />
@@ -599,7 +599,7 @@ function patchMaterial(color) {
   return patchCache.get(color)
 }
 
-export function CityView({ layout, road, hoverId, showNames }) {
+export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   // Luces sueltas (bare) de monumentos y luminarias: solo la farola, sin poste
   const poles = useMemo(() => layout.lamps.filter((l) => !l.bare), [layout.lamps])
   return (
@@ -631,7 +631,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       <Instanced items={layout.shops} geometry={geometries.building} material={materials.shops} map={boxMap} />
       <Instanced items={layout.houses} geometry={geometries.building} material={materials.houses} map={boxMap} />
       <Roofs roofs={layout.roofs} />
-      <Cars cars={layout.cars} />
+      <Cars cars={layout.cars} hide={hideCar} />
       <StreetSigns signs={layout.streetSigns} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
