@@ -397,8 +397,8 @@ export const GROUPS = [
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías y carriles exclusivos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril', 'aeropuerto'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras y cruces', tools: ['senal', 'semaforo', 'luminaria', 'barrera', 'baranda', 'pasoNivel', 'bajoNivel', 'elevado', 'pasoBajo'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas y fuentes de cada época', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente'] },
-  { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, bosques y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
+  { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas (también empedradas), bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
-  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
+  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
   { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres y borrar', tools: ['cambiar', 'nombrar', 'borrar', 'borrarZona'] },
 ]

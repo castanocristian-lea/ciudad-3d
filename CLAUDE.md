@@ -52,3 +52,15 @@ Vista: botón de momento del día (Día → Atardecer → Noche, PRESETS en Envi
 - GitHub: repo PRIVADO castanocristian-lea/ciudad-3d (rama main). gh está en ~/.local/bin/gh. Commit local tras cada cambio; push cuando el usuario lo pida.
 - Hay UNA sola ciudad: "Govinda City". Probar ahí (no crear ciudades de prueba) y deshacer lo que se pruebe. Backups ocultos en IndexedDB: backup:govinda-2026-12-21, backup:prueba-2026-12-21.
 - Para cambios: tocar constants → model → layout → Editor/Toolbar, en ese orden; no releer archivos enteros, usar grep.
+
+## Realismo (dic 2026)
+- Manejo (Drive.jsx): TOP/ACC por vehículo (sedán 187 km/h, moto 223, camión 112), marchas GEARS con corte al cambiar, rpm → makeEngine (sound.js), giro limitado por agarre (8,5/v), pasos de ≤0,6 m (no atraviesa postes), FOV crece con la velocidad, nearestRoad con índice por celdas (indexSegs). HUD: #marcha.
+- Tránsito: VMAX autopista 33 / autovía 25 / avenida 17 / calle 12 m/s; mira adelante según v²; sigue al de adelante con distancia de frenado.
+- Imagen: carBody = MeshPhysical con clearcoat; asfalto con bacheo/fisuras; HueSaturation −0,12.
+- Épocas: STYLE_ERAS (medieval, austro, paris, ochenta, noventa, dosmil, actual) para manzanas, locales y monumentos; ERA_FAMILY/eraBase mapea las nuevas a la arquitectura base (austro/ochenta/actual) y applyEra agrega lo propio (medieval entramado + techo empinado; paris mansarda de zinc + balcones; noventa esquina vidriada + franja; dosmil muro cortina). Places: p.era0 = época real.
+- Empedrado: doc.pave[edgeKey] = 'adoquin' (setPave; tipos Calle empedrada / con tranvía en Calle o vía, también sobre calles existentes vía streetPath) → road.pave, materials.cobble (adoquines en abanico, sin líneas pintadas), discs con pave. L.paved = superficies empedradas (cajas).
+- Plaza Praga: parque variante 'praga' (plaza libre y manzana parque) → pragueSquare: columna dorada, fuente, faroles, tilos, mercado, café.
+- Agua: herramienta Agua con tipos lago/laguna/rio/mar (WATER_DEPTH en model.brush); Playa = pincel de arena (−0,3 m); Montaña rocosa usa ridged() (crestas), suave = lomas. Terreno: roca con estratos y nieve por píxel (vGNrm en withGround), arena hasta +0,4 m sobre el agua.
+- Árboles: SPECIES en CityView (abedul, sauce, cipres, jacaranda, cerezo, arce, olivo, pinoPinonero) + redondo/copa/conifera/alamo/palmera; bosque con variantes (GROVES en layout).
+- Chiringuito: bar variante 'chiringuito' (spot: queda donde se hace clic) → chiringuito() con música latina.
+- Menú: chips muestran el texto sin paréntesis (completo en el title), ayuda de 2 líneas (clic = entera), panel no tapa los botones de la derecha.

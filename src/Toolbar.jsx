@@ -16,6 +16,17 @@ function Slider({ label, value, min, max, onChange, unit = 'm' }) {
   )
 }
 
+// Ayuda de la herramienta: 2 líneas y "más" para verla entera
+function Hint({ text }) {
+  const [all, setAll] = useState(false)
+  useEffect(() => setAll(false), [text])
+  return (
+    <p onClick={() => setAll((v) => !v)} className="cursor-pointer text-xs leading-relaxed text-white/75" style={all ? undefined : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} title={all ? '' : 'Clic para ver toda la ayuda'}>
+      {text}
+    </p>
+  )
+}
+
 function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
   return (
     <div className="mt-1 flex flex-wrap gap-1">
@@ -23,9 +34,11 @@ function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
         <button
           key={v.id}
           onClick={() => onPick(v.id)}
+          title={v.label}
           className={`rounded-full px-2.5 py-1 text-xs transition ${value === v.id ? `${color} text-white` : 'bg-white/15 hover:bg-white/25'}`}
         >
-          {v.label}
+          {/* Lo que va entre paréntesis queda en el cartelito al pasar el mouse (chips más cortos) */}
+          {v.label.replace(/ \(.*\)$/, '')}
         </button>
       ))}
     </div>
@@ -77,7 +90,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
     <>
       {/* Opciones de la herramienta elegida */}
       {tool !== 'mirar' && current && (
-        <div className="pointer-events-auto absolute right-3 top-3 z-10 flex max-h-[calc(100%-12rem)] w-80 flex-col overflow-hidden rounded-2xl bg-black/60 text-white shadow-xl backdrop-blur">
+        <div className="pointer-events-auto absolute right-3 top-3 z-10 flex max-h-[calc(100%-19.5rem)] min-h-[12rem] w-80 flex-col overflow-hidden rounded-2xl bg-black/60 text-white shadow-xl backdrop-blur">
           <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
             <span className="text-2xl leading-none">{current.icon}</span>
             <span className="flex-1 font-semibold">{current.label}</span>
@@ -86,7 +99,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             </button>
           </div>
           <div className="overflow-y-auto px-4 pb-4 pt-2">
-            <p className="text-xs leading-relaxed text-white/75">{current.hint}</p>
+            <Hint text={current.hint} />
             {variants && (
               <>
                 <Title>Tipo</Title>

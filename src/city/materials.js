@@ -157,10 +157,11 @@ function withGround(mat, kind) {
     shader.uniforms.uCut = cutUniforms.uCut
     shader.uniforms.uCutOn = cutUniforms.uCutOn
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;\nvarying vec3 vGNrm;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        vGNrm = normalize(mat3(modelMatrix) * objectNormal);
         vec4 gp = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           gp = instanceMatrix * gp;
@@ -172,6 +173,7 @@ function withGround(mat, kind) {
         '#include <common>',
         `#include <common>
         varying vec3 vGPos;
+        varying vec3 vGNrm;
         ${CUT_GLSL}
         float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
@@ -232,7 +234,7 @@ function withGround(mat, kind) {
                 : `float tn2 = gNoise(gq * 0.02) * 0.5 + gNoise(gq * 0.15) * 0.35 + gNoise(gq * 1.2) * 0.15;
                    diffuseColor.rgb *= 0.84 + tn2 * 0.32;
                    // Detalle por píxel: roca con estratos en lo empinado, nieve con borde irregular, arena con ondas
-                   vec3 gN = normalize(cross(dFdx(vGPos), dFdy(vGPos)));
+                   vec3 gN = normalize(vGNrm);
                    float gSl = 1.0 - abs(gN.y);
                    float gy = vGPos.y;
                    float strata = 0.82 + 0.22 * fract(gy * 0.45 + gNoise(gq * 0.03) * 2.0) + gNoise(gq * 0.6) * 0.12;
