@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
   // log: la barra avanza en escala logarítmica (fino en lo chico, rápido en lo grande)
@@ -59,6 +59,7 @@ const Title = ({ children }) => <div className="mt-3 text-[11px] font-semibold u
 // Atajos: 1…0 abren categorías, Esc vuelve a Mirar, ⌘Z deshace.
 export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra }) {
   const current = TOOL_BY_ID[tool]
+  const turnable = !!(current?.place && PLACES[current.place] && !PLACES[current.place].line && !PLACES[current.place].free)
   const toolGroup = GROUPS.find((g) => g.tools.includes(tool))
   const [open, setOpen] = useState(null)
   const last = useRef({})
@@ -81,6 +82,8 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
     const k = (e) => {
       if ((e.target.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(e.target.type)) || e.target.tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'Escape') toMirar()
+      // G = girar 45° lo que se está por poner (Shift+G al revés)
+      if ((e.key === 'g' || e.key === 'G') && turnable) setOptions((o) => ({ ...o, turn: (((o.turn || 0) + (e.shiftKey ? -45 : 45)) % 360 + 360) % 360 }))
       const n = '1234567890'.indexOf(e.key)
       if (n >= 0 && GROUPS[n]) openGroup(GROUPS[n])
     }
@@ -136,6 +139,18 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
               <>
                 <Title>Nivel</Title>
                 <Chips items={LEVELS} value={options.level || 'nivel'} onPick={set('level')} color="bg-amber-500" />
+              </>
+            )}
+            {turnable && (
+              <>
+                <Title>Orientación</Title>
+                <div className="mb-1 flex items-center gap-1.5">
+                  <button onClick={() => setOptions((o) => ({ ...o, turn: (((o.turn || 0) - 45) % 360 + 360) % 360 }))} title="Girar 45° a la izquierda (Shift+G)" className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">⟲ 45°</button>
+                  <button onClick={() => setOptions((o) => ({ ...o, turn: ((o.turn || 0) + 90) % 360 }))} title="Girar 90°" className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">⟳ 90°</button>
+                  <button onClick={() => setOptions((o) => ({ ...o, turn: ((o.turn || 0) + 45) % 360 }))} title="Girar 45° a la derecha (G)" className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">⟳ 45°</button>
+                  <button onClick={() => setOptions((o) => ({ ...o, turn: 0 }))} title="Volver a la orientación automática" className={`rounded-lg px-2.5 py-1 text-sm ${options.turn ? 'bg-white/10 hover:bg-white/20' : 'bg-sky-500'}`}>{options.turn ? `${options.turn}° · Auto` : 'Auto'}</button>
+                </div>
+                <p className="mb-1 text-xs text-white/60">Tecla G gira 45° mientras ponés (Shift+G al revés). Auto = mira a la calle.</p>
               </>
             )}
             {ERA_PLACES.includes(current.place) && (

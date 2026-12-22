@@ -252,6 +252,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const toolDef = TOOL_BY_ID[tool] || {}
   const variant = toolDef.variantKey ? options.variants[toolDef.variantKey] : null
   const freeArea = !!PLACES[toolDef.place]?.free
+  // Giro extra elegido por el usuario (tecla G o botones del panel), sobre la orientación automática
+  const turn = ((options.turn || 0) * Math.PI) / 180
+  const turned = (pose) => (turn ? { ...pose, ry: pose.ry + turn } : pose)
   const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
   const blockTools = !!toolDef.use || tool === 'altura'
   const pickTools = tool === 'borrar' || tool === 'nombrar' || tool === 'cambiar'
@@ -390,6 +393,32 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           bd = dd
           best = { a, dx, dz, t, l: Math.sqrt(l2) }
         }
+      }
+      // Lejos de una calle: queda donde se hace clic; junto a una muralla se alinea con ella (le abre paso)
+      if (!best || bd > d.road * 1.5) {
+        let wall = null
+        let wd = 10
+        for (const q of Object.values(d.places || {})) {
+          if (q.type !== 'muralla') continue
+          const c = Math.cos(q.ry)
+          const s = Math.sin(q.ry)
+          const pts = q.pts?.length > 1 ? q.pts : [{ x: q.x - (s * q.d) / 2, z: q.z - (c * q.d) / 2 }, { x: q.x + (s * q.d) / 2, z: q.z + (c * q.d) / 2 }]
+          for (let i = 0; i < pts.length - 1; i++) {
+            const A = pts[i]
+            const B = pts[i + 1]
+            const dx = B.x - A.x
+            const dz = B.z - A.z
+            const l2 = dx * dx + dz * dz || 1
+            const t = Math.max(0, Math.min(1, ((pt.x - A.x) * dx + (pt.z - A.z) * dz) / l2))
+            const dd = Math.hypot(pt.x - (A.x + dx * t), pt.z - (A.z + dz * t))
+            if (dd < wd) {
+              wd = dd
+              wall = { x: A.x + dx * t, z: A.z + dz * t, ry: Math.atan2(dx, dz) }
+            }
+          }
+        }
+        if (wall) return { x: wall.x, z: wall.z, ry: wall.ry, w: size.w, d: size.d, h: size.h }
+        return { x: pt.x, z: pt.z, ry: best ? Math.atan2(-best.dz, best.dx) : 0, w: size.w, d: size.d, h: size.h }
       }
       if (best) {
         const m = d.road / 2 + 2
@@ -616,12 +645,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (placeDef) {
       const p = groundPoint(e)
       if (!p) return
-      const pose = { y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) }
+      const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       checkpoint()
       // Si cae encima de otro local, el nuevo lo reemplaza
       let d = docRef.current
       for (const [id, q] of Object.entries(d.places || {})) {
-        if (PLACES[q.type]?.free) continue
+        if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
         const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
@@ -698,7 +727,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
       const p = groundPoint(e)
-      if (p) setGhost({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) })
+      if (p) setGhost(turned({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) }))
     }
     if ((streetTool || placeDef?.line) && chain) {
       const p = groundPoint(e)

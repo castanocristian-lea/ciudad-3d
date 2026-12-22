@@ -227,7 +227,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
-    else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain)
+    else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, places.filter(([, q]) => q.type === 'puerta').map(([, q]) => ({ x: q.x, z: q.z, ry: q.ry, ...sizeOf(q) })))
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else if (p.type === 'castillo') castle(rnd, p, L, id)
@@ -1441,7 +1441,7 @@ function cylCone(L, x, z, y, r, h, color, n = 8) {
 }
 
 // Línea de 2 puntos (o la curva de la calle en p.pts), cortada en tramos de ≤6 m que apoyan en el terreno
-function cityWall(p, L, id, terrain) {
+function cityWall(p, L, id, terrain, gates = []) {
   const v = p.variant || 'medieval'
   let pts = p.pts?.length > 1 ? p.pts : null
   if (!pts) {
@@ -1466,6 +1466,8 @@ function cityWall(p, L, id, terrain) {
       const cx = A.x + (B.x - A.x) * t
       const cz = A.z + (B.z - A.z) * t
       const T = placeFrame({ x: cx, z: cz, ry })
+      // Donde hay una puerta, la muralla se abre (la puerta hace de portal)
+      if (gates.some((G) => inRect({ ...G, w: G.w + 2, d: G.d - 2 }, cx, cz))) continue
       // Apoya en el punto más bajo del tramo y se entierra un poco (en pendiente no queda colgando)
       const g = Math.min(ground(cx, cz), ground(A.x + (B.x - A.x) * (k / n), A.z + (B.z - A.z) * (k / n)), ground(A.x + (B.x - A.x) * ((k + 1) / n), A.z + (B.z - A.z) * ((k + 1) / n)))
       const top = Math.max(ground(cx, cz), g)
@@ -2464,6 +2466,292 @@ function station(rnd, p, L, id) {
 
 // Plaza empedrada estilo Praga: adoquines, columna con estatua dorada, fuente, faroles, bancos, tilos,
 // puestos de mercado y mesitas de café en el borde
+// ---------- Jardines de palacio ----------
+const HEDGE = '#2f5a2e'
+const LAWN = '#5f8f43'
+const GRAVEL = '#e2d6bb'
+const WATERC = '#4f8fa0'
+const FLOWERS = ['#c0392b', '#e67fa6', '#8e5bb5', '#f2c14e', '#f4f1ea']
+
+function gardenKit(p, L) {
+  const T = placeFrame(p)
+  const y = p.y + 0.3
+  const box = (lx, lz, w, d, by, h, color) => L.boxes.push(T.box(lx, lz, w, d, by, h, color))
+  const cyl = (lx, lz, by, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y: by, r, h, color })
+  const topiary = (lx, lz, s = 1) => {
+    cyl(lx, lz, y, 0.55 * s, 0.5 * s, '#b5653d')
+    const q = T.W(lx, lz)
+    cylCone(L, q.x, q.z, y + 0.5 * s, 0.75 * s, 2.8 * s, HEDGE, 6)
+  }
+  const fountain = (lx, lz, r) => {
+    cyl(lx, lz, y, r, 0.6, '#d8d2c4')
+    cyl(lx, lz, y + 0.1, r - 0.4, 0.55, WATERC)
+    cyl(lx, lz, y, 0.8, 1.6, '#e2dccd')
+    cyl(lx, lz, y + 1.6, r * 0.3, 0.3, '#d8d2c4')
+    cyl(lx, lz, y + 1.6, 0.22, Math.min(6, 1.5 + r * 0.5), '#e8f4f8')
+  }
+  const statue = (lx, lz) => {
+    box(lx, lz, 1, 1, y, 1.5, '#d8d2c4')
+    box(lx, lz, 0.5, 0.5, y + 1.5, 1.7, '#ece7da')
+  }
+  const tree = (lx, lz, kind, s = 1, color) => L.trees.push({ ...T.W(lx, lz), y, s, kind, color: color || '#4f7f38' })
+  const hedgeRect = (lx, lz, w, d, t, h, gap = 0) => {
+    for (const sd of [-1, 1]) {
+      if (gap) {
+        const seg = (w - gap) / 2
+        for (const s2 of [-1, 1]) box(lx + s2 * (gap / 2 + seg / 2), lz + (sd * d) / 2, seg, t, y, h, HEDGE)
+      } else box(lx, lz + (sd * d) / 2, w + t, t, y, h, HEDGE)
+      box(lx + (sd * w) / 2, lz, t, d - t, y, h, HEDGE)
+    }
+  }
+  return { T, y, box, cyl, topiary, fountain, statue, tree, hedgeRect }
+}
+
+const GARDENS = {
+  // Parterres simétricos de boj con flores, gran fuente, estatuas, conos recortados y bosquetes
+  jardinFrances(rnd, p, L) {
+    const K = gardenKit(p, L)
+    const { box, y } = K
+    const W = p.w
+    const D = p.d
+    box(0, 0, W, D, p.y - 0.6, 0.9, GRAVEL)
+    K.hedgeRect(0, 0, W - 1.2, D - 1.2, 1.2, 2.2, 10)
+    const m = Math.min(12, W * 0.14)
+    for (const sd of [-1, 1]) for (let z = -D / 2 + 5; z <= D / 2 - 5; z += 7) K.tree(sd * (W / 2 - m / 2 - 0.6), z, 'redondo', 1.1)
+    const IW = W - 2 * m - 2
+    const ID = D - 4
+    const pathW = Math.max(4, Math.min(8, IW * 0.08))
+    const qw = IW / 2 - pathW
+    const qd = ID / 2 - pathW
+    if (qw > 4 && qd > 4) {
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const qx = sx * (pathW / 2 + qw / 2 + pathW / 2)
+        const qz = sz * (pathW / 2 + qd / 2 + pathW / 2)
+        box(qx, qz, qw, qd, y, 0.12, LAWN)
+        K.hedgeRect(qx, qz, qw - 0.5, qd - 0.5, 0.5, 0.65)
+        // Bordados: anillos de boj y franjas de flores
+        for (let r = 0; r < 3; r++) {
+          const iw = qw - 3 - r * 3.2
+          const id = qd - 3 - r * 3.2
+          if (iw < 3 || id < 3) break
+          if (r % 2) K.hedgeRect(qx, qz, iw, id, 0.4, 0.55)
+          else for (const sd of [-1, 1]) {
+            box(qx, qz + (sd * id) / 2, iw, 0.9, y, 0.38, FLOWERS[(r + (sx > 0) + (sz > 0)) % FLOWERS.length])
+            box(qx + (sd * iw) / 2, qz, 0.9, id - 0.9, y, 0.38, FLOWERS[(r + 2 + (sx > 0)) % FLOWERS.length])
+          }
+        }
+        const cr = Math.min(qw, qd) * 0.16
+        K.cyl(qx, qz, y, cr + 0.4, 0.6, HEDGE)
+        K.cyl(qx, qz, y, cr, 0.66, FLOWERS[(sx > 0) * 2 + (sz > 0)])
+        K.topiary(qx, qz, 0.9)
+        for (const cx of [-1, 1]) for (const cz of [-1, 1]) K.topiary(qx + (cx * qw) / 2, qz + (cz * qd) / 2, 0.8)
+      }
+    }
+    // Fuente central, estatuas alrededor y avenida de conos
+    const fr = Math.max(3, Math.min(10, Math.min(IW, ID) * 0.09))
+    K.fountain(0, 0, fr)
+    for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) K.statue(sx * (fr + 2.5), sz * (fr + 2.5))
+    for (let z = fr + 6; z < ID / 2; z += 8) for (const sd of [-1, 1]) for (const sz of [-1, 1]) K.topiary(sd * (pathW / 2 + 0.6), sz * z, 1)
+  },
+
+  // Paisaje: pradera ondulada, lago irregular, templete redondo, sendero sinuoso y grupos de árboles
+  jardinIngles(rnd, p, L) {
+    const K = gardenKit(p, L)
+    const { box, cyl, y } = K
+    const W = p.w
+    const D = p.d
+    box(0, 0, W, D, p.y - 0.6, 0.9, '#5f9a4a')
+    const R = Math.min(W, D)
+    const lake = []
+    const lx0 = W * 0.12
+    const lz0 = -D * 0.06
+    for (let k = 0; k < 6; k++) {
+      const c = { x: lx0 + range(rnd, -0.12, 0.12) * W, z: lz0 + range(rnd, -0.1, 0.1) * D, r: R * range(rnd, 0.07, 0.12) }
+      lake.push(c)
+      cyl(c.x, c.z, y - 0.05, c.r + 1.2, 0.08, '#c9bb8f')
+    }
+    for (const c of lake) cyl(c.x, c.z, y - 0.02, c.r, 0.09, WATERC)
+    const inLake = (x, z, pad = 3) => lake.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + pad)
+    // Sendero en lazo que ondula
+    const N = Math.max(24, Math.round((W + D) / 3))
+    const pt = (t) => {
+      const a = t * Math.PI * 2
+      const k = 1 + 0.07 * Math.sin(3 * a + 1)
+      return { x: Math.cos(a) * W * 0.42 * k, z: Math.sin(a) * D * 0.42 * k }
+    }
+    for (let i = 0; i < N; i++) {
+      const A = pt(i / N)
+      const B = pt((i + 1) / N)
+      const l = Math.hypot(B.x - A.x, B.z - A.z)
+      L.boxes.push({ ...K.T.box((A.x + B.x) / 2, (A.z + B.z) / 2, 2.4, l + 0.4, y, 0.05, '#d8c9a3'), ry: p.ry + Math.atan2(B.x - A.x, B.z - A.z) })
+    }
+    // Templete de columnas con cúpula a orillas del lago
+    const tx = lx0 - R * 0.24
+    const tz = lz0 + D * 0.12
+    cyl(tx, tz, y, 4.2, 0.8, '#d8d2c4')
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2
+      cyl(tx + Math.cos(a) * 3.3, tz + Math.sin(a) * 3.3, y + 0.8, 0.28, 4.6, '#f1ede3')
+    }
+    cyl(tx, tz, y + 5.4, 3.9, 0.6, '#ece7da')
+    for (let k = 0; k < 6; k++) cyl(tx, tz, y + 6 + k * 0.45, 3.7 * Math.sqrt(1 - (k / 6) ** 2), 0.46, '#e8e2d2')
+    // Grupos de árboles (sauces junto al agua)
+    const kinds = ['redondo', 'abedul', 'copa', 'conifera', 'arce', 'redondo']
+    const groups = Math.max(5, Math.round((W * D) / 900))
+    for (let g = 0; g < groups; g++) {
+      const gx = range(rnd, -0.44, 0.44) * W
+      const gz = range(rnd, -0.44, 0.44) * D
+      if (inLake(gx, gz, 6) || Math.hypot(gx - tx, gz - tz) < 10) continue
+      const kind = pick(rnd, kinds)
+      const n = 3 + Math.floor(rnd() * 5)
+      for (let k = 0; k < n; k++) {
+        const x = gx + range(rnd, -7, 7)
+        const z = gz + range(rnd, -7, 7)
+        if (Math.abs(x) < W / 2 - 2 && Math.abs(z) < D / 2 - 2 && !inLake(x, z)) K.tree(x, z, kind, range(rnd, 0.9, 1.4))
+      }
+    }
+    for (const c of lake.slice(0, 3)) K.tree(c.x + c.r + 2.5, c.z, 'sauce', 1.2)
+    // Puente de madera sobre la punta del lago y bancos
+    box(lx0, lz0, 3, R * 0.34, y + 0.2, 0.25, '#8a6a4a')
+    for (let k = 0; k < 6; k++) {
+      const q = pt(k / 6 + 0.04)
+      box(q.x * 0.93, q.z * 0.93, 1.8, 0.6, y, 0.5, '#7a5a3a')
+    }
+  },
+
+  // Terrazas con muros y balaustradas, escalinata central, cipreses, fuentes y macetones con limoneros
+  jardinItaliano(rnd, p, L) {
+    const K = gardenKit(p, L)
+    const { box, cyl } = K
+    const W = p.w
+    const D = p.d
+    const n = D > 60 ? 3 : 2
+    const td = D / n
+    for (let k = 0; k < n; k++) {
+      const h = k * 1.8
+      const zc = -D / 2 + td * (k + 0.5)
+      const yt = p.y + 0.3 + h
+      box(0, zc, W, td, p.y - 0.6, 0.9 + h, '#d9cdb0')
+      // Balaustrada al frente de las terrazas altas (con hueco para la escalinata)
+      if (k > 0) {
+        const fz = zc - td / 2 + 0.3
+        for (let x = -W / 2 + 0.6; x < W / 2; x += 0.55) if (Math.abs(x) > 4) box(x, fz, 0.22, 0.22, yt, 0.8, '#ece7da')
+        for (const sd of [-1, 1]) box(sd * (W / 4 + 2), fz, W / 2 - 4, 0.4, yt + 0.8, 0.15, '#e2dccd')
+        for (let s = 0; s < 6; s++) box(0, fz - 0.6 - s * 0.55, 7, 0.6, yt - 1.8 + s * 0.3 - 0.1, 0.32, '#cfc5ae')
+      }
+      // Dos canteros con borde de boj y una fuente por terraza
+      const yk = { ...p, y: p.y + h }
+      const Kk = gardenKit(yk, L)
+      for (const sd of [-1, 1]) {
+        const cw = W / 2 - 10
+        const cd = td - 10
+        if (cw > 3 && cd > 3) {
+          Kk.box(sd * (W / 4 + 2), zc, cw, cd, yt, 0.12, LAWN)
+          Kk.hedgeRect(sd * (W / 4 + 2), zc, cw, cd, 0.5, 0.7)
+          Kk.cyl(sd * (W / 4 + 2), zc, yt, Math.min(cw, cd) * 0.18, 0.5, FLOWERS[(k + (sd > 0)) % FLOWERS.length])
+        }
+        // Cipreses en fila sobre los costados
+        for (let z = zc - td / 2 + 3; z < zc + td / 2 - 1; z += 4.5) Kk.tree(sd * (W / 2 - 2), z, 'cipres', 1)
+        // Macetones de terracota con limoneros
+        for (const oz of [-1, 1]) {
+          const q = [sd * 5, zc + (oz * td) / 3]
+          Kk.cyl(q[0], q[1], yt, 0.8, 0.9, '#b5653d')
+          Kk.tree(q[0], q[1], 'olivo', 0.5, '#5d8a3a')
+        }
+      }
+      if (td > 14) Kk.fountain(0, zc + 2, Math.min(5, td * 0.16))
+    }
+    // Pérgola en lo más alto
+    const zt = D / 2 - 3
+    const yt = p.y + 0.3 + (n - 1) * 1.8
+    for (let x = -W / 2 + 6; x <= W / 2 - 6; x += 4) {
+      cyl(x, zt - 1.5, yt, 0.3, 3, '#f1ede3')
+      cyl(x, zt + 1.5, yt, 0.3, 3, '#f1ede3')
+      box(x, zt, 0.25, 3.8, yt + 3, 0.25, '#8a6a4a')
+    }
+    for (const sd of [-1, 1]) box(0, zt + sd * 1.5, W - 11, 0.3, yt + 3.1, 0.3, '#8a6a4a')
+    box(0, zt, W - 11, 3.2, yt + 3.4, 0.3, '#6e9a3e')
+  },
+
+  // Laberinto de ligustro (camino garantizado al centro) con fuente en el medio
+  laberinto(rnd, p, L) {
+    const K = gardenKit(p, L)
+    const { box, y } = K
+    const W = p.w
+    const D = p.d
+    box(0, 0, W, D, p.y - 0.6, 0.9, GRAVEL)
+    const cell = 3.4
+    const nx = Math.max(5, Math.min(31, Math.floor((W - 6) / cell)))
+    const nz = Math.max(5, Math.min(31, Math.floor((D - 6) / cell)))
+    const ox = (-nx * cell) / 2
+    const oz = (-nz * cell) / 2
+    // Paredes: right[i][j] entre (i,j) y (i+1,j); down[i][j] entre (i,j) y (i,j+1)
+    const right = Array.from({ length: nx }, () => new Uint8Array(nz).fill(1))
+    const down = Array.from({ length: nx }, () => new Uint8Array(nz).fill(1))
+    const seen = Array.from({ length: nx }, () => new Uint8Array(nz))
+    const stack = [[0, 0]]
+    seen[0][0] = 1
+    while (stack.length) {
+      const [i, j] = stack[stack.length - 1]
+      const nb = [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]].filter(([a, b]) => a >= 0 && b >= 0 && a < nx && b < nz && !seen[a][b])
+      if (!nb.length) {
+        stack.pop()
+        continue
+      }
+      const [a, b] = nb[Math.floor(rnd() * nb.length)]
+      if (a > i) right[i][j] = 0
+      else if (a < i) right[a][b] = 0
+      else if (b > j) down[i][j] = 0
+      else down[a][b] = 0
+      seen[a][b] = 1
+      stack.push([a, b])
+    }
+    // Plaza en el centro (2×2 celdas abiertas)
+    const ci = Math.floor(nx / 2) - 1
+    const cj = Math.floor(nz / 2) - 1
+    right[ci][cj] = right[ci][cj + 1] = down[ci][cj] = down[ci + 1][cj] = 0
+    const H = 2.3
+    const T = 0.9
+    // Paredes internas verticales unidas por tramos
+    for (let i = 0; i < nx - 1; i++) {
+      let j = 0
+      while (j < nz) {
+        if (!right[i][j]) {
+          j++
+          continue
+        }
+        let e = j
+        while (e + 1 < nz && right[i][e + 1]) e++
+        box(ox + (i + 1) * cell, oz + ((j + e + 1) / 2) * cell, T, (e - j + 1) * cell + T, y, H, HEDGE)
+        j = e + 1
+      }
+    }
+    for (let j = 0; j < nz - 1; j++) {
+      let i = 0
+      while (i < nx) {
+        if (!down[i][j]) {
+          i++
+          continue
+        }
+        let e = i
+        while (e + 1 < nx && down[e + 1][j]) e++
+        box(ox + ((i + e + 1) / 2) * cell, oz + (j + 1) * cell, (e - i + 1) * cell + T, T, y, H, HEDGE)
+        i = e + 1
+      }
+    }
+    // Borde exterior con entrada al frente (celda 0,0 → abajo a la izquierda) y salida atrás
+    const bw = nx * cell
+    const bd = nz * cell
+    box(ox + cell / 2 + bw / 2, oz, bw - cell + T, T, y, H, HEDGE)
+    box(ox + bw / 2 - cell / 2, oz + bd, bw - cell + T, T, y, H, HEDGE)
+    box(ox, 0, T, bd + T, y, H, HEDGE)
+    box(ox + bw, 0, T, bd + T, y, H, HEDGE)
+    K.fountain(ox + (ci + 1) * cell, oz + (cj + 1) * cell, 2.2)
+    // Conos en las esquinas y bancos en la entrada
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) K.topiary(sx * (bw / 2 + 1.8), sz * (bd / 2 + 1.8), 1.1)
+  },
+}
+
 function pragueSquare(rnd, p, L) {
   const T = placeFrame(p)
   const y = p.y + 0.3
@@ -2521,8 +2809,8 @@ function pragueSquare(rnd, p, L) {
 function freePark(rnd, p, L, id) {
   const T = placeFrame(p)
   const y = p.y + 0.3
-  if (p.variant === 'praga') {
-    pragueSquare(rnd, p, L)
+  if (p.variant === 'praga' || GARDENS[p.variant]) {
+    ;(GARDENS[p.variant] || pragueSquare)(rnd, p, L)
     L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
     if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 20 })
     return
@@ -3710,7 +3998,7 @@ const GENERATORS = {
   },
 
   parque(rnd, F, L, block) {
-    if (block?.variant === 'praga') {
+    if (block?.variant === 'praga' || GARDENS[block?.variant]) {
       // La manzana entera como plaza empedrada: marco rectangular a partir de las esquinas
       const c = F.P(0.5, 0.5)
       const a = F.P(0, 0.5)
@@ -3719,7 +4007,7 @@ const GENERATORS = {
       const d = len(F.P(0.5, 0), F.P(0.5, 1))
       const ux = (b.x - a.x) / (w || 1)
       const uz = (b.z - a.z) / (w || 1)
-      pragueSquare(rnd, { x: c.x, z: c.z, y: F.y - 0.3, w, d, ry: Math.atan2(-uz, ux) }, L)
+      ;(GARDENS[block.variant] || pragueSquare)(rnd, { x: c.x, z: c.z, y: F.y - 0.3, w, d, ry: Math.atan2(-uz, ux) }, L)
       return
     }
     // Senderos en cruz

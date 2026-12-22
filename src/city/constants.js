@@ -146,6 +146,10 @@ export const VARIANTS = {
   parque: [
     { id: 'verde', label: '🌳 Plaza verde' },
     { id: 'praga', label: '🏰 Plaza empedrada (Praga)' },
+    { id: 'jardinFrances', label: '⚜️ Jardín de palacio a la francesa (parterres y fuente)' },
+    { id: 'jardinIngles', label: '🦢 Jardín inglés (lago, templete y sendero)' },
+    { id: 'jardinItaliano', label: '🏛️ Jardín italiano en terrazas (cipreses y escalinata)' },
+    { id: 'laberinto', label: '🌀 Laberinto de ligustro' },
   ],
   obelisco: [
     { id: 'buenosaires', label: 'Obelisco de Buenos Aires', w: 30, d: 30, h: 68 },
@@ -392,7 +396,7 @@ export const TOOLS = [
   placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),
   placeTool('torre', 'Austrohúngara: torre gótica como la de la Pólvora · 80: torre de TV · 2026: mirador de vidrio'),
-  placeTool('puerta', 'Hacé clic sobre una calle: la puerta la cruza y los autos pasan por debajo'),
+  placeTool('puerta', 'Sobre una calle la cruza (los autos pasan por debajo); junto a una muralla se mete en ella y le abre paso; si no, queda donde hagas clic. G gira'),
   placeTool('estatua', 'Austrohúngara: estatua ecuestre · 80: escultura de hormigón · 2026: escultura de acero'),
   placeTool('fuente', 'Elegí la época y hacé clic en una plaza o una manzana'),
   placeTool('muralla', 'Clic donde empieza y clic donde termina (Shift sigue desde ahí). Sigue el terreno: sirve para rodear un pueblo o un castillo'),
@@ -432,7 +436,7 @@ export const GROUPS = [
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías y carriles exclusivos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril', 'aeropuerto'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras y cruces', tools: ['senal', 'semaforo', 'luminaria', 'barrera', 'baranda', 'pasoNivel', 'bajoNivel', 'elevado', 'pasoBajo'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas, fuentes, castillos, palacios y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo', 'muralla'] },
-  { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas (también empedradas), bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
+  { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, jardines de palacio, bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
   { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres y borrar', tools: ['cambiar', 'nombrar', 'borrar', 'borrarZona'] },

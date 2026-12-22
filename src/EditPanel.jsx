@@ -96,6 +96,18 @@ export default function EditPanel({ doc, sel, apply }) {
             />
           </>
         )}
+        {!PLACES[q.type]?.line && !PLACES[q.type]?.free && (
+          <>
+            <div className={label}>Girar</div>
+            <div className="mb-1 flex gap-1.5">
+              {[[-45, '⟲ 45°'], [45, '⟳ 45°'], [90, '⟳ 90°'], [180, '↻ 180°']].map(([g, t]) => (
+                <button key={g} onClick={() => apply((d) => updatePlace(d, sel.id, { ry: (q.ry || 0) + (g * Math.PI) / 180 }))} className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">
+                  {t}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {ERA_PLACES.includes(q.type) && (
           <>
             <div className={label}>Época</div>
