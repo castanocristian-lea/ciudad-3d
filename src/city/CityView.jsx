@@ -19,7 +19,8 @@ export function Instanced({ items, geometry, material, map, castShadow = true, r
     items.forEach((item, i) => {
       const t = map(item)
       o.position.set(t.x, t.y ?? 0, t.z)
-      o.rotation.set(0, t.ry ?? 0, 0)
+      o.rotation.order = 'YXZ'
+      o.rotation.set(t.rx ?? 0, t.ry ?? 0, 0)
       o.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1)
       o.updateMatrix()
       mesh.setMatrixAt(i, o.matrix)
@@ -86,8 +87,8 @@ export function Trees({ trees }) {
 }
 const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y })
 const headMap = (l) => ({ x: l.x, z: l.z, y: l.y })
-const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, color: c.color })
-const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry })
+const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx, color: c.color })
+const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx })
 
 // Autos con forma: carrocería (color de cada auto) + vidrios, ruedas y luces
 function Cars({ cars }) {

@@ -776,7 +776,9 @@ function addCars(L, doc, prints = []) {
       const ry = Math.atan2(tx, tz) + (side < 0 ? Math.PI : 0)
       if (prints.some((f) => inRect(f, x, z))) continue
       const k = rnd()
-      L.cars.push({ x, y, z, ry, color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van' })
+      // Inclinado como la calle (puentes, rampas): la nariz sube o baja según hacia dónde mira
+      const slope = ((b.y - a.y) / l) * (side < 0 ? -1 : 1)
+      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van' })
     }
   }
 }

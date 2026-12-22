@@ -4,6 +4,9 @@ import * as THREE from 'three'
 import { heightAt } from './city/model'
 
 const held = new Set()
+// Velocidad de navegación compartida (la cambia la persona en la guía o con [ y ])
+export const NAV = { speed: Number(localStorage.getItem('ciudad3d.velocidad')) || 1 }
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
 const typing = (e) => ['INPUT', 'TEXTAREA'].includes(e.target?.tagName)
 const NAV_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract'])
 
@@ -62,17 +65,17 @@ export function Navigation({ terrain, walking, onWalk }) {
     if (held.has('KeyD')) mv.add(right)
     if (held.has('KeyA')) mv.sub(right)
     if (mv.lengthSq()) {
-      mv.normalize().multiplyScalar(dist * 0.9 * k)
+      mv.normalize().multiplyScalar(dist * 0.9 * k * NAV.speed)
       t.add(mv)
       changed = true
     }
     // Girar e inclinar
-    if (held.has('KeyQ')) (sph.theta += 1.4 * k), (changed = true)
-    if (held.has('KeyE')) (sph.theta -= 1.4 * k), (changed = true)
-    if (held.has('KeyR')) (sph.phi = Math.max(0.08, sph.phi - 0.9 * k)), (changed = true)
-    if (held.has('KeyF')) (sph.phi = Math.min(Math.PI / 2.1, sph.phi + 0.9 * k)), (changed = true)
-    if (held.has('Equal') || held.has('NumpadAdd')) (sph.radius = Math.max(15, sph.radius * (1 - 1.6 * k))), (changed = true)
-    if (held.has('Minus') || held.has('NumpadSubtract')) (sph.radius = Math.min(5000, sph.radius * (1 + 1.6 * k))), (changed = true)
+    if (held.has('KeyQ')) (sph.theta += 1.4 * k * NAV.speed), (changed = true)
+    if (held.has('KeyE')) (sph.theta -= 1.4 * k * NAV.speed), (changed = true)
+    if (held.has('KeyR')) (sph.phi = Math.max(0.08, sph.phi - 0.9 * k * NAV.speed)), (changed = true)
+    if (held.has('KeyF')) (sph.phi = Math.min(Math.PI / 2.1, sph.phi + 0.9 * k * NAV.speed)), (changed = true)
+    if (held.has('Equal') || held.has('NumpadAdd')) (sph.radius = Math.max(15, sph.radius * (1 - 1.6 * k * NAV.speed))), (changed = true)
+    if (held.has('Minus') || held.has('NumpadSubtract')) (sph.radius = Math.min(5000, sph.radius * (1 + 1.6 * k * NAV.speed))), (changed = true)
     // Volver al norte (brújula)
     if (north.current) {
       let d = -sph.theta
@@ -129,7 +132,7 @@ const HELP = [
   ['Calles', 'Shift sigue la calle desde la última esquina · doble clic o Esc termina'],
   ['Deshacer / rehacer', '⌘Z · ⌘⇧Z'],
 ]
-export function Help() {
+export function Help({ speed, onSpeed }) {
   const [open, setOpen] = useState(() => localStorage.getItem('ciudad3d.ayuda') !== 'vista')
   const close = () => {
     setOpen(false)
@@ -149,6 +152,20 @@ export function Help() {
           <div className="mb-2 flex items-center justify-between">
             <div className="text-sm font-semibold">Cómo moverse</div>
             <button onClick={close} className="rounded px-1.5 text-white/60 hover:text-white">✕</button>
+          </div>
+          <div className="mb-3 rounded-xl bg-white/10 p-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="text-white/70">Velocidad para moverse</span>
+              <span className="font-semibold">{speed}×</span>
+            </div>
+            <div className="flex gap-1">
+              {SPEEDS.map((v) => (
+                <button key={v} onClick={() => onSpeed(v)} className={`flex-1 rounded-full py-0.5 text-[11px] ${v === speed ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`}>
+                  {v}×
+                </button>
+              ))}
+            </div>
+            <div className="mt-1 text-[11px] text-white/50">También con las teclas [ (más lento) y ] (más rápido)</div>
           </div>
           <dl className="space-y-1.5 text-xs">
             {HELP.map(([k, v]) => (

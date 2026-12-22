@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { SIDEWALK_H } from './city/constants'
+import { NAV } from './Navigation'
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -118,11 +119,11 @@ export function StreetView({ active, roads, onExit }) {
     if (K.has('KeyS') || K.has('ArrowDown')) mv.sub(fwd)
     if (K.has('KeyD')) mv.add(right)
     if (K.has('KeyA')) mv.sub(right)
-    if (K.has('ArrowLeft') || K.has('KeyQ')) look.current.yaw += 1.6 * k
-    if (K.has('ArrowRight') || K.has('KeyE')) look.current.yaw -= 1.6 * k
+    if (K.has('ArrowLeft') || K.has('KeyQ')) look.current.yaw += 1.6 * k * Math.sqrt(NAV.speed)
+    if (K.has('ArrowRight') || K.has('KeyE')) look.current.yaw -= 1.6 * k * Math.sqrt(NAV.speed)
     const p = camera.position
     if (mv.lengthSq()) {
-      mv.normalize().multiplyScalar((K.has('ShiftLeft') || K.has('ShiftRight') ? 16 : 5.5) * k)
+      mv.normalize().multiplyScalar((K.has('ShiftLeft') || K.has('ShiftRight') ? 16 : 5.5) * k * NAV.speed)
       // Solo calles y veredas: si el paso entra en una manzana, se desliza por el borde
       const ok = (x, z) => {
         const n = nearestOnRoads(segs.current, x, z)

@@ -15,7 +15,7 @@ import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
 import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
-import { Compass, Help, Navigation } from './Navigation'
+import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
 import {
   createCity,
@@ -70,6 +70,30 @@ export default function App() {
   const [found, setFound] = useState([])
   const [fly, setFly] = useState(null)
   const [walking, setWalking] = useState(false)
+  const [speed, setSpeedState] = useState(NAV.speed)
+  const setSpeed = useCallback((v) => {
+    NAV.speed = v
+    localStorage.setItem('ciudad3d.velocidad', String(v))
+    setSpeedState(v)
+    setSpeedToast(Date.now())
+  }, [])
+  const [speedToast, setSpeedToast] = useState(0)
+  useEffect(() => {
+    if (!speedToast) return
+    const t = setTimeout(() => setSpeedToast(0), 1300)
+    return () => clearTimeout(t)
+  }, [speedToast])
+  // [ y ] cambian la velocidad de navegación
+  useEffect(() => {
+    const k = (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
+      const i = SPEEDS.indexOf(NAV.speed)
+      if (e.key === '[') setSpeed(SPEEDS[Math.max(0, (i < 0 ? 3 : i) - 1)])
+      if (e.key === ']') setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, (i < 0 ? 3 : i) + 1)])
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [setSpeed])
   const startWalk = useCallback(() => setWalking(true), [])
   const stopWalk = useCallback(() => setWalking(false), [])
   // La ciudad abierta: { id, doc } juntos para no guardar una en el lugar de otra
@@ -240,12 +264,12 @@ export default function App() {
         <OrbitControls
           makeDefault
           enableDamping
-          keyPanSpeed={25}
-          rotateSpeed={0.6}
-          panSpeed={1.2}
+          keyPanSpeed={25 * speed}
+          rotateSpeed={0.6 * Math.sqrt(speed)}
+          panSpeed={1.2 * speed}
           minPolarAngle={0.05}
           zoomToCursor
-          zoomSpeed={0.7}
+          zoomSpeed={0.7 * Math.sqrt(speed)}
           dampingFactor={0.06}
           screenSpacePanning={false}
           mouseButtons={navigating ? NAV_BUTTONS : TOOL_BUTTONS}
@@ -256,7 +280,12 @@ export default function App() {
       </Canvas>
 
       <Compass />
-      <Help />
+      <Help speed={speed} onSpeed={setSpeed} />
+      {speedToast > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-sm font-semibold text-white shadow-xl backdrop-blur">
+          Velocidad {speed}×
+        </div>
+      )}
       <WalkButton walking={walking} onToggle={() => setWalking((w) => !w)} />
       {doc && (
         <SearchBox
