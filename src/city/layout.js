@@ -2,7 +2,7 @@
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WALL_W, WATER_Y, eraBase } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -228,6 +228,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
+    else if (p.type === 'sendero') footPath(p, L, id, doc.terrain)
     else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, places.filter(([, q]) => q.type === 'puerta').map(([, q]) => ({ x: q.x, z: q.z, ry: q.ry, ...sizeOf(q) })))
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
@@ -1074,7 +1075,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla') return null
+  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
@@ -1471,6 +1472,90 @@ function archOver(L, T, y, span, rise, thick, depth, color) {
     const zm = (z0 + z1) / 2
     const hh = rise * Math.sqrt(Math.max(0, 1 - (zm / (span / 2)) ** 2))
     L.boxes.push(T.box(0, zm, depth, z1 - z0 + 0.02, y + hh, thick, color))
+  }
+}
+
+// ---------- Senderos peatonales (uno por época) ----------
+// Tramos de ≤3 m apoyados en el terreno; cada época con su piso, bordes y algo de equipamiento
+function footPath(p, L, id, terrain) {
+  const v = p.variant || 'austro'
+  const W = PATH_W[v] || 3
+  let pts = p.pts?.length > 1 ? p.pts : null
+  if (!pts) {
+    const T0 = placeFrame(p)
+    pts = [T0.W(0, -(p.d || 2) / 2), T0.W(0, (p.d || 2) / 2)]
+  }
+  const rnd = mulberry32(p.seed || 1)
+  const ground = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terrain, x, z))
+  let run = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 0.05) continue
+    const ry = Math.atan2(B.x - A.x, B.z - A.z)
+    const n = Math.max(1, Math.ceil(len / 3))
+    const sl = len / n
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const cx = A.x + (B.x - A.x) * t
+      const cz = A.z + (B.z - A.z) * t
+      const T = placeFrame({ x: cx, z: cz, ry })
+      const g = ground(cx, cz)
+      const box = (lx, w, y, h, color, d = sl + 0.06, lz = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
+      const at = run + sl * (k + 0.5)
+      const every = (m) => Math.floor((at - sl / 2) / m) !== Math.floor((at + sl / 2) / m)
+      if (v === 'medieval') {
+        box(0, W, g - 0.6, 0.66, '#8a7a5e')
+        for (let s = 0; s < 3; s++) box(range(rnd, -W * 0.3, W * 0.3), range(rnd, 0.6, 1.1), g + 0.05, 0.06, pick(rnd, ['#9a948a', '#8d877c', '#a39d90']), range(rnd, 0.6, 1.1), range(rnd, -sl / 3, sl / 3))
+        for (const sd of [-1, 1]) if (rnd() < 0.7) box(sd * (W / 2 + 0.2), 0.45, g - 0.1, 0.35, '#7d776b', range(rnd, 0.4, 0.8), range(rnd, -sl / 3, sl / 3))
+      } else if (v === 'austro') {
+        L.paved.push({ ...T.box(0, 0, W, sl + 0.06, g - 0.6, 0.68), keep: true })
+        for (const sd of [-1, 1]) box(sd * (W / 2 + 0.15), 0.3, g - 0.6, 0.78, '#7d7f80')
+        if (every(14)) for (const sd of [-1, 1]) {
+          const q = T.W(sd * (W / 2 + 0.6), 0)
+          L.cyls.push({ x: q.x, z: q.z, y: g, r: 0.14, h: 0.9, color: '#2f3b33' })
+          L.cyls.push({ x: q.x, z: q.z, y: g + 0.9, r: 0.18, h: 0.1, color: '#c9a33a' })
+        }
+      } else if (v === 'paris') {
+        box(0, W, g - 0.6, 0.66, '#d8ccb0')
+        for (const sd of [-1, 1]) box(sd * (W / 2 - 0.1), 0.06, g, 0.35, '#2b2f2c')
+        if (every(9)) for (const sd of [-1, 1]) {
+          const q = T.W(sd * (W / 2 + 1.4), 0)
+          L.trees.push({ x: q.x, z: q.z, y: g, s: 1.05, kind: 'redondo', color: '#4f7f38' })
+        }
+        if (every(22)) for (const sd of [-1, 1]) {
+          box(sd * (W / 2 - 0.6), 0.5, g + 0.42, 0.08, '#2f5a2e', 1.8)
+          box(sd * (W / 2 - 0.4), 0.08, g + 0.42, 0.5, '#2f5a2e', 1.8)
+          for (const e of [-0.8, 0.8]) box(sd * (W / 2 - 0.6), 0.5, g, 0.42, '#22262a', 0.08, e)
+        }
+      } else if (v === 'ochenta') {
+        box(0, W, g - 0.6, 0.67, '#b7b2a8')
+        const m = Math.max(1, Math.round(sl / 1.5))
+        for (let j = 0; j < m; j++) box(0, W + 0.02, g + 0.07, 0.01, '#8f8a80', 0.06, -sl / 2 + (j * sl) / m)
+        box(0, 0.05, g + 0.07, 0.01, '#8f8a80')
+      } else if (v === 'noventa') {
+        box(0, W, g - 0.6, 0.67, '#a4553f')
+        for (const sd of [-1, 1]) box(sd * (W / 2 - 0.25), 0.5, g + 0.07, 0.01, '#8d8a85')
+        if (every(6)) box(0, W - 1, g + 0.07, 0.01, '#8d8a85', 0.4)
+      } else if (v === 'dosmil') {
+        // Pasarela de madera sobre pilotes, con tablones y zócalo lateral
+        const m = Math.max(2, Math.round(sl / 0.3))
+        for (let j = 0; j < m; j++) box(0, W, g + 0.42, 0.08, j % 2 ? '#9a7350' : '#8e6948', sl / m - 0.03, -sl / 2 + ((j + 0.5) * sl) / m)
+        for (const sd of [-1, 1]) {
+          box(sd * (W / 2 - 0.1), 0.2, g - 0.6, 1.02, '#6e5338', 0.2)
+          box(sd * (W / 2 + 0.05), 0.08, g + 0.5, 0.15, '#7a5a3a')
+        }
+      } else {
+        // 2026: hormigón claro con franjas de pasto y balizas bajas
+        box(0, W, g - 0.6, 0.67, '#d6d3cc')
+        for (const sd of [-1, 1]) box(sd * (W / 2 + 0.5), 1, g - 0.6, 0.64, '#6e9a3e')
+        if (every(8)) for (const sd of [-1, 1]) box(sd * (W / 2 + 0.5), 0.18, g, 0.8, '#3a3f44', 0.18)
+        if (every(8)) for (const sd of [-1, 1]) box(sd * (W / 2 + 0.5), 0.2, g + 0.8, 0.06, '#fff4d6', 0.2)
+      }
+      L.hits.push({ id, ...T.W(0, 0), y: g, w: W + 1, d: sl, h: 1, ry })
+    }
+    run += len
   }
 }
 
