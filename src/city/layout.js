@@ -234,8 +234,38 @@ export function buildLayout(doc) {
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
+  removeInsideBuildings(L)
   addCars(L, doc, prints)
   return L
+}
+
+// Ningún árbol ni farol adentro de un edificio (los generadores a veces se pisan)
+function removeInsideBuildings(L) {
+  const C = 16
+  const grid = new Map()
+  for (const b of [...L.towers, ...L.shops, ...L.houses]) {
+    if (b.w < 2 || b.d < 2) continue
+    const r = Math.hypot(b.w, b.d) / 2
+    for (let i = Math.floor((b.x - r) / C); i <= Math.floor((b.x + r) / C); i++)
+      for (let j = Math.floor((b.z - r) / C); j <= Math.floor((b.z + r) / C); j++) {
+        const k = i + ',' + j
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(b)
+      }
+  }
+  const inside = (o) => {
+    for (const b of grid.get(Math.floor(o.x / C) + ',' + Math.floor(o.z / C)) || []) {
+      if (o.y < b.y - 1 || o.y > b.y + b.h - 0.5) continue
+      const c = Math.cos(b.ry || 0)
+      const s = Math.sin(b.ry || 0)
+      const dx = o.x - b.x
+      const dz = o.z - b.z
+      if (Math.abs(dx * c - dz * s) < b.w / 2 - 0.3 && Math.abs(dx * s + dz * c) < b.d / 2 - 0.3) return true
+    }
+    return false
+  }
+  L.trees = L.trees.filter((t) => !inside(t))
+  L.lamps = L.lamps.filter((l) => !inside(l))
 }
 
 const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes', 'cyls', 'paved']
@@ -766,8 +796,14 @@ function catenary(L, segs, side, wires, every) {
       const y = sp.a.y + (sp.b.y - sp.a.y) * t
       for (const sd of side) {
         L.boxes.push({ x: x + sp.rx * sd, y, z: z + sp.rz * sd, w: 0.22, d: 0.22, h: 6.6, ry: sp.ry, color: '#4a4f55' })
-        const reach = Math.abs(sd) - Math.min(...wires.map(Math.abs)) + 0.4
-        L.boxes.push({ x: x + sp.rx * (sd - Math.sign(sd) * reach / 2), y: y + 6.3, z: z + sp.rz * (sd - Math.sign(sd) * reach / 2), w: reach, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+        // Poste entre las vías (en el cantero): brazo para los dos lados; poste al costado: brazo hacia adentro
+        if (Math.abs(sd) < Math.min(...wires.map(Math.abs))) {
+          const span = Math.max(...wires.map(Math.abs)) * 2 + 0.4
+          L.boxes.push({ x: x + sp.rx * sd, y: y + 6.3, z: z + sp.rz * sd, w: span, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+        } else {
+          const reach = Math.abs(sd) - Math.min(...wires.map(Math.abs)) + 0.4
+          L.boxes.push({ x: x + sp.rx * (sd - Math.sign(sd) * reach / 2), y: y + 6.3, z: z + sp.rz * (sd - Math.sign(sd) * reach / 2), w: reach, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+        }
       }
       next += every
     }

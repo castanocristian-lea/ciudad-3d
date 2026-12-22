@@ -14,6 +14,10 @@ const PRESETS = {
 const cur = {
   top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#fff1d6'), sunI: 3.6, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.65, env: 0.55, night: 0, lamps: 0,
 }
+const _r = new THREE.Vector3()
+const _u = new THREE.Vector3()
+const _p = new THREE.Vector3()
+const _up = new THREE.Vector3(0, 1, 0)
 const NUMS = ['sunI', 'hemi', 'env', 'night', 'lamps']
 const COLS = ['top', 'mid', 'hor', 'sun']
 
@@ -105,9 +109,16 @@ export default function Environment({ time = 'dia' }) {
       const target = controls?.target || new THREE.Vector3()
       const dist = camera.position.distanceTo(target)
       const size = THREE.MathUtils.clamp(dist * 0.7, 100, 1400)
-      s.target.position.copy(target)
+      // La sombra se mueve de a un texel (si no, los bordes tiemblan cuando se mueve la cámara)
+      const texel = (lastSize.current * 2) / 4096 || 1
+      const snap = (v) => Math.round(v / texel) * texel
+      // Se ajusta en los ejes de la luz (no del mundo)
+      const rt = _r.crossVectors(_up, cur.dir).normalize()
+      const ul = _u.crossVectors(cur.dir, rt).normalize()
+      const sp = _p.copy(rt).multiplyScalar(snap(target.dot(rt))).addScaledVector(ul, snap(target.dot(ul))).addScaledVector(cur.dir, target.dot(cur.dir))
+      s.target.position.copy(sp)
       s.target.updateMatrixWorld()
-      s.position.copy(target).addScaledVector(cur.dir, 2000)
+      s.position.copy(sp).addScaledVector(cur.dir, 2000)
       if (Math.abs(size - lastSize.current) > size * 0.08) {
         const c = s.shadow.camera
         c.left = -size

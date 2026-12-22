@@ -126,6 +126,24 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         diffuseColor.rgb *= mix(0.82, 1.0, smoothstep(0.0, 2.5, vWPos.y - floor(vWPos.y / 400.0) * 400.0 - 0.2));
         float bStreak = side * step(0.3, f.x) * step(f.x, 0.7) * step(f.y, 0.2) * (1.0 - bWin) * step(${minY.toFixed(2)}, vWPos.y);
         diffuseColor.rgb *= 1.0 - bStreak * 0.07;
+        // Material de la pared (solo fuera de las ventanas, y se apaga de lejos para no titilar):
+        // paredes rojizas = ladrillo con juntas; el resto = revoque/hormigón con grano fino
+        vec2 bW = vec2(dot(vWPos.xz, tng), vWPos.y);
+        float bPx = length(fwidth(bW));
+        float bNear = 1.0 - smoothstep(0.04, 0.12, bPx);
+        float bWall2 = side * (1.0 - bWin) * (1.0 - bFrame);
+        vec3 bc0 = diffuseColor.rgb;
+        float isBrick = step(0.42, bc0.r) * step(bc0.g * 1.28, bc0.r) * step(bc0.b * 1.45, bc0.r);
+        vec2 bb = bW / vec2(0.25, 0.085);
+        bb.x += step(1.0, mod(floor(bb.y), 2.0)) * 0.5;
+        vec2 bbf = fract(bb);
+        float bJoint = 1.0 - step(0.06, bbf.x) * step(bbf.x, 0.97) * step(0.12, bbf.y) * step(bbf.y, 0.94);
+        float bBrickV = fract(sin(dot(floor(bb), vec2(12.7, 51.3))) * 7531.1);
+        vec3 brick = bc0 * (0.86 + bBrickV * 0.22);
+        brick = mix(brick, vec3(0.78, 0.76, 0.72), bJoint * 0.75);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(bc0, brick, bNear), isBrick * bWall2);
+        float bPl = fract(sin(dot(floor(bW * 22.0), vec2(31.7, 17.3))) * 4113.9);
+        diffuseColor.rgb *= 1.0 + (1.0 - isBrick) * bWall2 * bNear * (bPl - 0.5) * 0.07;
         diffuseColor.rgb *= 1.0 - bReveal * 0.42;
         diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWinG * 0.95);`,
       )
@@ -221,8 +239,10 @@ function withGround(mat, kind) {
                    diffuseColor.rgb *= 0.88 + an * 0.22;
                    diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;
                    // Grano de piedra, parches de bacheo, fisuras y manchas de aceite
+                   // Grano de piedra solo de cerca (de lejos titilaría): se apaga según el tamaño del píxel
                    float grain = gHash(floor(gq * 18.0));
-                   diffuseColor.rgb *= 0.93 + step(0.82, grain) * 0.16 - step(grain, 0.06) * 0.1;
+                   float gFar = smoothstep(0.02, 0.06, length(fwidth(gq)));
+                   diffuseColor.rgb *= 1.0 + (1.0 - gFar) * (step(0.82, grain) * 0.16 - step(grain, 0.06) * 0.1 - 0.07);
                    vec2 pc = floor(gq / 7.0);
                    vec2 pf = fract(gq / 7.0);
                    float ph = gHash(pc + 3.1);
