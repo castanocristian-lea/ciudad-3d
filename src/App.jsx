@@ -316,7 +316,7 @@ export default function App() {
           mouseButtons={navigating ? NAV_BUTTONS : TOOL_BUTTONS}
           maxPolarAngle={Math.PI / 2.1}
           minDistance={15}
-          maxDistance={5000}
+          maxDistance={9000}
         />
       </Canvas>
 

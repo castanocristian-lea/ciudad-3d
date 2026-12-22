@@ -26,23 +26,27 @@ export function emptyDoc() {
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
-    // Terreno viejo (2400 m, 400 divisiones): se copia al centro del mapa nuevo, más grande
-    const old = doc.terrain
-    const OW = 2400
-    const OS = Math.round(Math.sqrt(old.length)) - 1
-    const oc = OW / OS
-    const t = new Float32Array((SEG + 1) * (SEG + 1))
-    for (let r = 0; r <= SEG; r++) {
-      for (let c = 0; c <= SEG; c++) {
-        const x = -WORLD / 2 + c * CELL
-        const z = -WORLD / 2 + r * CELL
-        if (Math.abs(x) > OW / 2 || Math.abs(z) > OW / 2) continue
-        const oc0 = Math.min(OS, Math.round((x + OW / 2) / oc))
-        const or0 = Math.min(OS, Math.round((z + OW / 2) / oc))
-        t[r * (SEG + 1) + c] = old[or0 * (OS + 1) + oc0]
+    // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
+    const OS = Math.round(Math.sqrt(doc.terrain.length)) - 1
+    const OW = OS === 400 ? 2400 : OS * 10
+    const grow = (old, Arr) => {
+      const t = new Arr((SEG + 1) * (SEG + 1))
+      const oc = OW / OS
+      for (let r = 0; r <= SEG; r++) {
+        for (let c = 0; c <= SEG; c++) {
+          const x = -WORLD / 2 + c * CELL
+          const z = -WORLD / 2 + r * CELL
+          if (Math.abs(x) > OW / 2 || Math.abs(z) > OW / 2) continue
+          const oc0 = Math.min(OS, Math.round((x + OW / 2) / oc))
+          const or0 = Math.min(OS, Math.round((z + OW / 2) / oc))
+          t[r * (SEG + 1) + c] = old[or0 * (OS + 1) + oc0]
+        }
       }
+      return t
     }
-    doc = { ...doc, terrain: t, terrainRev: (doc.terrainRev || 0) + 1 }
+    doc = { ...doc, terrain: grow(doc.terrain, Float32Array), terrainRev: (doc.terrainRev || 0) + 1 }
+    if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
+    else if (doc.waterKind) delete doc.waterKind
   }
   return { ...doc, v: 2 }
 }

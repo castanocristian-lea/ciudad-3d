@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { WORLD } from './constants'
 
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
@@ -29,13 +30,13 @@ function carLightsAtNight(m) {
 }
 
 // Huecos en el terreno y el agua (trincheras de calles bajo nivel): máscara sobre todo el mapa
-export const CUT_N = 2048
+export const CUT_N = 4096
 export const cutUniforms = {
   uCut: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(CUT_N * CUT_N), CUT_N, CUT_N, THREE.RedFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t })() },
   uCutOn: { value: 0 },
 }
 const CUT_GLSL = `uniform sampler2D uCut; uniform float uCutOn;`
-const CUT_TEST = (pos) => `if (uCutOn > 0.5 && texture2D(uCut, ${pos}.xz / 6000.0 + 0.5).r > 0.5) discard;`
+const CUT_TEST = (pos) => `if (uCutOn > 0.5 && texture2D(uCut, ${pos}.xz / ${WORLD.toFixed(1)} + 0.5).r > 0.5) discard;`
 
 // Material con ventanas dibujadas por shader según la posición en el mundo,
 // así no se estiran aunque el edificio sea alto o ancho.
