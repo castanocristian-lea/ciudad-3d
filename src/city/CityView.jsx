@@ -93,6 +93,8 @@ const SPECIES = {
 const hash01 = (t) => Math.abs(Math.sin(t.x * 3.17 + t.z * 7.31) * 9137.5) % 1
 const speciesTrunk = (sp) => (t) => ({ x: t.x, z: t.z, y: t.y, sx: sp.trunk[0] * t.s, sy: sp.trunk[1] * t.s, sz: sp.trunk[0] * t.s })
 const speciesCrown = (sp) => (t) => ({ x: t.x, z: t.z, y: t.y + sp.crown[1] * t.s, sx: sp.crown[2] * t.s, sy: sp.crown[3] * t.s, sz: sp.crown[2] * t.s, ry: t.x, color: sp.crown[4][Math.floor(hash01(t) * sp.crown[4].length)] })
+// Copas de hojas: material con hojas recortadas (y su sombra recortada); las coníferas siguen siendo conos
+const leafMat = () => ({ material: materials.foliage, customDepthMaterial: materials.foliageDepth })
 const SPECIES_MAPS = Object.fromEntries(Object.entries(SPECIES).map(([k, sp]) => [k, [speciesTrunk(sp), speciesCrown(sp)]]))
 function SpeciesTrees({ kind, items }) {
   const sp = SPECIES[kind]
@@ -100,7 +102,7 @@ function SpeciesTrees({ kind, items }) {
   return (
     <>
       <Instanced items={items} geometry={geometries.trunk} material={sp.trunk[2] ? materials.trunkLight : materials.trunk} map={tm} />
-      <Instanced items={items} geometry={geometries[sp.crown[0]]} material={materials.leaves} map={cm} />
+      <Instanced items={items} geometry={geometries[sp.crown[0]]} {...leafMat(sp.crown[0])} map={cm} />
     </>
   )
 }
@@ -124,12 +126,12 @@ export function Trees({ trees }) {
     <>
       <Instanced items={short} geometry={geometries.trunk} material={materials.trunk} map={trunkMap} />
       <Instanced items={g.alamo} geometry={geometries.trunk} material={materials.trunk} map={tallTrunkMap} />
-      <Instanced items={g.copa} geometry={geometries.crown} material={materials.leaves} map={crownMap} />
-      <Instanced items={g.redondo} geometry={geometries.crownRound} material={materials.leaves} map={roundMap} />
-      <Instanced items={g.conifera} geometry={geometries.cone} material={materials.leaves} map={coneLowMap} />
-      <Instanced items={g.alamo} geometry={geometries.crownRound} material={materials.leaves} map={poplarMap} />
+      <Instanced items={g.copa} geometry={geometries.crown} {...leafMat('crown')} map={crownMap} />
+      <Instanced items={g.redondo} geometry={geometries.crownRound} {...leafMat('crownRound')} map={roundMap} />
+      <Instanced items={g.conifera} geometry={geometries.cone} {...leafMat()} map={coneLowMap} />
+      <Instanced items={g.alamo} geometry={geometries.crownRound} {...leafMat('crownRound')} map={poplarMap} />
       <Instanced items={g.palmera} geometry={geometries.trunk} material={materials.trunk} map={palmTrunkMap} />
-      <Instanced items={g.palmera} geometry={geometries.palm} material={materials.leaves} map={palmMap} />
+      <Instanced items={g.palmera} geometry={geometries.palm} material={materials.fronds} customDepthMaterial={materials.frondsDepth} map={palmMap} />
       {Object.keys(SPECIES).map((k) => g[k].length > 0 && <SpeciesTrees key={k} kind={k} items={g[k]} />)}
     </>
   )

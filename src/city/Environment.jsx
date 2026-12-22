@@ -18,7 +18,7 @@ const NUMS = ['sunI', 'hemi', 'env', 'night', 'lamps']
 const COLS = ['top', 'mid', 'hor', 'sun']
 
 // Cielo con degradé (más claro y cálido en el horizonte)
-function Sky() {
+function Sky({ radius = 30000, follow = true }) {
   const mat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -69,11 +69,11 @@ function Sky() {
     mat.uniforms.uSunCol.value.copy(cur.sun)
     mat.uniforms.uNight.value = cur.night
     mat.uniforms.uTime.value += 0.016
-    ref.current?.position.copy(camera.position)
+    if (follow) ref.current?.position.copy(camera.position)
   })
   return (
     <mesh ref={ref} material={mat} renderOrder={-1} frustumCulled={false} raycast={() => null}>
-      <sphereGeometry args={[30000, 32, 16]} />
+      <sphereGeometry args={[radius, 32, 16]} />
     </mesh>
   )
 }
@@ -130,11 +130,15 @@ export default function Environment({ time = 'dia' }) {
       <hemisphereLight ref={hemi} args={['#dcebff', '#6b7a55', 1.0]} />
       <directionalLight ref={sun} castShadow intensity={3.2} shadow-mapSize={[4096, 4096]} shadow-bias={-0.0003} />
       {/* Reflejos suaves en vidrios y agua, sin descargar nada */}
-      <EnvMap resolution={128} frames={1}>
-        <Lightformer form="rect" intensity={1.6} color="#cfe6ff" scale={[60, 20, 1]} position={[0, 30, -40]} />
-        <Lightformer form="rect" intensity={1.2} color="#fff0d8" scale={[60, 20, 1]} position={[40, 20, 30]} rotation-y={-Math.PI / 2} />
-        <Lightformer form="rect" intensity={0.6} color="#8fa7c0" scale={[80, 80, 1]} position={[0, -30, 0]} rotation-x={Math.PI / 2} />
-        <Lightformer form="ring" intensity={3} color="#ffffff" scale={8} position={[30, 60, 20]} />
+      {/* Reflejos = el cielo real (con nubes) + suelo oscuro + brillo del sol; se rehace al cambiar el momento del día */}
+      <EnvMap key={time} resolution={256} frames={90}>
+        <Sky radius={400} follow={false} />
+        <mesh rotation-x={-Math.PI / 2} position-y={-3}>
+          <circleGeometry args={[390, 32]} />
+          <meshBasicMaterial color={night ? '#06080c' : '#3c4038'} />
+        </mesh>
+        <Lightformer form="ring" intensity={night ? 0.2 : 3} color="#ffffff" scale={10} position={[120, 110, 80]} />
+        <Lightformer form="rect" intensity={night ? 0.1 : 0.8} color="#fff0d8" scale={[120, 30, 1]} position={[150, 30, 60]} rotation-y={-Math.PI / 2} />
       </EnvMap>
       {night && <Stars radius={8000} depth={300} count={6000} factor={30} fade speed={0.4} />}
     </>

@@ -237,8 +237,8 @@ function withGround(mat, kind) {
                    vec3 gN = normalize(vGNrm);
                    float gSl = 1.0 - abs(gN.y);
                    float gy = vGPos.y;
-                   float strata = 0.82 + 0.22 * fract(gy * 0.45 + gNoise(gq * 0.03) * 2.0) + gNoise(gq * 0.6) * 0.12;
-                   vec3 rock = mix(vec3(0.42, 0.40, 0.37), vec3(0.55, 0.51, 0.46), gNoise(gq * 0.07)) * strata;
+                   float strata = 0.86 + 0.1 * smoothstep(0.2, 0.8, gNoise(vec2(gy * 0.6, dot(gq, vec2(0.02, 0.013))))) + gNoise(gq * 0.6) * 0.14;
+                   vec3 rock = mix(vec3(0.33, 0.31, 0.29), vec3(0.45, 0.42, 0.38), gNoise(gq * 0.07)) * strata;
                    float rk = smoothstep(0.3, 0.52, gSl + (gNoise(gq * 0.25) - 0.5) * 0.18) * step(1.5, gy);
                    diffuseColor.rgb = mix(diffuseColor.rgb, rock, rk);
                    float sn = smoothstep(50.0, 56.0, gy + (gNoise(gq * 0.04) - 0.5) * 14.0) * (1.0 - smoothstep(0.42, 0.62, gSl));
@@ -279,6 +279,60 @@ function waterMat(opts) {
   return m
 }
 
+// ---------- Follaje con hojas (planos con textura recortada, como en los juegos actuales) ----------
+function canvasTex(size, draw) {
+  if (typeof document === 'undefined') return null
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  draw(c.getContext('2d'), size)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 4
+  return t
+}
+// Racimo de hojas en grises (el color de cada árbol lo tiñe); más tupido en el centro
+const leafTex = canvasTex(256, (g, S) => {
+  let s = 7
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  for (let i = 0; i < 260; i++) {
+    const a = r() * Math.PI * 2
+    const d = Math.sqrt(r()) * S * 0.46
+    const x = S / 2 + Math.cos(a) * d
+    const y = S / 2 + Math.sin(a) * d
+    const v = 205 + Math.floor(r() * 50)
+    g.fillStyle = `rgb(${v},${v},${v})`
+    g.save()
+    g.translate(x, y)
+    g.rotate(r() * Math.PI * 2)
+    g.beginPath()
+    g.ellipse(0, 0, S * 0.045, S * 0.02, 0, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = `rgb(${v * 0.7},${v * 0.7},${v * 0.7})`
+    g.fillRect(-S * 0.04, -0.6, S * 0.08, 1.2)
+    g.restore()
+  }
+})
+// Hoja de palmera: nervio central con folíolos a los costados
+const frondTex = canvasTex(256, (g, S) => {
+  g.strokeStyle = 'rgb(150,150,150)'
+  g.lineWidth = 3
+  g.beginPath()
+  g.moveTo(4, S / 2)
+  g.lineTo(S - 4, S / 2)
+  g.stroke()
+  for (let x = 10; x < S - 8; x += 7) {
+    const L = (S * 0.42) * Math.sin((x / S) * Math.PI) + 6
+    for (const sd of [-1, 1]) {
+      const v = 160 + ((x * 13) % 80)
+      g.strokeStyle = `rgb(${v},${v},${v})`
+      g.lineWidth = 3.2
+      g.beginPath()
+      g.moveTo(x, S / 2)
+      g.lineTo(x + L * 0.35, S / 2 + sd * L)
+      g.stroke()
+    }
+  }
+})
 export const materials = {
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
@@ -307,12 +361,16 @@ export const materials = {
   // Pintura de auto: base metalizada + barniz brillante que refleja el cielo
   carBody: new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.7 }),
   // Vidrios: oscuros y muy lisos, reflejan el cielo y la ciudad
-  carGlass: new THREE.MeshPhysicalMaterial({ color: '#141b22', roughness: 0.04, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.8 }),
+  carGlass: new THREE.MeshPhysicalMaterial({ color: '#2c3a46', roughness: 0.03, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.4 }),
   carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
   trunkLight: new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.9 }),
   leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),
+  foliage: new THREE.MeshStandardMaterial({ roughness: 0.8, vertexColors: true, map: leafTex, alphaTest: 0.45, side: THREE.DoubleSide }),
+  foliageDepth: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: 0.45 }),
+  fronds: new THREE.MeshStandardMaterial({ roughness: 0.75, vertexColors: true, map: frondTex, alphaTest: 0.4, side: THREE.DoubleSide }),
+  frondsDepth: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: frondTex, alphaTest: 0.4 }),
   water: new THREE.MeshStandardMaterial({ color: '#4f8fbf', roughness: 0.1, metalness: 0.2 }),
   stone: new THREE.MeshStandardMaterial({ color: '#cfc8ba', roughness: 0.9 }),
 }
@@ -357,6 +415,123 @@ function clump(n, seed) {
   const g = mergeGeometries(parts)
   g.scale(1 / 1.2, 1 / 1.2, 1 / 1.2)
   return shaded(g)
+}
+
+// Copa de hojas: planos al azar dentro de un elipsoide; normales hacia afuera (luz suave) y más oscuro abajo y adentro
+function foliage(n, seed, { rx = 1, ry = 0.9, y0 = 0, card = 0.85 } = {}) {
+  let s = seed
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  const pos = []
+  const nrm = []
+  const uv = []
+  const col = []
+  const q = new THREE.Quaternion()
+  const e = new THREE.Euler()
+  for (let i = 0; i < n; i++) {
+    const u = r() * 2 - 1
+    const th = r() * Math.PI * 2
+    const rr = Math.cbrt(0.25 + r() * 0.75)
+    const c = new THREE.Vector3(Math.sqrt(1 - u * u) * Math.cos(th) * rx * rr, y0 + u * ry * rr, Math.sqrt(1 - u * u) * Math.sin(th) * rx * rr)
+    q.setFromEuler(e.set(r() * Math.PI, r() * Math.PI, r() * Math.PI))
+    const sz = card * (0.75 + r() * 0.5)
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
+    const out = c.clone().sub(new THREE.Vector3(0, y0, 0)).normalize()
+    for (const [a, b] of corners) {
+      const v = new THREE.Vector3(a * sz * 0.5, b * sz * 0.5, 0).applyQuaternion(q).add(c)
+      pos.push(v.x, v.y, v.z)
+      const nn = v.clone().sub(new THREE.Vector3(0, y0 - ry * 0.3, 0)).normalize().lerp(out, 0.3).normalize()
+      nrm.push(nn.x, nn.y, nn.z)
+      uv.push((a + 1) / 2, (b + 1) / 2)
+      const sh = 0.72 + 0.4 * Math.min(1, Math.max(0, (v.y - y0 + ry) / (2 * ry))) * (0.6 + 0.4 * rr)
+      col.push(sh, sh, sh)
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  return g
+}
+// Conífera de ramas: planos en pisos que se angostan hacia la punta (base en y = 0, punta en y = 1)
+function coneFoliage(n, seed) {
+  let s = seed
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
+  const pos = []
+  const nrm = []
+  const uv = []
+  const col = []
+  for (let i = 0; i < n; i++) {
+    const y = Math.pow(r(), 0.8) * 0.92
+    const a = r() * Math.PI * 2
+    const rad = (1 - y) * (0.35 + 0.65 * Math.sqrt(r()))
+    const cx = Math.cos(a) * rad
+    const cz = Math.sin(a) * rad
+    // Rama: plano casi horizontal que cae un poco hacia afuera
+    const L = 0.45 * (1 - y) + 0.12
+    const W = 0.18 + 0.1 * (1 - y)
+    const dx = Math.cos(a)
+    const dz = Math.sin(a)
+    const quad = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]
+    for (const [u, v] of quad) {
+      const t = (u + 1) / 2
+      const px = cx + dx * (t - 0.5) * L * 2 - dz * v * W * 4 * (1 - y + 0.2)
+      const pz = cz + dz * (t - 0.5) * L * 2 + dx * v * W * 4 * (1 - y + 0.2)
+      const py = y + 0.06 - t * 0.12
+      pos.push(px, py, pz)
+      const nn = new THREE.Vector3(dx * 0.6, 0.8, dz * 0.6).normalize()
+      nrm.push(nn.x, nn.y, nn.z)
+      uv.push(t, (v + 1) / 2)
+      const sh = 0.7 + 0.4 * Math.min(1, rad / Math.max(0.05, 1 - y)) * (0.6 + 0.4 * y)
+      col.push(sh, sh, sh)
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  return g
+}
+
+// Palmera: hojas largas que salen del centro y caen en arco
+function palmFronds(n = 9) {
+  const pos = []
+  const nrm = []
+  const uv = []
+  const col = []
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (i % 2) * 0.2
+    const ca = Math.cos(a)
+    const sa = Math.sin(a)
+    const seg = 5
+    const W = 0.45
+    const pt = (t) => {
+      const d = t * 1.25
+      const y = 0.25 + Math.sin(t * Math.PI * 0.8) * 0.35 - t * t * 0.55 - (i % 3) * 0.05
+      return [ca * d, y, sa * d]
+    }
+    for (let k = 0; k < seg; k++) {
+      const t0 = k / seg
+      const t1 = (k + 1) / seg
+      const p0 = pt(t0)
+      const p1 = pt(t1)
+      const quad = [[p0, -1, t0], [p1, -1, t1], [p1, 1, t1], [p0, -1, t0], [p1, 1, t1], [p0, 1, t0]]
+      for (const [p, sd, t] of quad) {
+        pos.push(p[0] - sa * sd * W, p[1], p[2] + ca * sd * W)
+        nrm.push(ca * 0.3, 0.95, sa * 0.3)
+        uv.push(t, (sd + 1) / 2)
+        const sh = 0.75 + 0.25 * (1 - t)
+        col.push(sh, sh, sh)
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  return g
 }
 
 // Conífera de tres pisos
@@ -618,8 +793,9 @@ export const geometries = {
   sphere: new THREE.SphereGeometry(1, 12, 8),
   roof: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0),
   trunk: new THREE.CylinderGeometry(0.18, 0.25, 1, 6).translate(0, 0.5, 0),
-  crown: clump(3, 5),
-  crownRound: clump(5, 11),
-  cone: conifer(),
-  palm: shaded(new THREE.ConeGeometry(1, 0.35, 8, 1).translate(0, 0.17, 0), 0.7, 1.15),
+  crown: foliage(34, 5, { rx: 0.95, ry: 0.8, card: 0.9 }),
+  crownRound: foliage(52, 11, { rx: 1.0, ry: 0.85, card: 0.8 }),
+  cone: coneFoliage(90, 23),
+  coneSolid: conifer(),
+  palm: palmFronds(),
 }
