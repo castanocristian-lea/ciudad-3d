@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
-function Slider({ label, value, min, max, onChange, unit = 'm' }) {
+function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
+  // log: la barra avanza en escala logarítmica (fino en lo chico, rápido en lo grande)
+  const toPos = (v) => (log ? Math.round((1000 * Math.log(v / min)) / Math.log(max / min)) : v)
+  const fromPos = (p) => {
+    if (!log) return p
+    const v = min * Math.pow(max / min, p / 1000)
+    return v < 100 ? Math.round(v) : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 50) * 50
+  }
   return (
     <label className="block text-xs">
       <span className="flex justify-between text-white/70">
@@ -11,7 +18,7 @@ function Slider({ label, value, min, max, onChange, unit = 'm' }) {
           {unit}
         </span>
       </span>
-      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1 w-full accent-sky-400" />
+      <input type="range" min={log ? 0 : min} max={log ? 1000 : max} value={toPos(value)} onChange={(e) => onChange(fromPos(Number(e.target.value)))} className="mt-1 w-full accent-sky-400" />
     </label>
   )
 }
@@ -132,7 +139,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             )}
             <div className="mt-3 space-y-3">
               {tool === 'manzanas' && <Slider label="Tamaño de manzana" value={options.blockSize} min={20} max={90} onChange={set('blockSize')} />}
-              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Pincel" value={options.brushSize} min={10} max={300} onChange={set('brushSize')} />}
+              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Pincel" value={options.brushSize} min={10} max={3000} log onChange={set('brushSize')} />}
               {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
             </div>
             {tool === 'cambiar' && extra}
