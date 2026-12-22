@@ -151,6 +151,8 @@ export function Drive({ car, roads, layout, onExit }) {
   const st = useRef(null)
   const look = useRef(0)
   const view = useRef('adentro')
+  const lookBack = useRef(false)
+  const shell = useRef()
   const segs = useMemo(() => {
     const out = []
     for (const r of roads || []) {
@@ -208,7 +210,9 @@ export function Drive({ car, roads, layout, onExit }) {
     const kd = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
       if (e.key === 'Escape') return onExit()
-      if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'atras' : 'adentro'
+      // C: adentro → atrás cerca → atrás lejos (desde arriba); R: mirar para atrás (otra vez R vuelve)
+      if (e.code === 'KeyC') view.current = { adentro: 'atras', atras: 'lejos', lejos: 'adentro' }[view.current] || 'adentro'
+      if (e.code === 'KeyR' && !e.repeat) lookBack.current = !lookBack.current
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
       // El sonido del navegador se habilita con la primera tecla
       audio = getAudio()
@@ -330,17 +334,25 @@ export function Drive({ car, roads, layout, onExit }) {
       b.updateMatrixWorld()
     }
     if (!look.current || K.size) look.current *= 1 - Math.min(1, k * (K.size ? 3 : 0.4))
+    // Mirando para atrás desde adentro no se ve la carrocería propia
+    if (shell.current) shell.current.visible = !(view.current === 'adentro' && (lookBack.current || CAR_KINDS[car.kind]?.moto))
     if (cabin.current) cabin.current.visible = view.current === 'adentro' && !CAR_KINDS[car.kind]?.moto
     if (view.current === 'adentro') {
       const seat = new THREE.Vector3(...(SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
       camera.position.copy(seat)
       camera.rotation.order = 'YXZ'
-      camera.rotation.set(-s.pitch - 0.04, s.yaw + Math.PI + look.current, 0)
+      camera.rotation.set((lookBack.current ? s.pitch : -s.pitch) - 0.04, s.yaw + Math.PI + look.current + (lookBack.current ? Math.PI : 0), 0)
     } else {
-      const yaw = s.yaw + look.current
-      const want = new THREE.Vector3(s.x - Math.sin(yaw) * 9, s.y + 3.6, s.z - Math.cos(yaw) * 9)
+      const far = view.current === 'lejos'
+      const KD = CAR_KINDS[car.kind] || {}
+      const big = Math.max(1, (KD.L || 4.5) / 4.5)
+      const dist = (far ? 22 : 9) * big
+      const yaw = s.yaw + look.current + (lookBack.current ? Math.PI : 0)
+      const want = new THREE.Vector3(s.x - Math.sin(yaw) * dist, s.y + (far ? 11 : 3.6) * Math.sqrt(big), s.z - Math.cos(yaw) * dist)
       camera.position.lerp(want, Math.min(1, k * 6))
-      camera.lookAt(s.x + fx * 4, s.y + 1.2, s.z + fz * 4)
+      const lx = Math.sin(yaw) * 4
+      const lz = Math.cos(yaw) * 4
+      camera.lookAt(s.x + lx, s.y + 1.2, s.z + lz)
     }
     // La sombra del sol sigue al auto
     if (controls) controls.target.set(s.x, s.y, s.z)
@@ -379,8 +391,10 @@ export function Drive({ car, roads, layout, onExit }) {
   const hood = Math.max(0.4, half - base - 0.05)
   return (
     <group ref={body}>
-      <mesh geometry={g.body} material={paint} castShadow />
-      <mesh geometry={g.detail} material={materials.carDetail} />
+      <group ref={shell}>
+        <mesh geometry={g.body} material={paint} castShadow />
+        <mesh geometry={g.detail} material={materials.carDetail} />
+      </group>
       {/* Luces traseras (se prenden fuerte al frenar) y faros que iluminan la calle de noche */}
       {/* Luz de marcha atrás */}
       {!moto &&
@@ -428,17 +442,6 @@ export function Drive({ car, roads, layout, onExit }) {
         <mesh position={[sx, 0.86 * f, sz + 0.62]} rotation={[-0.45, 0, 0]} material={dash}>
           <torusGeometry args={[0.18, 0.022, 8, 24]} />
         </mesh>
-        {[-1, 1].map((k) => (
-          <mesh key={k} position={[k * (W / 2 - 0.08), 1.18 * f, base - 0.3]} rotation={[0.75, 0, 0]} material={dash}>
-            <boxGeometry args={[0.05, 0.62 * f, 0.07]} />
-          </mesh>
-        ))}
-        <mesh position={[0, 1.46 * f, sz - 0.2]} material={dash}>
-          <boxGeometry args={[W - 0.1, 0.04, 1.4]} />
-        </mesh>
-        <mesh position={[0, 1.42 * f, base - 0.75]} material={dash}>
-          <boxGeometry args={[W - 0.1, 0.06, 0.08]} />
-        </mesh>
       </group>
     </group>
   )
@@ -454,7 +457,7 @@ export function DriveHud({ onExit }) {
         <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
           W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
-          <br />C cámara adentro/atrás · arrastrar mira al costado · Esc bajarse
+          <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · Esc bajarse
         </div>
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
       </div>

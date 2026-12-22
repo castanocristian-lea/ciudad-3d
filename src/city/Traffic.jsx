@@ -198,7 +198,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         brake: false,
         pause: 0,
         // Algunos patrulleros, ambulancias y bomberos van en emergencia (balizas y sirena)
-        em: EMERGENCY.includes(c.kind) && (i * 13) % 5 < 2,
+        // Las emergencias del tránsito van normales (sin sirena); la sirena es solo para el que maneja
+        em: false,
       })),
     [moving, net],
   )
@@ -411,8 +412,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     const L0 = live.player || camera.position
     let near = Infinity
     for (const s of st) if (s.em) near = Math.min(near, Math.hypot(s.x - L0.x, s.z - L0.z))
-    const vol = near < 160 ? (1 - near / 160) ** 2 : 0
-    siren.set(document.hidden ? 0 : vol * 0.5)
+    if (near < Infinity) siren.set(document.hidden ? 0 : (near < 160 ? (1 - near / 160) ** 2 : 0) * 0.5)
   })
   useEffect(() => () => siren.set(0), [siren])
 
