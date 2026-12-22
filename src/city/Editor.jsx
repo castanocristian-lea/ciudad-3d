@@ -28,7 +28,7 @@ import {
   setLane,
   setPave,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, lotSize, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_W, lotSize, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -590,7 +590,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setChain(null)
         setLineEnd(null)
       }
-    } else if (toolDef.place === 'baranda') {
+    } else if (placeDef?.line) {
       // Baranda: clic donde empieza y clic donde termina (Shift sigue desde ahí)
       const p = groundPoint(e)
       if (!p) return
@@ -601,12 +601,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const l = Math.hypot(dx, dz)
       if (l < 0.5) return
       checkpoint()
+      const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : { type: 'baranda', w: 0.4 }
       const curve = railAlongStreet(docRef.current, chain, p)
       if (curve) {
         const m = curve[Math.floor(curve.length / 2)]
         const pts = curve.map((c) => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2) }))
-        commit(addPlace(docRef.current, { type: 'baranda', x: m.x, z: m.z, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l, pts }))
-      } else commit(addPlace(docRef.current, { type: 'baranda', x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l }))
+        commit(addPlace(docRef.current, { ...lineExtra, x: m.x, z: m.z, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), d: l, pts }))
+      } else commit(addPlace(docRef.current, { ...lineExtra, x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), d: l }))
       if (e.shiftKey) setChain({ ...p, y: sy })
       else {
         setChain(null)
@@ -699,9 +700,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const p = groundPoint(e)
       if (p) setGhost({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) })
     }
-    if ((streetTool || toolDef.place === 'baranda') && chain) {
+    if ((streetTool || placeDef?.line) && chain) {
       const p = groundPoint(e)
-      if (p) setLineEnd(toolDef.place === 'baranda' ? p : snapPoint(p))
+      if (p) setLineEnd(placeDef?.line ? p : snapPoint(p))
     }
     if (!d) return
     if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
@@ -795,7 +796,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
     if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
-    else if (chain && lineEnd && tool === 'baranda') out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], 0.5))
+    else if (chain && lineEnd && placeDef?.line) out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], tool === 'muralla' ? WALL_W[variant || 'medieval'] : 0.5))
     else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
     if (dragDoc) {

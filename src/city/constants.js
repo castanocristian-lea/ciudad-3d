@@ -48,6 +48,7 @@ export const PLACES = {
   puerta: { label: 'Puerta', icon: '⛩️', w: 9, d: 22, h: 18, mid: true },
   estatua: { label: 'Monumento', icon: '🗿', w: 12, d: 12, h: 10, spot: true },
   fuente: { label: 'Fuente', icon: '⛲', w: 14, d: 14, h: 5, spot: true },
+  muralla: { label: 'Muralla', icon: '🧱', w: 3, d: 2, h: 8, spot: true, line: true },
   castillo: { label: 'Castillo / palacio', icon: '👑', w: 210, d: 100, h: 90, spot: true },
   senal: { label: 'Señales', icon: '🛑', w: 0.9, d: 0.5, h: 3, walk: true },
   semaforo: { label: 'Semáforo', icon: '🚦', w: 1, d: 1, h: 5, walk: true },
@@ -154,6 +155,15 @@ export const VARIANTS = {
   puerta: STYLE_ERAS,
   estatua: STYLE_ERAS,
   fuente: STYLE_ERAS,
+  muralla: [
+    { id: 'medieval', label: '🏰 Medieval (almenas y torres)' },
+    { id: 'austro', label: '⭐ Fortaleza barroca (ladrillo y pasto)' },
+    { id: 'paris', label: '⚜️ Reja de palacio (París)' },
+    { id: 'ochenta', label: '🧱 Muro de hormigón (años 80)' },
+    { id: 'noventa', label: '🧱 Pared de ladrillo con pilares (años 90)' },
+    { id: 'dosmil', label: '🛣️ Barrera acústica (2000)' },
+    { id: 'actual', label: '🪵 Cerco de madera y hormigón (2026)' },
+  ],
   castillo: [
     { id: 'praga', label: '🏰 Castillo-palacio (estilo Praga)', w: 216, d: 104, h: 95 },
     { id: 'medieval', label: '🛡️ Castillo medieval', w: 84, d: 84, h: 40 },
@@ -285,7 +295,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', castillo: 'praga', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', castillo: 'praga', muralla: 'medieval', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -312,6 +322,9 @@ export const lotSize = (use, scale) => {
   const [w, d] = LOT_SIZES[use] || [16, 16]
   return { w: Math.round(w * k), d: Math.round(d * k) }
 }
+
+// Ancho de cada muralla (vista previa y huella)
+export const WALL_W = { medieval: 3, austro: 6, paris: 0.7, ochenta: 0.6, noventa: 0.6, dosmil: 0.4, actual: 0.6 }
 
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)
@@ -382,6 +395,7 @@ export const TOOLS = [
   placeTool('puerta', 'Hacé clic sobre una calle: la puerta la cruza y los autos pasan por debajo'),
   placeTool('estatua', 'Austrohúngara: estatua ecuestre · 80: escultura de hormigón · 2026: escultura de acero'),
   placeTool('fuente', 'Elegí la época y hacé clic en una plaza o una manzana'),
+  placeTool('muralla', 'Clic donde empieza y clic donde termina (Shift sigue desde ahí). Sigue el terreno: sirve para rodear un pueblo o un castillo'),
   placeTool('castillo', 'Elegí el tipo y hacé clic donde quieras (lucen sobre una loma o junto al río): castillo-palacio con catedral gótica, castillo medieval amurallado o palacio barroco con jardín'),
   placeTool('bomberos', 'Elegí el tamaño y hacé clic en una manzana: los portones miran a la calle'),
   placeTool('senal', 'Elegí la señal y hacé clic cerca de la calle: va sobre la vereda'),
@@ -417,7 +431,7 @@ export const GROUPS = [
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle', tools: ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero'] },
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías y carriles exclusivos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril', 'aeropuerto'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras y cruces', tools: ['senal', 'semaforo', 'luminaria', 'barrera', 'baranda', 'pasoNivel', 'bajoNivel', 'elevado', 'pasoBajo'] },
-  { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas, fuentes, castillos y palacios', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo'] },
+  { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas, fuentes, castillos, palacios y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas (también empedradas), bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },

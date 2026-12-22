@@ -2,7 +2,7 @@
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y, eraBase } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -227,6 +227,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
+    else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain)
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else if (p.type === 'castillo') castle(rnd, p, L, id)
@@ -1033,7 +1034,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda') return null
+  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
@@ -1430,6 +1431,140 @@ function archOver(L, T, y, span, rise, thick, depth, color) {
     const zm = (z0 + z1) / 2
     const hh = rise * Math.sqrt(Math.max(0, 1 - (zm / (span / 2)) ** 2))
     L.boxes.push(T.box(0, zm, depth, z1 - z0 + 0.02, y + hh, thick, color))
+  }
+}
+
+// ---------- Murallas (una por época) ----------
+// Cono redondo con cilindros que se afinan
+function cylCone(L, x, z, y, r, h, color, n = 8) {
+  for (let k = 0; k < n; k++) L.cyls.push({ x, z, y: y + (k * h) / n, r: r * (1 - k / n) + 0.05, h: h / n + 0.02, color })
+}
+
+// Línea de 2 puntos (o la curva de la calle en p.pts), cortada en tramos de ≤6 m que apoyan en el terreno
+function cityWall(p, L, id, terrain) {
+  const v = p.variant || 'medieval'
+  let pts = p.pts?.length > 1 ? p.pts : null
+  if (!pts) {
+    const T = placeFrame(p)
+    pts = [T.W(0, -(p.d || 2) / 2), T.W(0, (p.d || 2) / 2)]
+  }
+  const ground = (x, z) => Math.max(WATER_Y + 0.2, heightAt(terrain, x, z))
+  const TOWER = { medieval: 34, austro: 55, paris: 12, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }[v] || 0
+  let run = 0
+  let nextPost = 0
+  const posts = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 0.05) continue
+    const ry = Math.atan2(B.x - A.x, B.z - A.z)
+    const n = Math.max(1, Math.ceil(len / 6))
+    const sl = len / n
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const cx = A.x + (B.x - A.x) * t
+      const cz = A.z + (B.z - A.z) * t
+      const T = placeFrame({ x: cx, z: cz, ry })
+      // Apoya en el punto más bajo del tramo y se entierra un poco (en pendiente no queda colgando)
+      const g = Math.min(ground(cx, cz), ground(A.x + (B.x - A.x) * (k / n), A.z + (B.z - A.z) * (k / n)), ground(A.x + (B.x - A.x) * ((k + 1) / n), A.z + (B.z - A.z) * ((k + 1) / n)))
+      const top = Math.max(ground(cx, cz), g)
+      wallPiece(L, T, v, g - 1.2, top, sl)
+      L.hits.push({ id, ...T.W(0, 0), y: g, w: Math.max(1, (WALL_W[v] || 1) + 0.4), d: sl, h: 6, ry })
+      // Torres / pilares cada tanto a lo largo de toda la muralla
+      while (TOWER && nextPost <= run + sl * (k + 1)) {
+        const u = (nextPost - run) / len
+        posts.push({ x: A.x + (B.x - A.x) * u, z: A.z + (B.z - A.z) * u, ry })
+        nextPost += TOWER
+      }
+    }
+    run += len
+  }
+  if (TOWER) {
+    const last = pts[pts.length - 1]
+    const prev = pts[pts.length - 2]
+    const end = { x: last.x, z: last.z, ry: Math.atan2(last.x - prev.x, last.z - prev.z) }
+    if (!posts.length || Math.hypot(posts[posts.length - 1].x - end.x, posts[posts.length - 1].z - end.z) > TOWER * 0.35) posts.push(end)
+    else posts[posts.length - 1] = end
+  }
+  for (const q of posts) wallPost(L, v, q, ground(q.x, q.z))
+}
+
+function wallPiece(L, T, v, y0, top, len) {
+  const B = (lx, w, y, h, color, d = len + 0.04) => L.boxes.push({ ...T.box(lx, 0, w, d, y, h, color), keep: true })
+  const H = top - y0
+  if (v === 'medieval') {
+    const ST = '#8f8a7f'
+    B(0, 2.8, y0, H + 8, ST)
+    B(0, 3.3, top + 8, 0.35, '#7d786d')
+    // Almenas del lado de afuera y parapeto bajo del lado de adentro
+    const n = Math.max(1, Math.round(len / 2.2))
+    for (let k = 0; k < n; k++) L.boxes.push({ ...T.box(1.35, -len / 2 + ((k + 0.5) * len) / n, 0.6, 1.1, top + 8.35, 1.3, ST), keep: true })
+    B(-1.35, 0.5, top + 8.35, 0.8, ST)
+  } else if (v === 'austro') {
+    // Muralla de fortaleza: ladrillo en talud, cordón de piedra y parapeto de pasto
+    B(0, 6, y0, H + 2.6, '#9c513b')
+    B(0.3, 5.2, top + 2.6, 2.5, '#a3573f')
+    B(0.6, 4.4, top + 5.1, 2.4, '#a85c43')
+    B(0.6, 4.8, top + 7.5, 0.4, '#d8cdb4')
+    B(0.2, 3.8, top + 7.9, 1.1, '#5f8f43')
+  } else if (v === 'paris') {
+    // Reja de hierro con lanzas doradas sobre zócalo de piedra
+    B(0, 0.7, y0, H + 0.9, '#d9d0bc')
+    B(0, 0.8, top + 0.9, 0.12, '#cfc5ae')
+    const n = Math.max(1, Math.round(len / 0.5))
+    for (let k = 0; k < n; k++) {
+      const z = -len / 2 + ((k + 0.5) * len) / n
+      L.boxes.push({ ...T.box(0, z, 0.05, 0.05, top + 1.02, 2.1, '#22262a'), keep: true })
+      L.boxes.push({ ...T.box(0, z, 0.08, 0.08, top + 3.12, 0.14, '#c9a33a'), keep: true })
+    }
+    B(0, 0.06, top + 1.25, 0.06, '#22262a')
+    B(0, 0.06, top + 2.85, 0.06, '#22262a')
+  } else if (v === 'ochenta') {
+    // Paneles de hormigón con caño redondo arriba
+    B(0, 0.35, y0, H + 3.4, '#bdb8ad')
+    const n = Math.max(1, Math.round(len / 1.2))
+    for (let k = 1; k < n; k++) L.boxes.push({ ...T.box(0, -len / 2 + (k * len) / n, 0.38, 0.05, top, 3.4, '#a19c91'), keep: true })
+    B(0, 0.6, top + 3.4, 0.6, '#cbc6bb')
+    B(0.9, 1.6, y0, H + 0.12, '#b4ab92')
+  } else if (v === 'noventa') {
+    B(0, 0.3, y0, H + 2.2, '#9c4f3a')
+    B(0, 0.42, top + 2.2, 0.1, '#c9b9a0')
+  } else if (v === 'dosmil') {
+    // Barrera acústica: zócalo de hormigón y paneles vidriados
+    B(0, 0.4, y0, H + 1, '#a9a59b')
+    B(0, 0.08, top + 1, 3, '#7fa3a8')
+    B(0, 0.14, top + 4, 0.12, '#5c6670')
+  } else {
+    // 2026: zócalo de hormigón y listones de madera horizontales
+    B(0, 0.5, y0, H + 0.5, '#cfcac0')
+    for (let k = 0; k < 9; k++) B(0, 0.08, top + 0.62 + k * 0.24, 0.16, k % 2 ? '#8a5a3c' : '#94643f')
+  }
+}
+
+function wallPost(L, v, q, g) {
+  const T = placeFrame(q)
+  const B = (w, d, y, h, color) => L.boxes.push({ ...T.box(0, 0, w, d, y, h, color), keep: true })
+  if (v === 'medieval') {
+    L.cyls.push({ x: q.x, z: q.z, y: g - 1.2, r: 3.6, h: 14.2, color: '#958f83' })
+    L.cyls.push({ x: q.x, z: q.z, y: g + 13, r: 4.1, h: 0.8, color: '#7d786d' })
+    cylCone(L, q.x, q.z, g + 13.8, 4.3, 7, '#5b3a2e')
+  } else if (v === 'austro') {
+    // Garita barroca en la punta del baluarte
+    const o = T.W(3, 0)
+    L.cyls.push({ x: o.x, z: o.z, y: g + 7.9, r: 1.1, h: 2.6, color: '#e6dcc4' })
+    cylCone(L, o.x, o.z, g + 10.5, 1.3, 1.6, '#4c5a50', 5)
+  } else if (v === 'paris') {
+    B(1, 1, g - 1, 4.4, '#d9d0bc')
+    B(1.2, 1.2, g + 3.4, 0.25, '#cfc5ae')
+    L.cyls.push({ x: q.x, z: q.z, y: g + 3.65, r: 0.35, h: 0.5, color: '#cfc5ae' })
+  } else if (v === 'noventa') {
+    B(0.5, 0.5, g - 1, 3.5, '#8a4332')
+    B(0.62, 0.62, g + 2.5, 0.12, '#c9b9a0')
+  } else if (v === 'dosmil') {
+    B(0.22, 0.22, g - 1, 5.2, '#5c6670')
+  } else if (v === 'actual') {
+    B(0.12, 0.7, g - 1, 3.8, '#8b4a2b')
   }
 }
 
