@@ -157,6 +157,13 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                   <button onClick={() => setOptions((o) => ({ ...o, turn: 0 }))} title="Volver a la orientación automática" className={`rounded-lg px-2.5 py-1 text-sm ${options.turn ? 'bg-white/10 hover:bg-white/20' : 'bg-sky-500'}`}>{options.turn ? `${options.turn}° · Auto` : 'Auto'}</button>
                 </div>
                 <p className="mb-1 text-xs text-white/60">Tecla G gira 45° mientras ponés (Shift+G al revés). Auto = mira a la calle.</p>
+                <Title>Alinear a cuadrícula</Title>
+                <Chips
+                  items={[0, 2, 4, 6, 10, 20].map((n) => ({ id: n, label: n ? `${n} m` : 'Libre' }))}
+                  value={options.snap?.[tool] ?? (tool === 'luminaria' ? 6 : 0)}
+                  onPick={(n) => setOptions((o) => ({ ...o, snap: { ...(o.snap || {}), [tool]: n } }))}
+                  color="bg-emerald-500"
+                />
               </>
             )}
             {ERA_PLACES.includes(current.place) && (

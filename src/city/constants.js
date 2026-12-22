@@ -160,7 +160,12 @@ export const VARIANTS = {
   torre: STYLE_ERAS,
   puerta: STYLE_ERAS,
   estatua: STYLE_ERAS,
-  fuente: STYLE_ERAS,
+  fuente: [
+    { id: 'imperial', label: '👑 Imperial de tres tazas (estatuas doradas, 32 m)', w: 40, d: 40, h: 14 },
+    { id: 'imperialObelisco', label: '⚜️ Imperial con obelisco sobre rocas (30 m)', w: 34, d: 34, h: 24 },
+    { id: 'imperialCascada', label: '🏛️ Imperial en cascada con fachada (44 m)', w: 46, d: 34, h: 26 },
+    ...STYLE_ERAS,
+  ],
   sendero: [
     { id: 'medieval', label: '🏰 Medieval (tierra y lajas de piedra)' },
     { id: 'austro', label: '👑 Austrohúngaro (adoquín con cordón de granito)' },
@@ -312,7 +317,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]

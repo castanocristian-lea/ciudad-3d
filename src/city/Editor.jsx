@@ -257,6 +257,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const turn = ((options.turn || 0) * Math.PI) / 180
   const turned = (pose) => (turn ? { ...pose, ry: pose.ry + turn } : pose)
   const placeDef = toolDef.place && !freeArea ? PLACES[toolDef.place] : null
+  // Cuadrícula para alinear lo que se pone (luminarias por defecto cada 6 m); 0 = libre
+  const snapStep = placeDef && !placeDef.line ? options.snap?.[tool] ?? (tool === 'luminaria' ? 6 : 0) : 0
+  const snapPt = (p) => (snapStep ? { ...p, x: Math.round(p.x / snapStep) * snapStep, z: Math.round(p.z / snapStep) * snapStep } : p)
   const blockTools = !!toolDef.use || tool === 'altura'
   const pickTools = tool === 'borrar' || tool === 'nombrar' || tool === 'cambiar'
   const streetTool = tool === 'calle' || tool === 'puente' || tool === 'via' || tool === 'bajoNivel' || tool === 'elevado'
@@ -659,8 +662,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setLineEnd(null)
       }
     } else if (placeDef) {
-      const p = groundPoint(e)
-      if (!p) return
+      const p0 = groundPoint(e)
+      if (!p0) return
+      const p = snapPt(p0)
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       checkpoint()
       // Si cae encima de otro local, el nuevo lo reemplaza
@@ -752,7 +756,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     }
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
-      const p = groundPoint(e)
+      const p0 = groundPoint(e)
+      const p = p0 && snapPt(p0)
       if (p) setGhost(turned({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) }))
     }
     if ((streetTool || placeDef?.line) && chain) {
@@ -842,6 +847,24 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     return { nodes, curves }
   }, [tool, doc, dragDoc])
 
+  // Cuadrícula momentánea alrededor del cursor (solo mientras se pone algo con "Alinear")
+  const gridLines = useMemo(() => {
+    if (!snapStep || !ghost) return null
+    const N = 8
+    const cx = Math.round(ghost.x / snapStep) * snapStep
+    const cz = Math.round(ghost.z / snapStep) * snapStep
+    const y = (ghost.y ?? 0) + 0.12
+    const pos = []
+    const R = N * snapStep
+    for (let k = -N; k <= N; k++) {
+      pos.push(cx + k * snapStep, y, cz - R, cx + k * snapStep, y, cz + R)
+      pos.push(cx - R, y, cz + k * snapStep, cx + R, y, cz + k * snapStep)
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    return g
+  }, [snapStep, ghost])
+
   const preview = useMemo(() => {
     const out = []
     if (rect) {
@@ -926,6 +949,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       <mesh rotation-x={-Math.PI / 2} position-y={-60} material={materials.catcher}>
         <planeGeometry args={[60000, 60000]} />
       </mesh>
+
+      {gridLines && (
+        <lineSegments geometry={gridLines} raycast={() => null} renderOrder={5}>
+          <lineBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />
+        </lineSegments>
+      )}
 
       {preview.length > 0 && (
         <Instanced items={preview} geometry={geometries.box} material={materials.preview} map={boxMap} castShadow={false} receiveShadow={false} />

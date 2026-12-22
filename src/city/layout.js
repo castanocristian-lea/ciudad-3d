@@ -1928,6 +1928,181 @@ function castle(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, 150, 124, 50)
 }
 
+// ---------- Fuentes imperiales ----------
+const MARBLE = '#ece7da'
+const GOLDC = '#c9a33a'
+const WATERF = '#5fa8d3'
+const SPRAY = '#d4ebf4'
+
+function fountainKit(p, L) {
+  const T = placeFrame(p)
+  const y = p.y
+  const cyl = (lx, lz, by, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y: by, r, h, color })
+  const box = (lx, lz, w, d, by, h, color, ry = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, by, h, color), ry: p.ry + ry })
+  // Figura humana estilizada (de pie, con un brazo en alto) mirando hacia "a" (radianes, en el plano local)
+  const figure = (lx, lz, by, s, color, a = 0) => {
+    const f = (dx, dz) => [lx + dx * Math.cos(a) + dz * Math.sin(a), lz - dx * Math.sin(a) + dz * Math.cos(a)]
+    box(...f(0, 0), 0.55 * s, 0.35 * s, by, 0.9 * s, color, a)
+    box(...f(0, 0), 0.7 * s, 0.42 * s, by + 0.9 * s, 0.75 * s, color, a)
+    cyl(...f(0, 0), by + 1.65 * s, 0.17 * s, 0.32 * s, color)
+    box(...f(0.42 * s, 0), 0.14 * s, 0.14 * s, by + 1.35 * s, 0.85 * s, color, a)
+    box(...f(-0.42 * s, 0.1 * s), 0.14 * s, 0.14 * s, by + 0.95 * s, 0.55 * s, color, a)
+  }
+  // Chorro en arco: de (ax,az,ay) a (bx,bz,by) con altura extra h
+  const jet = (ax, az, ay, bx, bz, by, h, r = 0.12) => {
+    const n = 9
+    for (let k = 0; k <= n; k++) {
+      const t = k / n
+      cyl(ax + (bx - ax) * t, az + (bz - az) * t, ay + (by - ay) * t + 4 * h * t * (1 - t), r * (1 - t * 0.4), 0.28, SPRAY)
+    }
+  }
+  // Tazza: platillo con borde, agua y cortina de agua que cae
+  const tazza = (lx, lz, by, r, fall) => {
+    cyl(lx, lz, by - 0.5, r * 0.35, 0.5, MARBLE)
+    cyl(lx, lz, by, r, 0.45, MARBLE)
+    cyl(lx, lz, by + 0.1, r - 0.25, 0.4, WATERF)
+    cyl(lx, lz, by - fall, r - 0.05, fall, SPRAY)
+  }
+  return { T, y, cyl, box, figure, jet, tazza }
+}
+
+const IMPERIAL_FOUNTAINS = {
+  // Gran estanque redondo con balaustrada, fuente de tres tazas, estatuas doradas y chorros en arco
+  imperial(rnd, p, L, id) {
+    const K = fountainKit(p, L)
+    const { y, cyl, box } = K
+    plinthPlaza(L, K.T, p, 40, '#d6cfbf')
+    const R = 15
+    cyl(0, 0, y + 0.15, R, 1.1, MARBLE)
+    cyl(0, 0, y + 0.2, R - 0.6, 1, WATERF)
+    // Balaustrada sobre el borde
+    const nb = 72
+    for (let k = 0; k < nb; k++) {
+      const a = (k / nb) * Math.PI * 2
+      if (k % 18 === 0) {
+        box(Math.cos(a) * (R - 0.3), Math.sin(a) * (R - 0.3), 0.8, 0.8, y + 1.25, 1.3, MARBLE)
+        K.cyl(Math.cos(a) * (R - 0.3), Math.sin(a) * (R - 0.3), y + 2.55, 0.32, 0.5, GOLDC)
+      } else K.cyl(Math.cos(a) * (R - 0.3), Math.sin(a) * (R - 0.3), y + 1.25, 0.12, 0.85, MARBLE)
+    }
+    for (let k = 0; k < 36; k++) {
+      const a = ((k + 0.5) / 36) * Math.PI * 2
+      box(Math.cos(a) * (R - 0.3), Math.sin(a) * (R - 0.3), 0.35, 2.66, y + 2.1, 0.18, MARBLE, -a)
+    }
+    // Pedestal central con 4 grupos de estatuas y las tres tazas
+    cyl(0, 0, y + 0.2, 4.2, 2.6, '#d8d0bf')
+    cyl(0, 0, y + 2.8, 4.5, 0.3, MARBLE)
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4
+      const x = Math.cos(a) * 5.6
+      const z = Math.sin(a) * 5.6
+      box(x, z, 2.2, 2.2, y + 0.2, 1.6, '#d8d0bf', -a)
+      K.figure(x, z, y + 1.8, 1.5, k % 2 ? GOLDC : MARBLE, Math.atan2(x, z))
+      K.jet(x * 0.95, z * 0.95, y + 2.2, x * 1.9, z * 1.9, y + 1.1, 1.6)
+    }
+    cyl(0, 0, y + 3.1, 1.1, 2.4, MARBLE)
+    K.tazza(0, 0, y + 5.5, 6.2, 4.3)
+    cyl(0, 0, y + 5.9, 0.8, 2.6, MARBLE)
+    K.tazza(0, 0, y + 8.5, 4, 2.6)
+    cyl(0, 0, y + 8.9, 0.6, 2, MARBLE)
+    K.tazza(0, 0, y + 10.9, 2.2, 1.9)
+    cyl(0, 0, y + 11.3, 0.5, 0.8, GOLDC)
+    K.figure(0, 0, y + 12.1, 1.3, GOLDC, 0)
+    // Chorros desde el borde hacia el centro
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2
+      K.jet(Math.cos(a) * (R - 1.2), Math.sin(a) * (R - 1.2), y + 1.2, Math.cos(a) * 7.5, Math.sin(a) * 7.5, y + 1.2, 2.4)
+    }
+    for (const [lx, lz] of [[-18, -18], [18, -18], [-18, 18], [18, 18]]) L.lamps.push({ ...K.T.W(lx, lz), y: y + 0.15 })
+    addPlaceMeta(L, id, p, K.T, 34, 34, 15)
+  },
+
+  // Estanque cuadrado, montaña de rocas con obelisco de remate dorado y cuatro estatuas recostadas
+  imperialObelisco(rnd, p, L, id) {
+    const K = fountainKit(p, L)
+    const { y, cyl, box } = K
+    plinthPlaza(L, K.T, p, 34, '#d6cfbf')
+    const S = 26
+    for (const [lx, lz, w, d] of [[0, -S / 2, S + 1, 1], [0, S / 2, S + 1, 1], [-S / 2, 0, 1, S], [S / 2, 0, 1, S]]) box(lx, lz, w, d, y + 0.15, 1.1, MARBLE)
+    box(0, 0, S - 0.6, S - 0.6, y + 0.15, 0.95, WATERF)
+    // Rocas
+    for (let k = 0; k < 26; k++) {
+      const a = rnd() * Math.PI * 2
+      const r = rnd() * 4.5
+      const h = 1.5 + rnd() * (6 - r)
+      box(Math.cos(a) * r, Math.sin(a) * r, 1.8 + rnd() * 2, 1.8 + rnd() * 2, y + 0.3, h, pick(rnd, ['#a39a8a', '#958c7c', '#b0a796']), rnd() * 3)
+    }
+    // Obelisco
+    box(0, 0, 3, 3, y + 6, 1.4, MARBLE)
+    const H = 15
+    for (let k = 0; k < 10; k++) box(0, 0, 2 - k * 0.08, 2 - k * 0.08, y + 7.4 + (H * k) / 10, H / 10 + 0.02, k % 3 ? '#c8b9a2' : '#d3c5ae')
+    L.roofs.push(K.T.box(0, 0, 1.2, 1.2, y + 7.4 + H, 1.6, GOLDC))
+    cyl(0, 0, y + 9 + H, 0.35, 0.6, GOLDC)
+    // Estatuas recostadas en las 4 esquinas de la roca, con chorros
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4
+      const x = Math.cos(a) * 5.2
+      const z = Math.sin(a) * 5.2
+      box(x, z, 2.8, 1.1, y + 2.2, 0.9, MARBLE, -a)
+      box(x - Math.cos(a) * 1.1, z - Math.sin(a) * 1.1, 0.8, 0.9, y + 2.2, 1.7, MARBLE, -a)
+      cyl(x - Math.cos(a) * 1.1, z - Math.sin(a) * 1.1, y + 3.9, 0.3, 0.55, MARBLE)
+      K.jet(x, z, y + 2.4, x * 2.1, z * 2.1, y + 1.1, 1.8, 0.18)
+      // Estatuas doradas en las esquinas del estanque
+      box(Math.cos(a) * 17.5, Math.sin(a) * 17.5, 1.6, 1.6, y + 0.15, 2.2, MARBLE, -a)
+      K.figure(Math.cos(a) * 17.5, Math.sin(a) * 17.5, y + 2.35, 1.2, GOLDC, Math.atan2(-Math.cos(a), -Math.sin(a)))
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2
+      K.jet(Math.cos(a) * 3, Math.sin(a) * 3, y + 4.5, Math.cos(a) * 10, Math.sin(a) * 10, y + 1.1, 2.6, 0.16)
+    }
+    addPlaceMeta(L, id, p, K.T, 30, 30, 26)
+  },
+
+  // Fachada palaciega con columnas, nicho y estatua dorada; tres estanques escalonados en cascada
+  imperialCascada(rnd, p, L, id) {
+    const K = fountainKit(p, L)
+    const { y, cyl, box } = K
+    plinthPlaza(L, K.T, p, 46, '#d6cfbf')
+    const FZ = -12
+    const CREAM = '#efe6cf'
+    box(0, FZ, 42, 6, y, 21, CREAM)
+    box(0, FZ + 0.4, 43, 6.6, y + 21, 1, '#e3d8bd')
+    box(0, FZ, 16, 5, y + 22, 3.6, CREAM)
+    L.roofs.push(K.T.box(0, FZ + 0.5, 16, 4, y + 25.6, 2.2, '#e3d8bd'))
+    // Columnas gigantes y nicho central
+    for (const lx of [-17, -12, -5, 5, 12, 17]) {
+      cyl(lx, FZ + 3.4, y + 1.5, 0.8, 18, MARBLE)
+      cyl(lx, FZ + 3.4, y + 19.5, 1.05, 0.9, MARBLE)
+    }
+    box(0, FZ + 3.05, 7, 0.2, y + 3, 15, '#9c9483')
+    box(0, FZ + 3.2, 8.6, 0.4, y + 18, 1, MARBLE)
+    // Estatuas sobre el ático
+    for (const lx of [-18, -12, -6, 6, 12, 18]) K.figure(lx, FZ + 2, y + 22, 1.4, MARBLE, 0)
+    K.figure(0, FZ + 3.5, y + 22.2, 1.6, GOLDC, 0)
+    // Estatua dorada en el nicho sobre un carro de rocas
+    box(0, FZ + 4.5, 7, 3, y + 3.3, 2.4, '#a39a8a')
+    K.figure(0, FZ + 4.5, y + 5.7, 2.6, GOLDC, 0)
+    // Estanques escalonados con cortinas de agua
+    box(0, FZ + 5.8, 30, 4, y + 3.3, 0.9, MARBLE)
+    box(0, FZ + 5.8, 29.2, 3.4, y + 3.45, 0.85, WATERF)
+    box(0, FZ + 7.85, 29, 0.25, y + 1.3, 2.9, SPRAY)
+    box(0, FZ + 10, 36, 4.4, y + 0.15, 2, MARBLE)
+    box(0, FZ + 10, 35.2, 3.8, y + 0.3, 1.9, WATERF)
+    box(0, FZ + 12.25, 35, 0.25, y + 0.15, 2.1, SPRAY)
+    box(0, FZ + 20, 44, 15.6, y + 0.15, 0.9, MARBLE)
+    box(0, FZ + 20, 43, 14.6, y + 0.2, 0.85, WATERF)
+    // Rocas, tritones y chorros cruzados en el estanque grande
+    for (let k = 0; k < 14; k++) box(range(rnd, -16, 16), FZ + 13 + rnd() * 2, 2 + rnd() * 2, 1.5 + rnd(), y + 0.3, 1 + rnd() * 1.6, pick(rnd, ['#a39a8a', '#958c7c']), rnd() * 2)
+    for (const sd of [-1, 1]) {
+      K.figure(sd * 9, FZ + 15, y + 1, 1.7, MARBLE, 0)
+      K.figure(sd * 16, FZ + 21, y + 1, 1.4, GOLDC, sd * 0.6)
+      for (let k = 0; k < 3; k++) K.jet(sd * (6 + k * 5), FZ + 25, y + 1, sd * (2 + k * 5), FZ + 16, y + 1, 2.2)
+    }
+    for (let x = -21; x <= 21; x += 1.2) cyl(x, FZ + 27.8, y + 1.05, 0.12, 0.85, MARBLE)
+    box(0, FZ + 27.8, 43, 0.4, y + 1.9, 0.2, MARBLE)
+    addPlaceMeta(L, id, p, K.T, 44, 32, 26)
+  },
+}
+
 const MONUMENTS = {
   obelisco(rnd, p, L, id) {
     const T = placeFrame(p)
@@ -2113,6 +2288,7 @@ const MONUMENTS = {
   },
 
   fuente(rnd, p, L, id) {
+    if (IMPERIAL_FOUNTAINS[p.variant]) return IMPERIAL_FOUNTAINS[p.variant](rnd, p, L, id)
     const T = placeFrame(p)
     const y = p.y
     const e = p.variant || 'austro'
