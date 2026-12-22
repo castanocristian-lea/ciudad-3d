@@ -241,6 +241,28 @@ export const VARIANTS = {
     { id: 'cerveceria', label: 'Cervecería' },
     { id: 'pub', label: 'Pub irlandés' },
     { id: 'notable', label: 'Bar notable' },
+    { id: 'chiringuito', label: '🏖️ Chiringuito de playa', w: 12, d: 10, h: 4.5, spot: true },
+  ],
+  agua: [
+    { id: 'lago', label: '🏞️ Lago' },
+    { id: 'laguna', label: '🦆 Laguna (poco honda)' },
+    { id: 'rio', label: '🌊 Río' },
+    { id: 'mar', label: '🌊 Mar (hondo)' },
+  ],
+  montana: [
+    { id: 'rocosa', label: '🏔️ Rocosa' },
+    { id: 'suave', label: '⛰️ Colinas suaves' },
+  ],
+  bosque: [
+    { id: 'mixto', label: '🌳 Mixto' },
+    { id: 'pinar', label: '🌲 Pinar' },
+    { id: 'abedules', label: '🤍 Abedules' },
+    { id: 'otono', label: '🍁 Otoño (arces)' },
+    { id: 'jacarandas', label: '💜 Jacarandás' },
+    { id: 'cerezos', label: '🌸 Cerezos' },
+    { id: 'palmar', label: '🌴 Palmeras' },
+    { id: 'mediterraneo', label: '🫒 Olivos y pinos piñoneros' },
+    { id: 'sauces', label: '🌿 Sauces llorones' },
   ],
   disco: [
     { id: 'latino', label: 'Latina' },
@@ -257,7 +279,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -280,7 +302,7 @@ export const PLACE_ERAS = ERAS.filter((e) => e.id !== 'mezcla')
 export function placeSize(type, variant) {
   const v = VARIANTS[type]?.find((x) => x.id === variant)
   const def = PLACES[type]
-  if (v?.w) return { w: v.w, d: v.d, h: v.h, walk: !!v.walk, mid: !!v.mid, spot: !!def.spot }
+  if (v?.w) return { w: v.w, d: v.d, h: v.h, walk: !!v.walk, mid: !!v.mid, spot: !!(def.spot || v.spot) }
   return { w: def.w, d: def.d, h: def.h, walk: !!def.walk, mid: !!def.mid, spot: !!def.spot }
 }
 
@@ -354,8 +376,9 @@ export const TOOLS = [
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
   placeTool('selva', 'Clic para una selva mediana, o arrastrá para elegir el tamaño (bien tupida)'),
-  { id: 'agua', icon: '💧', label: 'Agua', hint: 'Pintá ríos, lagos o mar. Con Shift (⇧) lo volvés a tierra' },
-  { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
+  { id: 'agua', icon: '💧', label: 'Agua', variantKey: 'agua', hint: 'Elegí lago, laguna, río o mar y pintá (el mar es hondo y azul oscuro; para un río, pincel chico y arrastrá). Con Shift (⇧) lo volvés a tierra' },
+  { id: 'playa', icon: '🏖️', label: 'Playa', hint: 'Pintá a la orilla del agua: queda arena con bajada suave. Con Shift (⇧) vuelve a pasto' },
+  { id: 'montana', icon: '⛰️', label: 'Montaña', variantKey: 'montana', hint: 'Pintá para levantar montañas (rocosa = crestas y quebradas, con nieve arriba). Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una calle, una manzana, un lugar o una estación para ponerle nombre. Las calles ya tienen nombre automático (Praga y Buenos Aires): si lo borrás, vuelve el automático.' },
@@ -376,6 +399,6 @@ export const GROUPS = [
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas y fuentes de cada época', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, bosques y zoológico', tools: ['parque', 'parqueLibre', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
-  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua, montañas y altura', tools: ['agua', 'montana', 'altura'] },
+  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
   { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres y borrar', tools: ['cambiar', 'nombrar', 'borrar', 'borrarZona'] },
 ]

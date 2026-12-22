@@ -287,7 +287,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const x = (d.start.x + d.end.x) / 2
           const z = (d.start.z + d.end.z) / 2
           checkpoint()
-          setDoc(addPlace(docRef.current, { type: d.place, ...(d.place === 'parque' && d.variant ? { variant: d.variant } : {}), x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
+          setDoc(addPlace(docRef.current, { type: d.place, ...(d.variant ? { variant: d.variant } : {}), x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
         }
       }
       if (d?.type === 'zone' && d.end) {
@@ -524,7 +524,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const p = rayTerrain(docRef.current.terrain, ray)
     if (!p) return
     const d = docRef.current
-    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift)
+    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift, variant)
     commit({ ...d, terrainRev: d.terrainRev + 1 })
   }
 
@@ -643,7 +643,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       checkpoint()
       drag.current = { type: 'paint' }
       applyBlockTool(u.blockId, true)
-    } else if (tool === 'agua' || tool === 'montana') {
+    } else if (tool === 'agua' || tool === 'montana' || tool === 'playa') {
       checkpoint()
       // Copia nueva del terreno, así el deshacer conserva la anterior
       const d = docRef.current
@@ -675,7 +675,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const id = key ? `e:${key}` : null
       if (id !== hoverId) setHoverId(id)
     }
-    if (tool === 'agua' || tool === 'montana') setCursor(rayTerrain(docRef.current.terrain, e.ray))
+    if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
       const p = groundPoint(e)
       if (p) setGhost({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) })

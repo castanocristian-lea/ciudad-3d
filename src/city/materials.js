@@ -230,7 +230,19 @@ function withGround(mat, kind) {
                    diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.012, cr)) * step(0.55, gNoise(gq * 0.04 + 2.0)) * 0.35;
                    diffuseColor.rgb *= 1.0 - smoothstep(0.78, 0.9, gNoise(gq * 0.9 + 5.0)) * 0.12;`
                 : `float tn2 = gNoise(gq * 0.02) * 0.5 + gNoise(gq * 0.15) * 0.35 + gNoise(gq * 1.2) * 0.15;
-                   diffuseColor.rgb *= 0.84 + tn2 * 0.32;`
+                   diffuseColor.rgb *= 0.84 + tn2 * 0.32;
+                   // Detalle por píxel: roca con estratos en lo empinado, nieve con borde irregular, arena con ondas
+                   vec3 gN = normalize(cross(dFdx(vGPos), dFdy(vGPos)));
+                   float gSl = 1.0 - abs(gN.y);
+                   float gy = vGPos.y;
+                   float strata = 0.82 + 0.22 * fract(gy * 0.45 + gNoise(gq * 0.03) * 2.0) + gNoise(gq * 0.6) * 0.12;
+                   vec3 rock = mix(vec3(0.42, 0.40, 0.37), vec3(0.55, 0.51, 0.46), gNoise(gq * 0.07)) * strata;
+                   float rk = smoothstep(0.3, 0.52, gSl + (gNoise(gq * 0.25) - 0.5) * 0.18) * step(1.5, gy);
+                   diffuseColor.rgb = mix(diffuseColor.rgb, rock, rk);
+                   float sn = smoothstep(50.0, 56.0, gy + (gNoise(gq * 0.04) - 0.5) * 14.0) * (1.0 - smoothstep(0.42, 0.62, gSl));
+                   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98) * (0.95 + gNoise(gq * 2.0) * 0.06), sn);
+                   float sandy = (1.0 - smoothstep(-0.25, -0.15, gy)) * step(-0.62, gy);
+                   diffuseColor.rgb *= 1.0 - sandy * (0.05 * sin(dot(gq, vec2(0.9, 0.45)) * 2.2 + gNoise(gq * 0.3) * 4.0));`
         }`,
       )
   }
@@ -295,6 +307,7 @@ export const materials = {
   carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
+  trunkLight: new THREE.MeshStandardMaterial({ color: '#e8e4dc', roughness: 0.9 }),
   leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),
   water: new THREE.MeshStandardMaterial({ color: '#4f8fbf', roughness: 0.1, metalness: 0.2 }),
   stone: new THREE.MeshStandardMaterial({ color: '#cfc8ba', roughness: 0.9 }),

@@ -66,7 +66,39 @@ export function heightAt(t, x, z) {
 }
 
 // Pincel: 'montana' sube (o baja con invert), 'agua' cava hasta debajo del nivel del agua (o rellena)
-export function brush(t, x, z, radius, mode, invert) {
+// Ruido para montañas con crestas y quebradas (fijo por posición: pintar dos veces da la misma forma)
+const nh = (x, z) => {
+  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453
+  return s - Math.floor(s)
+}
+function vnoise(x, z) {
+  const xi = Math.floor(x)
+  const zi = Math.floor(z)
+  const fx = x - xi
+  const fz = z - zi
+  const u = fx * fx * (3 - 2 * fx)
+  const v = fz * fz * (3 - 2 * fz)
+  const a = nh(xi, zi)
+  const b = nh(xi + 1, zi)
+  const c = nh(xi, zi + 1)
+  const d = nh(xi + 1, zi + 1)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+export function ridged(x, z) {
+  let sum = 0
+  let amp = 0.55
+  let f = 1 / 160
+  for (let o = 0; o < 5; o++) {
+    sum += amp * (1 - Math.abs(vnoise(x * f, z * f) * 2 - 1)) ** 2
+    amp *= 0.5
+    f *= 2.1
+  }
+  return sum
+}
+// Profundidad de cada tipo de agua (m bajo el terreno) y altura de la playa
+const WATER_DEPTH = { lago: -3.5, laguna: -1.6, rio: -2.6, mar: -16 }
+
+export function brush(t, x, z, radius, mode, invert, variant) {
   const c0 = clamp(Math.floor((x - radius + WORLD / 2) / CELL), 0, SEG)
   const c1 = clamp(Math.ceil((x + radius + WORLD / 2) / CELL), 0, SEG)
   const r0 = clamp(Math.floor((z - radius + WORLD / 2) / CELL), 0, SEG)
@@ -80,9 +112,15 @@ export function brush(t, x, z, radius, mode, invert) {
       const f = (1 - d * d) ** 2
       const i = r * (SEG + 1) + c
       if (mode === 'montana') {
-        t[i] = clamp(t[i] + (invert ? -1.6 : 1.6) * f, -6, 160)
+        // Rocosa: crece más en las crestas y menos en las quebradas; suave: lomas redondeadas
+        const k = variant === 'suave' ? 1 : 0.25 + 1.9 * ridged(px, pz)
+        t[i] = clamp(t[i] + (invert ? -1.6 : 1.6 * k) * f, -20, 220)
+      } else if (mode === 'playa') {
+        // Arena apenas sobre el agua, con pendiente suave hacia el agua; con Shift vuelve a pasto
+        const target = invert ? 0.2 : t[i] < -0.6 ? Math.max(t[i], -1.4) : -0.3
+        t[i] += (target - t[i]) * Math.min(1, f * 0.35)
       } else {
-        const target = invert ? 0.2 : -3.5
+        const target = invert ? 0.2 : WATER_DEPTH[variant] ?? -3.5
         t[i] += (target - t[i]) * Math.min(1, f * 0.35)
       }
     }

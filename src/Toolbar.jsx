@@ -119,7 +119,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             )}
             <div className="mt-3 space-y-3">
               {tool === 'manzanas' && <Slider label="Tamaño de manzana" value={options.blockSize} min={20} max={90} onChange={set('blockSize')} />}
-              {(tool === 'agua' || tool === 'montana') && <Slider label="Pincel" value={options.brushSize} min={10} max={300} onChange={set('brushSize')} />}
+              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Pincel" value={options.brushSize} min={10} max={300} onChange={set('brushSize')} />}
               {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
             </div>
             {tool === 'cambiar' && extra}

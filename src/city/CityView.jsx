@@ -77,7 +77,32 @@ const crownMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 2.2 * t.s, sy: 
 const treeKind = (t) => {
   if (t.kind) return t.kind
   const h = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1
-  return h < 0.5 ? 'redondo' : h < 0.68 ? 'copa' : h < 0.86 ? 'conifera' : 'alamo'
+  return h < 0.4 ? 'redondo' : h < 0.52 ? 'copa' : h < 0.65 ? 'conifera' : h < 0.75 ? 'alamo' : h < 0.81 ? 'abedul' : h < 0.87 ? 'arce' : h < 0.91 ? 'jacaranda' : h < 0.94 ? 'cerezo' : h < 0.97 ? 'cipres' : 'olivo'
+}
+// Especies nuevas: tronco [ancho, alto, claro?] y copa {forma, altura, ancho, alto, colores}
+const SPECIES = {
+  abedul: { trunk: [0.55, 6.5, true], crown: ['crownRound', 5.2, 1.7, 3.4, ['#8fbf4a', '#9ccc54', '#7fae42']] },
+  sauce: { trunk: [1.1, 3], crown: ['crownRound', 2.4, 3.8, 3.8, ['#9ab84a', '#a8c45a', '#8aa840']] },
+  cipres: { trunk: [0.6, 1.2], crown: ['cone', 0.6, 1.0, 10, ['#2f4a2a', '#34512d', '#2a4426']] },
+  jacaranda: { trunk: [0.9, 3.4], crown: ['crownRound', 4.2, 3.4, 2.1, ['#8e6bc9', '#9a78d4', '#7f5fba', '#a585dc']] },
+  cerezo: { trunk: [0.8, 2.8], crown: ['crownRound', 3.3, 2.7, 2.2, ['#f0a8c4', '#f6bcd2', '#e996b8']] },
+  arce: { trunk: [0.9, 3.2], crown: ['crownRound', 4.0, 2.9, 2.8, ['#d9622b', '#e8a33a', '#b8322a', '#c77c2a', '#e2c04a']] },
+  olivo: { trunk: [1.4, 1.7], crown: ['crown', 2.2, 2.5, 1.7, ['#8a9a6a', '#7f9160', '#94a476']] },
+  pinoPinonero: { trunk: [0.9, 8], crown: ['crownRound', 7.6, 4.2, 1.5, ['#3f6a35', '#4a7540', '#365e2f']] },
+}
+const hash01 = (t) => Math.abs(Math.sin(t.x * 3.17 + t.z * 7.31) * 9137.5) % 1
+const speciesTrunk = (sp) => (t) => ({ x: t.x, z: t.z, y: t.y, sx: sp.trunk[0] * t.s, sy: sp.trunk[1] * t.s, sz: sp.trunk[0] * t.s })
+const speciesCrown = (sp) => (t) => ({ x: t.x, z: t.z, y: t.y + sp.crown[1] * t.s, sx: sp.crown[2] * t.s, sy: sp.crown[3] * t.s, sz: sp.crown[2] * t.s, ry: t.x, color: sp.crown[4][Math.floor(hash01(t) * sp.crown[4].length)] })
+const SPECIES_MAPS = Object.fromEntries(Object.entries(SPECIES).map(([k, sp]) => [k, [speciesTrunk(sp), speciesCrown(sp)]]))
+function SpeciesTrees({ kind, items }) {
+  const sp = SPECIES[kind]
+  const [tm, cm] = SPECIES_MAPS[kind]
+  return (
+    <>
+      <Instanced items={items} geometry={geometries.trunk} material={sp.trunk[2] ? materials.trunkLight : materials.trunk} map={tm} />
+      <Instanced items={items} geometry={geometries[sp.crown[0]]} material={materials.leaves} map={cm} />
+    </>
+  )
 }
 const tint = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString()
 const roundMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4.2 * t.s, sx: 2.9 * t.s, sy: 2.6 * t.s, sz: 2.9 * t.s, ry: t.z, color: t.color })
@@ -90,8 +115,8 @@ const tallTrunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: t.s * 0.8, sy: 5 * t.
 
 export function Trees({ trees }) {
   const g = useMemo(() => {
-    const out = { redondo: [], copa: [], conifera: [], alamo: [], palmera: [] }
-    for (const t of trees) out[treeKind(t)].push(t)
+    const out = { redondo: [], copa: [], conifera: [], alamo: [], palmera: [], ...Object.fromEntries(Object.keys(SPECIES).map((k) => [k, []])) }
+    for (const t of trees) (out[treeKind(t)] || out.redondo).push(t)
     return out
   }, [trees])
   const short = useMemo(() => [...g.redondo, ...g.copa, ...g.conifera], [g])
@@ -105,6 +130,7 @@ export function Trees({ trees }) {
       <Instanced items={g.alamo} geometry={geometries.crownRound} material={materials.leaves} map={poplarMap} />
       <Instanced items={g.palmera} geometry={geometries.trunk} material={materials.trunk} map={palmTrunkMap} />
       <Instanced items={g.palmera} geometry={geometries.palm} material={materials.leaves} map={palmMap} />
+      {Object.keys(SPECIES).map((k) => g[k].length > 0 && <SpeciesTrees key={k} kind={k} items={g[k]} />)}
     </>
   )
 }
@@ -185,8 +211,9 @@ export function Terrain({ terrain, rev }) {
       if (h < WATER_Y) {
         // Fondo: arena cerca de la orilla, verde agua y después profundo
         tmp.copy(SAND).lerp(SHALLOW, Math.min(1, (WATER_Y - h) / 2.5)).lerp(DEEP, Math.min(1, Math.max(0, (WATER_Y - h - 2) / 10)))
-      } else if (h < WATER_Y + 0.8) {
-        tmp.copy(SAND).lerp(MEADOW, (h - WATER_Y) / 0.8)
+      } else if (h < WATER_Y + 0.6) {
+        // Orilla y playas: arena hasta 40 cm sobre el agua
+        tmp.copy(SAND).lerp(MEADOW, Math.max(0, (h - WATER_Y - 0.4) / 0.2))
       } else {
         // Pasto en lo bajo, bosque oscuro en la ladera, tierra y roca arriba o donde es empinado
         tmp.copy(MEADOW).lerp(GRASS, Math.min(1, h / 8))

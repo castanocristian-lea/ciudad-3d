@@ -229,6 +229,7 @@ export function buildLayout(doc) {
     else if (p.type === 'banco') bank(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
+    else if (p.type === 'bar' && p.variant === 'chiringuito') chiringuito(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
@@ -1235,6 +1236,58 @@ function disco(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 
+// Chiringuito de playa: deck de madera, barra con techo de paja, banquetas, reposeras y sombrillas de paja, palmeras
+function chiringuito(rnd, p, L, id) {
+  const w = 12
+  const d = 10
+  const T = placeFrame(p)
+  const y = p.y
+  const wood = '#a7774a'
+  const straw = '#cfae6b'
+  L.boxes.push(T.box(0, 0, w, d, y, 0.45, '#b48a5c'))
+  for (let x = -w / 2 + 0.6; x < w / 2; x += 1.2) L.boxes.push(T.box(x, 0, 0.05, d, y + 0.45, 0.01, '#8d6a44'))
+  // Postes de caña y techo de paja
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 0.2], [1, 0.2]]) L.boxes.push(T.box(sx * (w / 2 - 1.2), sz * (d / 2 - 1.2), 0.25, 0.25, y + 0.45, 3.1, '#c9a36a'))
+  L.roofs.push(T.box(0, -d * 0.18, w - 1, d * 0.72, y + 3.5, 1.8, straw))
+  L.boxes.push(T.box(0, -d * 0.18, w - 0.8, d * 0.74, y + 3.4, 0.15, '#b8955a'))
+  // Barra, heladera, estantes con botellas y cartel
+  L.boxes.push(T.box(0, -0.6, w * 0.6, 0.7, y + 0.45, 1.1, wood))
+  L.boxes.push(T.box(0, -0.6, w * 0.62, 0.85, y + 1.55, 0.08, '#e8d9b8'))
+  L.boxes.push(T.box(0, -d / 2 + 1.5, w * 0.55, 0.4, y + 0.45, 2.0, '#6b4a2e'))
+  for (let i = 0; i < 9; i++) L.boxes.push(T.box(-w * 0.25 + i * (w * 0.06), -d / 2 + 1.75, 0.12, 0.12, y + 1.6, 0.35, pick(rnd, ['#2f7a3a', '#c98a1b', '#e8e8e8', '#8a2a22', '#3a6fb0'])))
+  L.signs.push({ ...T.W(0, -d * 0.18 + d * 0.36 + 0.05), y: y + 3.0, ry: p.ry, w: 5, h: 0.7, text: 'CHIRINGUITO', bg: '#0f8fa6', fg: '#fff6d8' })
+  for (let i = 0; i < 5; i++) {
+    const q = T.W(-w * 0.24 + i * (w * 0.12), 0.1)
+    L.cyls.push({ x: q.x, y: y + 0.45, z: q.z, r: 0.2, h: 0.75, color: '#e9e2d0' })
+  }
+  // Reposeras y sombrillas de paja delante
+  for (let i = 0; i < 4; i++) {
+    const lx = -w * 0.36 + i * (w * 0.24)
+    const q = T.W(lx, d / 2 + 3.2)
+    L.cyls.push({ x: q.x, y, z: q.z, r: 0.06, h: 2.6, color: '#c9a36a' })
+    L.roofs.push({ ...T.box(lx, d / 2 + 3.2, 2.6, 2.6, y + 2.3, 0.8, straw) })
+    for (const sx of [-0.7, 0.7]) {
+      L.boxes.push({ ...T.box(lx + sx, d / 2 + 3.6, 0.65, 1.8, y + 0.25, 0.12, pick(rnd, ['#f2efe6', '#2f8fbf', '#f2c230', '#e0604a'])) })
+      L.boxes.push({ ...T.box(lx + sx, d / 2 + 2.85, 0.65, 0.5, y + 0.37, 0.4, '#f2efe6') })
+    }
+  }
+  // Palmeras alrededor y gente
+  for (const [lx, lz] of [[-w / 2 - 2, -d / 2], [w / 2 + 2.2, -d / 2 + 1], [w / 2 + 1.5, d / 2 + 1]]) {
+    const q = T.W(lx, lz)
+    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, 0.9, 1.25), color: pick(rnd, ['#4f8a3a', '#5e9a3e', '#3f7d3a']), kind: 'palmera' })
+  }
+  const skins = ['#f1c7a5', '#d9a47c', '#a8714d', '#7a4a2e', '#f6d7bf']
+  for (let i = 0; i < 4; i++) {
+    person(L, T, -w * 0.2 + i * 1.3, 0.9, y + 0.45, Math.PI + range(rnd, -0.4, 0.4), {
+      skin: pickO(rnd, skins), hair: rnd() < 0.5 ? 'largo' : 'corto', hairC: pickO(rnd, ['#1a1110', '#4a2c17', '#d9b25a']),
+      top: pickO(rnd, ['#ff6a00', '#00a8c6', '#ffd400', '#ffffff', '#e1306c']), bottom: pickO(rnd, ['#2f8fbf', '#f2efe6', '#1b1b1b']),
+      legs: pickO(rnd, skins), shoes: '#c9a36a', beer: rnd() < 0.6,
+    })
+  }
+  L.music.push({ ...T.W(0, 0), y: y + 2, kind: 'latino' })
+  addPlaceMeta(L, id, p, T, w, d, 5)
+}
+
 function shopPlace(rnd, p, L, id) {
   const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type === 'bar' ? 'bar_' + (p.variant || 'cerveceria') : p.type] || SHOP_STYLES.kiosco
   const { w, d, h } = sizeOf(p)
@@ -2087,16 +2140,37 @@ const FOREST = {
   selva: { per: 14, sMin: 1.2, sMax: 2.6, colors: ['#1f6b2a', '#2a8a33', '#3a9a3a', '#1a5a24', '#4caf3f', '#2d7d2d'], bush: 0.5 },
 }
 
+// Especies de cada tipo de bosque: [especie, peso]
+const GROVES = {
+  pinar: [['conifera', 6], ['pinoPinonero', 1]],
+  abedules: [['abedul', 6], ['conifera', 1]],
+  otono: [['arce', 5], ['abedul', 1], ['redondo', 1]],
+  jacarandas: [['jacaranda', 5], ['redondo', 1]],
+  cerezos: [['cerezo', 5], ['redondo', 1]],
+  palmar: [['palmera', 5], ['redondo', 1]],
+  mediterraneo: [['olivo', 4], ['pinoPinonero', 2], ['cipres', 1]],
+  sauces: [['sauce', 4], ['alamo', 1]],
+}
+const pickW = (rnd, list) => {
+  let r = rnd() * list.reduce((a, [, w]) => a + w, 0)
+  for (const [k, w] of list) if ((r -= w) <= 0) return k
+  return list[0][0]
+}
 // Bosque o selva: árboles que siguen el terreno; no crecen en el agua
 function forest(rnd, p, L, id, terrain) {
   const F = FOREST[p.type]
+  const G = p.type === 'bosque' && GROVES[p.variant]
   const T = placeFrame(p)
   const count = Math.min(5000, Math.round((p.w * p.d) / F.per))
   for (let k = 0; k < count; k++) {
     const q = T.W(range(rnd, -0.5, 0.5) * p.w, range(rnd, -0.5, 0.5) * p.d)
     const y = heightAt(terrain, q.x, q.z)
     if (y < WATER_Y + 0.3) continue
-    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors), kind: p.type === 'selva' ? (rnd() < 0.3 ? 'palmera' : rnd() < 0.7 ? 'redondo' : 'copa') : rnd() < 0.55 ? 'conifera' : rnd() < 0.6 ? 'redondo' : 'alamo' })
+    if (G) {
+      L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax) * 0.85, color: pick(rnd, F.colors), kind: pickW(rnd, G) })
+      continue
+    }
+    L.trees.push({ x: q.x, y, z: q.z, s: range(rnd, F.sMin, F.sMax), color: pick(rnd, F.colors), kind: p.type === 'selva' ? (rnd() < 0.3 ? 'palmera' : rnd() < 0.7 ? 'redondo' : 'copa') : rnd() < 0.45 ? 'conifera' : pick(rnd, ['redondo', 'redondo', 'alamo', 'abedul', 'arce', 'copa']) })
     if (rnd() < F.bush) L.trees.push({ x: q.x + range(rnd, -2, 2), y, z: q.z + range(rnd, -2, 2), s: range(rnd, 0.4, 0.7), color: pick(rnd, F.colors), kind: 'redondo' })
   }
   L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
