@@ -213,6 +213,8 @@ export function Drive({ car, roads, layout, onExit }) {
       // C: adentro → atrás cerca → atrás lejos (desde arriba); R: mirar para atrás (otra vez R vuelve)
       if (e.code === 'KeyC') view.current = { adentro: 'atras', atras: 'lejos', lejos: 'adentro' }[view.current] || 'adentro'
       if (e.code === 'KeyR' && !e.repeat) lookBack.current = !lookBack.current
+      // V: balizas (los dos guiños a la vez); otra V las apaga
+      if (e.code === 'KeyV' && !e.repeat) blink.current = blink.current?.side === 0 ? null : { side: 0, hazard: true }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
       // El sonido del navegador se habilita con la primera tecla
       audio = getAudio()
@@ -358,7 +360,7 @@ export function Drive({ car, roads, layout, onExit }) {
     if (controls) controls.target.set(s.x, s.y, s.z)
     // Guiños: titilan; al completar el giro y enderezar el volante se apagan solos
     const B = blink.current
-    if (B) {
+    if (B && !B.hazard) {
       let d = s.yaw - B.yaw0
       d = Math.atan2(Math.sin(d), Math.cos(d))
       if (Math.abs(d) > 0.9) B.turned = true
@@ -367,14 +369,14 @@ export function Drive({ car, roads, layout, onExit }) {
     const ph = !!blink.current && performance.now() % 700 < 380
     if (ph !== lastPh.current && blink.current) tick(ph)
     lastPh.current = ph
-    if (blinkL.current) blinkL.current.visible = ph && blink.current?.side === 1
-    if (blinkR.current) blinkR.current.visible = ph && blink.current?.side === -1
+    if (blinkL.current) blinkL.current.visible = ph && (blink.current?.side === 1 || blink.current?.side === 0)
+    if (blinkR.current) blinkR.current.visible = ph && (blink.current?.side === -1 || blink.current?.side === 0)
     for (const [id, sd] of [['guinoL', 1], ['guinoR', -1]]) {
       const el2 = document.getElementById(id)
-      if (el2) el2.style.opacity = blink.current?.side === sd ? (ph ? '1' : '0.15') : '0.15'
+      if (el2) el2.style.opacity = blink.current?.side === sd || blink.current?.side === 0 ? (ph ? '1' : '0.15') : '0.15'
     }
-    if (dashL.current) dashL.current.visible = ph && blink.current?.side === 1
-    if (dashR.current) dashR.current.visible = ph && blink.current?.side === -1
+    if (dashL.current) dashL.current.visible = ph && (blink.current?.side === 1 || blink.current?.side === 0)
+    if (dashR.current) dashR.current.visible = ph && (blink.current?.side === -1 || blink.current?.side === 0)
     const el = document.getElementById('velocimetro')
     if (el) el.textContent = `${Math.round(Math.abs(s.v) * 3.6)} km/h`
   })
@@ -456,7 +458,7 @@ export function DriveHud({ onExit }) {
         <div id="velocimetro" className="w-24 text-center text-2xl font-bold tabular-nums">0 km/h</div>
         <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
-          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
+          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · V balizas · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
           <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · Esc bajarse
         </div>
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
