@@ -278,7 +278,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
       if (d?.type === 'park') {
         // Un clic sin arrastrar planta uno de tamaño mediano
-        const size = d.place === 'parque' ? 40 : 120
+        const size = d.place === 'parque' ? (d.variant && d.variant !== 'verde' && d.variant !== 'praga' ? 90 : 40) : 120
         let end = d.end
         if (!end || Math.abs(end.x - d.start.x) < 6 || Math.abs(end.z - d.start.z) < 6) {
           d.start = { x: d.start.x - size / 2, z: d.start.z - size / 2 }
@@ -684,6 +684,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       applyErase(e)
     } else if (blockTools) {
       if (!u.blockId) {
+        // Parque sobre el pasto: se arrastra el tamaño como una plaza libre (no hace falta manzana)
+        if (toolDef.use === 'parque') {
+          const p = rayTerrain(docRef.current.terrain, e.ray)
+          if (p) drag.current = { type: 'park', place: 'parque', variant, start: p }
+          return
+        }
         // Pasto: lote suelto (arrastrando, una hilera)
         if (!LOT_SIZES[toolDef.use]) return
         checkpoint()

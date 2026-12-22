@@ -15,7 +15,7 @@ export const USES = {
   casas: { label: 'Casas', icon: '🏠' },
   edificios: { label: 'Edificios', icon: '🏢' },
   comercios: { label: 'Comercios', icon: '🏪' },
-  parque: { label: 'Parque (manzana)', icon: '🌳' },
+  parque: { label: 'Parque', icon: '🌳' },
   colegio: { label: 'Colegio', icon: '🏫' },
   universidad: { label: 'Universidad', icon: '🎓' },
   hospital: { label: 'Hospital', icon: '🏥' },
@@ -316,7 +316,7 @@ export const FLOOR_CHOICES = {
 export const floorChips = (use) => (FLOOR_CHOICES[use] || []).map((n) => ({ id: n, label: n ? `${n}` : 'Auto' }))
 // Lotes sueltos (sin barrio): clic en el pasto con Casas/Edificios/Comercios. Medida base por uso (ancho × fondo, m)
 // y la grilla invisible es del mismo tamaño, así los lotes vecinos quedan en fila
-export const LOT_SIZES = { casas: [12, 14], edificios: [18, 20], comercios: [14, 16] }
+export const LOT_SIZES = { casas: [12, 14], edificios: [18, 20], comercios: [14, 16], colegio: [50, 40], universidad: [100, 80], hospital: [60, 50], industria: [50, 40], parqueIndustrial: [120, 100], carcel: [90, 90], zoologico: [130, 110] }
 export const LOT_SCALES = [
   { id: 'chico', label: 'Chico', k: 0.75 },
   { id: 'normal', label: 'Normal', k: 1 },
@@ -369,7 +369,9 @@ const useTool = (id) => ({
   hint:
     id === 'vacio'
       ? 'Clic en una manzana (o arrastrá) para vaciarla'
-      : `Clic en una manzana, o arrastrá para pintar varias, con ${USES[id].label.toLowerCase()}`,
+      : id === 'parque'
+        ? 'Clic en una manzana para hacerla parque, o en el pasto: arrastrá el tamaño (no hace falta barrio)'
+        : `Clic en una manzana (arrastrá para varias) o en el pasto sin barrio: ${USES[id].label.toLowerCase()} suelto`,
 })
 
 const placeTool = (id, hint) => ({
