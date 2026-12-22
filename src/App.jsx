@@ -176,11 +176,25 @@ export default function App() {
       if (e.key === 'Shift') setShift(false)
       if (e.code === 'Space') setSpace(false)
     }
+    // Si la tecla se suelta fuera de la página (capturas, cambiar de app) no queda "apretada"
+    const reset = () => {
+      setShift(false)
+      setSpace(false)
+    }
+    const sync = (e) => {
+      if (!e.shiftKey) setShift(false)
+    }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('blur', reset)
+    window.addEventListener('pointermove', sync)
+    document.addEventListener('visibilitychange', reset)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', reset)
+      window.removeEventListener('pointermove', sync)
+      document.removeEventListener('visibilitychange', reset)
     }
   }, [undo, redo])
 

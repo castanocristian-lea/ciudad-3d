@@ -502,7 +502,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         let nd = docRef.current
         for (const k of path.keys) nd = setLane(nd, k, 'tranvia')
         commit(nd)
-        if (shift) setChain({ id: path.end, ...nd.nodes[path.end] })
+        if (e.shiftKey) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
           setChain(null)
           setLineEnd(null)
@@ -512,7 +512,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
       // Una vía no se dibuja encima de una calle que ya existe (no se superpone)
       if ((rail || kind === 'tranviaCalle') && alongRoad(docRef.current, chain, pt)) {
-        if (shift) setChain(pt)
+        if (e.shiftKey) setChain(pt)
         else {
           setChain(null)
           setLineEnd(null)
@@ -527,7 +527,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         commit(r.doc)
       }
       // Con Shift se sigue la misma calle; si no, termina acá
-      if (shift) setChain({ id: r.end, ...r.doc.nodes[r.end] })
+      if (e.shiftKey) setChain({ id: r.end, ...r.doc.nodes[r.end] })
       else {
         setChain(null)
         setLineEnd(null)
