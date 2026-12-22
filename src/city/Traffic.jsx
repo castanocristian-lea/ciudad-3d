@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KINDS, CAR_KIND_LIST, carGeos, cityUniforms, materials } from './materials'
+import { CAR_KINDS, DRAW_KINDS, EMERGENCY, carGeos, cityUniforms, materials } from './materials'
+import { makeSiren } from './sound'
+import { useThree } from '@react-three/fiber'
 import { signalAxis } from './layout'
 
 // ---------- Semáforos ----------
@@ -81,7 +83,7 @@ const poolTex = (() => {
 export const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 })
 const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 
-export function Traffic({ roads, cars, hide }) {
+export function Traffic({ roads, cars, hide, signs = [] }) {
   // Red de calles: cada calle con sus puntos y distancias; en cada esquina, qué calles salen
   const net = useMemo(() => {
     const R = roads.map((r) => {
@@ -90,6 +92,48 @@ export function Traffic({ roads, cars, hide }) {
       const [a, b] = r.key.split('|')
       return { r, acc, total: acc[acc.length - 1], a, b, ok: !r.rail && acc[acc.length - 1] > 1 }
     })
+    // Calles superpuestas (dos manzanas que dibujan la misma calle): queda una sola para el tránsito
+    const C = 10
+    const cell = {}
+    const order = R.map((x, i) => i).filter((i) => R[i].ok).sort((p, q) => R[q].total - R[p].total)
+    for (const i of order) {
+      const x = R[i]
+      const p = x.r.pts
+      let n = 0
+      let dup = 0
+      for (let d = 3; d < x.total - 3; d += 4) {
+        let a = 1
+        while (a < x.acc.length - 1 && x.acc[a] < d) a++
+        const A = p[a - 1]
+        const B = p[a]
+        const l = x.acc[a] - x.acc[a - 1] || 1
+        const u = (d - x.acc[a - 1]) / l
+        const px = A.x + (B.x - A.x) * u
+        const pz = A.z + (B.z - A.z) * u
+        const tx = (B.x - A.x) / l
+        const tz = (B.z - A.z) / l
+        n++
+        const list = cell[Math.floor(px / C) + ',' + Math.floor(pz / C)] || []
+        if (list.some((sg) => {
+          const ex = sg.B.x - sg.A.x
+          const ez = sg.B.z - sg.A.z
+          const L2 = ex * ex + ez * ez || 1
+          const t = Math.max(0, Math.min(1, ((px - sg.A.x) * ex + (pz - sg.A.z) * ez) / L2))
+          const dd = Math.hypot(px - sg.A.x - ex * t, pz - sg.A.z - ez * t)
+          return dd < Math.max(3, x.r.half * 0.6) && Math.abs((ex * tx + ez * tz) / Math.sqrt(L2)) > 0.9
+        })) dup++
+      }
+      if (n && dup / n > 0.6) {
+        x.ok = false
+        continue
+      }
+      for (let k2 = 0; k2 < p.length - 1; k2++) {
+        const A = p[k2]
+        const B = p[k2 + 1]
+        for (let cx = Math.floor((Math.min(A.x, B.x) - 4) / C); cx <= Math.floor((Math.max(A.x, B.x) + 4) / C); cx++)
+          for (let cz = Math.floor((Math.min(A.z, B.z) - 4) / C); cz <= Math.floor((Math.max(A.z, B.z) + 4) / C); cz++) (cell[cx + ',' + cz] ||= []).push({ A, B })
+      }
+    }
     const at = {}
     R.forEach((x, i) => {
       if (!x.ok) return
@@ -106,8 +150,35 @@ export function Traffic({ roads, cars, hide }) {
       x.axisB = signalAxis(Math.atan2(p[n - 1].x - p[n - 2].x, p[n - 1].z - p[n - 2].z))
       x.axisA = signalAxis(Math.atan2(p[0].x - p[1].x, p[0].z - p[1].z))
     }
+    // Señales: a qué calle y a qué altura quedan, y para qué sentido (la que está a la derecha del auto)
+    for (const [si, sg] of signs.entries()) {
+      let best = null
+      R.forEach((x, i) => {
+        if (!x.ok) return
+        const p = x.r.pts
+        for (let a = 1; a < p.length; a++) {
+          const A = p[a - 1]
+          const B = p[a]
+          const ex = B.x - A.x
+          const ez = B.z - A.z
+          const l = Math.hypot(ex, ez) || 1
+          const t = Math.max(0, Math.min(1, ((sg.x - A.x) * ex + (sg.z - A.z) * ez) / (l * l)))
+          const dx = sg.x - A.x - ex * t
+          const dz = sg.z - A.z - ez * t
+          const dd = Math.hypot(dx, dz)
+          if (dd < x.r.half + 8 && (!best || dd < best.dd)) best = { dd, i, d: x.acc[a - 1] + l * t }
+          if (best && best.i === i && best.dd === dd) {
+            // Derecha del sentido a→b (con +x a la izquierda mirando hacia +z): (-tz, tx)
+            const rx = -ez / l
+            const rz = ex / l
+            best.dir = dx * rx + dz * rz > 0 ? 1 : -1
+          }
+        }
+      })
+      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit })
+    }
     return { R, at, nodeR }
-  }, [roads])
+  }, [roads, signs])
 
   const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok), [cars, net, hide])
   const st = useMemo(
@@ -126,21 +197,25 @@ export function Traffic({ roads, cars, hide }) {
         ry: c.ry,
         brake: false,
         pause: 0,
+        // Algunos patrulleros, ambulancias y bomberos van en emergencia (balizas y sirena)
+        em: EMERGENCY.includes(c.kind) && (i * 13) % 5 < 2,
       })),
     [moving, net],
   )
   const groups = useMemo(() => {
-    const g = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []]))
-    st.forEach((s) => (g[s.c.kind] || g.sedan).push(s))
+    const g = Object.fromEntries(DRAW_KINDS.map((k) => [k, []]))
+    st.forEach((s) => (g[s.c.kind + (s.em ? 'E' : '')] || g[s.c.kind] || g.sedan).push(s))
     return g
   }, [st])
   const refs = useRef({})
+  const { camera } = useThree()
+  const siren = useMemo(() => makeSiren(), [])
   const pools = useRef()
   const o = useMemo(() => new THREE.Object3D(), [])
   const col = useMemo(() => new THREE.Color(), [])
 
   useEffect(() => {
-    for (const k of CAR_KIND_LIST) {
+    for (const k of DRAW_KINDS) {
       const m = refs.current[k]
       if (!m) continue
       groups[k].forEach((s, i) => m.body.setColorAt(i, col.set(s.c.color)))
@@ -157,6 +232,8 @@ export function Traffic({ roads, cars, hide }) {
     for (const s of st) (lanes[`${s.ri}|${s.dir}`] ||= []).push(s)
     for (const list of Object.values(lanes)) list.sort((p, q) => (p.d - q.d) * p.dir)
     const P = live.player
+    const hash = {}
+    for (const s of st) (hash[Math.floor(s.x / 12) + ',' + Math.floor(s.z / 12)] ||= []).push(s)
     // Quién está cruzando cada esquina ahora
     const occ = {}
     for (const s of st) {
@@ -176,15 +253,56 @@ export function Traffic({ roads, cars, hide }) {
         const node = s.dir > 0 ? x.b : x.a
         let want = s.vmax
         // Semáforo en la esquina a la que llega
-        if ((at[node]?.length || 0) >= 4) {
+        if (s.em) want = s.vmax * 1.45
+        if ((at[node]?.length || 0) >= 4 && !s.em) {
           const light = signalLight(s.dir > 0 ? x.axisB : x.axisA, t)
           const stop = remain - (nodeR[node] + 4)
           if (light !== 'g' && stop > -0.5 && !(light === 'y' && stop < 3)) want = Math.min(want, Math.max(0, stop) * 0.9)
         }
         // Esquina sin semáforo: si otro la está cruzando, espera
-        if ((at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
+        if (!s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           const stop = remain - (nodeR[node] + 3)
           if (stop > -1) want = Math.min(want, Math.max(0, stop) * 0.9)
+        }
+        // Señales de esta calle para este sentido
+        for (const sg of x.signs || []) {
+          if (sg.dir !== s.dir || s.em) continue
+          const rem = (sg.d - s.d) * s.dir
+          if (sg.kind === 'pare' && s.passed !== sg.id && rem > -1 && rem < 30) {
+            // STOP: frena del todo, espera un momento y sigue
+            want = Math.min(want, Math.max(0, rem - 1.5) * 0.8)
+            if (rem < 4 && s.v < 0.4) {
+              s.waitT = (s.waitT || 0) + k
+              if (s.waitT > 1.6) (s.passed = sg.id), (s.waitT = 0)
+            }
+          } else if (sg.kind === 'ceda' && rem > -2 && rem < 22) want = Math.min(want, 3.5 + Math.max(0, rem) * 0.3)
+          else if (sg.kind === 'velocidad' && rem < 8) s.limit = sg.limit
+          else if (sg.kind === 'escuela' && rem < 30 && rem > -60) want = Math.min(want, 5.5)
+        }
+        if (s.limit) want = Math.min(want, s.limit)
+        // Cualquier vehículo adelante (aunque venga por otra calle superpuesta o cruzada): frena, sin atravesarlo
+        {
+          const fx = Math.sin(s.ry)
+          const fz = Math.cos(s.ry)
+          const myL = (CAR_KINDS[s.c.kind]?.L || 4.5) / 2
+          let block = Infinity
+          const gx = Math.floor(s.x / 12)
+          const gz = Math.floor(s.z / 12)
+          for (let dx = -1; dx <= 1; dx++)
+            for (let dz = -1; dz <= 1; dz++)
+              for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
+                if (o2 === s) continue
+                const ox = o2.x - s.x
+                const oz = o2.z - s.z
+                const along = ox * fx + oz * fz
+                const lat = Math.abs(ox * fz - oz * fx)
+                if (along > 0 && along < 14 && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
+              }
+          if (block < Infinity) {
+            s.blockT = (s.blockT || 0) + k
+            // Si quedan trabados más de 5 s (cara a cara), el de menor número pasa
+            if (!(s.blockT > 5 && s.seed % 2)) want = Math.min(want, Math.max(0, block - 1.5) * 0.9)
+          } else s.blockT = 0
         }
         // Auto de adelante
         const ahead = list[j + 1]
@@ -203,7 +321,7 @@ export function Traffic({ roads, cars, hide }) {
           if (along > 0 && along < 20 && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
         }
         // Paradas cortas: de vez en cuando uno frena unos segundos (bajar a alguien, buscar lugar)
-        if (!VMAX[x.r.kind]) {
+        if (!VMAX[x.r.kind] && !s.em) {
           if (s.pause > 0) {
             s.pause -= k
             want = 0
@@ -222,6 +340,9 @@ export function Traffic({ roads, cars, hide }) {
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))
           else (s.dir = -1), (s.d = Math.max(0, nx.total - over))
           s.ri = ni
+          s.limit = 0
+          s.passed = -1
+          s.waitT = 0
           s.offT = laneOff(nx.r)
           s.vmax = (VMAX[nx.r.kind] || 9) * (0.85 + (s.seed % 10) / 33)
         }
@@ -233,7 +354,7 @@ export function Traffic({ roads, cars, hide }) {
     const pm = pools.current
     let pi = 0
     const out = []
-    for (const kind of CAR_KIND_LIST) {
+    for (const kind of DRAW_KINDS) {
       const m = refs.current[kind]
       const list = groups[kind]
       if (!m || !list.length) continue
@@ -286,11 +407,18 @@ export function Traffic({ roads, cars, hide }) {
       pm.instanceMatrix.needsUpdate = true
     }
     live.cars = out
+    // Sirena: se oye la del vehículo en emergencia más cercano (a quien maneja o a la cámara)
+    const L0 = live.player || camera.position
+    let near = Infinity
+    for (const s of st) if (s.em) near = Math.min(near, Math.hypot(s.x - L0.x, s.z - L0.z))
+    const vol = near < 160 ? (1 - near / 160) ** 2 : 0
+    siren.set(document.hidden ? 0 : vol * 0.5)
   })
+  useEffect(() => () => siren.set(0), [siren])
 
   return (
     <>
-      {CAR_KIND_LIST.map((kind) =>
+      {DRAW_KINDS.map((kind) =>
         groups[kind].length ? (
           <group key={`${kind}-${groups[kind].length}`}>
             <instancedMesh

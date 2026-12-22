@@ -330,7 +330,11 @@ export const CAR_KINDS = {
   policia: { L: 4.6, W: 1.84, wy: 0.33, wx: 1.4, pts: [[-2.3, 0.3], [2.3, 0.3], [2.3, 0.74], [1.28, 0.95], [0.56, 1.42], [-0.88, 1.42], [-1.58, 1.0], [-2.3, 0.92]], A: 3, B: 4, C: 5, D: 6, extra: 'policia' },
   ambulancia: { L: 5.6, W: 2.1, wy: 0.4, wx: 1.85, pts: [[-2.8, 0.4], [2.8, 0.4], [2.8, 1.0], [2.45, 1.3], [1.8, 2.25], [-2.75, 2.45], [-2.8, 2.25], [-2.8, 1.0]], A: 3, B: 4, C: 5, D: 6, extra: 'ambulancia' },
   moto: { L: 2.1, W: 0.8, moto: true },
+  // Autobomba: cabina roja y caja con escalera
+  bomberos: { L: 8.2, W: 2.5, wy: 0.52, wx: 3.0, pts: [[-4.1, 0.55], [4.1, 0.55], [4.1, 1.5], [3.85, 2.55], [2.7, 2.7], [2.6, 3.0], [-4.1, 3.0], [-4.1, 1.2]], A: 2, B: 3, C: 4, D: 2, extra: 'bomberos' },
 }
+// Vehículos con balizas y sirena; la versión "E" (en emergencia) tiene las balizas prendidas
+export const EMERGENCY = ['policia', 'ambulancia', 'bomberos']
 export const CAR_KIND_LIST = Object.keys(CAR_KINDS)
 const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 function painted(g, color) {
@@ -374,7 +378,9 @@ function motoGeometries() {
   return { body, detail }
 }
 
-function carGeometries(kind) {
+function carGeometries(kind, lit) {
+  const RED = lit ? '#ff0a12' : '#5e1418'
+  const BLUE = lit ? '#0a3cff' : '#1b2a5e'
   const K = CAR_KINDS[kind]
   if (K.moto) return motoGeometries()
   const bev = 0.1
@@ -411,18 +417,30 @@ function carGeometries(kind) {
   const roofX = (P[K.C][0] + P[K.B][0]) / 2
   if (K.extra === 'policia') {
     // Balizas roja y azul (titilan), franja azul y letras en la puerta
-    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, -0.33), '#ff0a12'))
-    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, 0.33), '#0a3cff'))
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, -0.33), RED))
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, 0.33), BLUE))
     for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.L * 0.82, 0.16, 0.02).translate(-0.05, 0.72, sz * (K.W / 2 + 0.035)), '#1f3f8f'))
   }
   if (K.extra === 'ambulancia') {
-    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, -0.45), '#ff0a12'))
-    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, 0.45), '#0a3cff'))
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, -0.45), RED))
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, 0.45), BLUE))
     for (const sz of [-1, 1]) {
       parts.push(painted(new THREE.BoxGeometry(K.L * 0.92, 0.22, 0.02).translate(0, 1.05, sz * (K.W / 2 + 0.035)), '#d32f2f'))
       // Cruz en el costado
       parts.push(painted(new THREE.BoxGeometry(0.62, 0.18, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
       parts.push(painted(new THREE.BoxGeometry(0.18, 0.62, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
+    }
+  }
+  if (K.extra === 'bomberos') {
+    // Balizas sobre la cabina, escalera arriba, franja blanca y persianas laterales
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.55).translate(P[K.B][0] - 0.3, P[K.C][1] + 0.1, -0.55), RED))
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.55).translate(P[K.B][0] - 0.3, P[K.C][1] + 0.1, 0.55), BLUE))
+    for (const sz of [-0.45, 0.45]) parts.push(painted(new THREE.BoxGeometry(6.4, 0.08, 0.08).translate(-0.9, 3.25, sz), '#c9ccd0'))
+    for (let i = 0; i < 13; i++) parts.push(painted(new THREE.BoxGeometry(0.06, 0.06, 0.9).translate(-4 + i * 0.52, 3.25, 0), '#c9ccd0'))
+    for (const x of [-3.6, 1.6]) parts.push(painted(new THREE.BoxGeometry(0.12, 0.25, 0.12).translate(x, 3.1, 0), '#3a3d42'))
+    for (const sz of [-1, 1]) {
+      parts.push(painted(new THREE.BoxGeometry(K.L * 0.96, 0.14, 0.02).translate(0, 1.3, sz * (K.W / 2 + 0.035)), '#f2f2f2'))
+      for (let i = 0; i < 4; i++) parts.push(painted(new THREE.BoxGeometry(1.2, 1.1, 0.02).translate(-3.3 + i * 1.4, 2.1, sz * (K.W / 2 + 0.03)), '#a8adb3'))
     }
   }
   if (kind === 'camion') {
@@ -438,7 +456,8 @@ function carGeometries(kind) {
   }
   return { body, detail }
 }
-export const carGeos = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, carGeometries(k)]))
+export const carGeos = Object.fromEntries([...CAR_KIND_LIST.map((k) => [k, carGeometries(k, false)]), ...EMERGENCY.map((k) => [k + 'E', carGeometries(k, true)])])
+export const DRAW_KINDS = [...CAR_KIND_LIST, ...EMERGENCY.map((k) => k + 'E')]
 
 // Farol: poste fino con base y farola tipo linterna
 const lampPole = mergeGeometries([

@@ -785,7 +785,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Instanced items={layout.houses} geometry={geometries.building} material={materials.houses} map={boxMap} />
       <Roofs roofs={layout.roofs} />
       <Cars cars={layout.cars} hide={hideCar} />
-      <Traffic roads={layout.roads} cars={layout.cars} hide={hideCar} />
+      <Traffic roads={layout.roads} cars={layout.cars} hide={hideCar} signs={layout.trafficSigns} />
       <Signals signals={layout.signals} />
       <StreetSigns signs={layout.streetSigns} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KINDS, carGeos, materials } from './city/materials'
+import { CAR_KINDS, EMERGENCY, carGeos, materials } from './city/materials'
+import { audio as getAudio, makeSiren } from './city/sound'
 import { NAV } from './Navigation'
 import { live } from './city/Traffic'
 import { cityUniforms } from './city/materials'
@@ -9,14 +10,14 @@ import { cityUniforms } from './city/materials'
 // Manejar un auto por la ciudad, desde adentro (o desde atrás con C).
 // W/↑ acelera · S/↓ frena y da marcha atrás · A/D o ←/→ dobla · Espacio freno de mano · C cambia la cámara · Esc sale.
 // Solo por calles: si se sale del asfalto, choca y frena.
-const SEAT = { sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
+const SEAT = { bomberos: [0.6, 2.4, 3.3], sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
 
 // Bocina: dos tonos mientras se mantiene la tecla
 let audio = null
 function hornOn() {
   try {
-    audio ||= new (window.AudioContext || window.webkitAudioContext)()
-    if (audio.state === 'suspended') audio.resume()
+    audio = getAudio()
+    if (!audio) return () => {}
     const gain = audio.createGain()
     gain.gain.setValueAtTime(0, audio.currentTime)
     gain.gain.linearRampToValueAtTime(0.35, audio.currentTime + 0.03)
@@ -134,6 +135,12 @@ export function Drive({ car, roads, layout, onExit }) {
   const dash = useMemo(() => new THREE.MeshStandardMaterial({ color: '#1c1e21', roughness: 0.8 }), [])
   const keys = useRef(new Set())
   const horn = useRef(null)
+  const spaceAt = useRef(0)
+  const [sirenOn, setSirenOn] = useState(false)
+  const siren = useMemo(() => makeSiren(), [])
+  useEffect(() => () => siren.set(0), [siren])
+  useEffect(() => setSirenOn(false), [car])
+  const revMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#3a3a3a', toneMapped: false }), [])
   const taps = useRef({ side: 0, at: 0 })
   const blink = useRef(null)
   const blinkL = useRef()
@@ -204,13 +211,18 @@ export function Drive({ car, roads, layout, onExit }) {
       if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'atras' : 'adentro'
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
       // El sonido del navegador se habilita con la primera tecla
-      try {
-        audio ||= new (window.AudioContext || window.webkitAudioContext)()
-        if (audio.state === 'suspended') audio.resume()
-      } catch {}
+      audio = getAudio()
       // Que Espacio no apriete el último botón tocado (por ejemplo 🚗)
       if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur?.()
-      if (e.code === 'Space' && !e.repeat) horn.current ||= hornOn()
+      if (e.code === 'Space' && !e.repeat) {
+        horn.current ||= hornOn()
+        // Doble toque en Espacio: sirena (solo policía, ambulancia y bomberos)
+        const now = performance.now()
+        if (EMERGENCY.includes(car.kind) && now - spaceAt.current < 380) {
+          setSirenOn((v) => !v)
+          spaceAt.current = 0
+        } else spaceAt.current = now
+      }
       // Doble toque rápido en una flecha (o A/D): guiño para ese lado; se apaga solo al terminar de doblar
       const side = e.code === 'ArrowLeft' || e.code === 'KeyA' ? 1 : e.code === 'ArrowRight' || e.code === 'KeyD' ? -1 : 0
       if (side && !e.repeat) {
@@ -280,14 +292,24 @@ export function Drive({ car, roads, layout, onExit }) {
       return n && n.score <= 0 ? n : null
     }
     // Calles + choques con edificios, postes, barandas y otros autos
-    const free = (x, z) => on(x, z) && !hitsGrid(grid, x, s.y, z, s.yaw)
-    if (free(nx, nz)) (s.x = nx), (s.z = nz)
+    // Si ya quedó pegado (otro auto se le metió encima), puede irse hacia el lado contrario del choque
+    const stuck = hitsGrid(grid, s.x, s.y, s.z, s.yaw)
+    const away = stuck && (!s.hitDir || Math.sign(s.v) === -s.hitDir)
+    const free = (x, z) => on(x, z) && (away || !hitsGrid(grid, x, s.y, z, s.yaw))
+    if (Math.abs(s.v) < 0.01) {
+    } else if (free(nx, nz)) (s.x = nx), (s.z = nz)
     else if (free(nx, s.z)) (s.x = nx), (s.v *= 0.96)
     else if (free(s.x, nz)) (s.z = nz), (s.v *= 0.96)
-    else s.v *= -0.2
+    else {
+      s.hitDir = Math.sign(s.v)
+      s.v = 0
+    }
+    if (!stuck && s.hitDir && Math.abs(s.v) > 0.5) s.hitDir = 0
     live.player = { x: s.x, z: s.z }
     // Luz de freno y faros (de noche alumbran la calle)
     const braking = brake && s.v > 0.3
+    revMat.color.set(s.v < -0.2 ? '#ffffff' : '#3a3a3a')
+    siren.set(sirenOn && !document.hidden ? 0.45 : 0)
     tailMat.color.set(braking ? '#ff2a1a' : cityUniforms.uNight.value > 0.3 ? '#a3140c' : '#5a0d08')
     if (spot.current) {
       spot.current.intensity = cityUniforms.uNight.value * 120
@@ -346,7 +368,7 @@ export function Drive({ car, roads, layout, onExit }) {
   })
 
   if (!car) return null
-  const g = carGeos[car.kind] || carGeos.sedan
+  const g = carGeos[car.kind + (sirenOn ? 'E' : '')] || carGeos[car.kind] || carGeos.sedan
   const [sx, sy, sz] = SEAT[car.kind] || SEAT.sedan
   const f = sy / 1.12
   const KD = CAR_KINDS[car.kind] || CAR_KINDS.sedan
@@ -360,6 +382,13 @@ export function Drive({ car, roads, layout, onExit }) {
       <mesh geometry={g.body} material={paint} castShadow />
       <mesh geometry={g.detail} material={materials.carDetail} />
       {/* Luces traseras (se prenden fuerte al frenar) y faros que iluminan la calle de noche */}
+      {/* Luz de marcha atrás */}
+      {!moto &&
+        [-1, 1].map((k) => (
+          <mesh key={'rev' + k} position={[k * (W / 2 - 0.62), 0.78, -half - 0.05]} material={revMat}>
+            <boxGeometry args={[0.18, 0.14, 0.06]} />
+          </mesh>
+        ))}
       <group ref={tail}>
         {[-1, 1].map((k) => (
           <mesh key={k} position={[k * (W / 2 - 0.3), 0.78, -half - 0.05]} material={tailMat}>
@@ -424,7 +453,7 @@ export function DriveHud({ onExit }) {
         <div id="velocimetro" className="w-24 text-center text-2xl font-bold tabular-nums">0 km/h</div>
         <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
-          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · Espacio bocina · Shift freno de mano
+          W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
           <br />C cámara adentro/atrás · arrastrar mira al costado · Esc bajarse
         </div>
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
