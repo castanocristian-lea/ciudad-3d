@@ -1002,6 +1002,34 @@ const MONUMENTS = {
     const T = placeFrame(p)
     const y = p.y
     const e = p.variant || 'austro'
+    if (e === 'buenosaires') {
+      // Obelisco de Buenos Aires (1936): 67,5 m, base de 6,8 m que se afina a 3,5 m, punta piramidal,
+      // ventanita arriba, sobre una plaza de baldosas con canteros de pasto y faroles alrededor
+      plinthPlaza(L, T, p, 28, '#cfc8b8')
+      for (const [gx, gz, gw, gd] of [[-8.5, 0, 7, 22], [8.5, 0, 7, 22], [0, -8.5, 10, 5], [0, 8.5, 10, 5]]) {
+        L.boxes.push(T.box(gx, gz, gw, gd, y + 0.15, 0.25, '#5f8f43'))
+        L.boxes.push(T.box(gx, gz, gw + 0.3, gd + 0.3, y + 0.15, 0.18, '#a9a294'))
+      }
+      L.boxes.push(T.box(0, 0, 9, 9, y + 0.15, 0.35, '#bdb5a4'))
+      L.boxes.push(T.box(0, 0, 7.6, 7.6, y + 0.5, 0.35, '#c9c1b0'))
+      const H = 63.5
+      const n = 40
+      for (let k = 0; k < n; k++) {
+        const t = k / n
+        const w = 6.8 + (3.5 - 6.8) * (t + 0.5 / n)
+        L.boxes.push(T.box(0, 0, w, w, y + 0.85 + H * t, H / n + 0.02, k % 8 === 0 ? '#e9e5da' : '#f1ede3'))
+      }
+      // Puerta de servicio abajo y ventanita arriba (en los cuatro lados la ventana está solo al frente)
+      L.boxes.push(T.box(0, 3.42, 1.1, 0.08, y + 0.85, 2, '#55524b'))
+      L.boxes.push(T.box(0, 1.82, 0.7, 0.08, y + 61.2, 1, '#2f3338'))
+      L.roofs.push(T.box(0, 0, 3.5, 3.5, y + 0.85 + H, 4, '#f1ede3'))
+      // Inscripciones (placas oscuras) en la base
+      for (const [ix, iz, iw, id_] of [[0, 3.42, 4, 0.06], [0, -3.42, 4, 0.06], [3.42, 0, 0.06, 4], [-3.42, 0, 0.06, 4]]) L.boxes.push(T.box(ix, iz, iw, id_, y + 4, 1.4, '#9e978a'))
+      for (const [lx, lz] of [[-12.5, -12.5], [12.5, -12.5], [-12.5, 12.5], [12.5, 12.5], [0, -13], [0, 13]]) L.lamps.push({ ...T.W(lx, lz), y: y + 0.15 })
+      for (const [bx, bz] of [[-8.5, -11.5], [8.5, -11.5], [-8.5, 11.5], [8.5, 11.5]]) L.trees.push({ ...T.W(bx, bz), y: y + 0.4, s: 0.9, kind: 'redondo', color: '#4f7f38' })
+      addPlaceMeta(L, id, p, T, 14, 14, 70)
+      return
+    }
     plinthPlaza(L, T, p, 10)
     if (e === 'austro') {
       // Columna barroca con estatuas y remate dorado (como la columna mariana)

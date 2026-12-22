@@ -126,6 +126,7 @@ export const VARIANTS = {
     { id: 'central', label: 'Jefatura central', w: 34, d: 28, h: 16 },
   ],
   obelisco: [
+    { id: 'buenosaires', label: 'Obelisco de Buenos Aires', w: 30, d: 30, h: 68 },
     { id: 'austro', label: 'Austrohúngara (Praga)' },
     { id: 'ochenta', label: 'Años 80' },
     { id: 'actual', label: '2026' },
@@ -230,7 +231,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'austro', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [
