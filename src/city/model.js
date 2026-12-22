@@ -144,12 +144,17 @@ export function rayTerrain(t, ray) {
   const o = ray.origin
   const d = ray.direction
   if (d.y >= 0) return null
-  let prev = 0
-  for (let s = 0; s < 14000; s += 2.5) {
+  // Arranca donde el rayo entra a la franja de alturas posibles (≤ 230 m) y avanza con pasos que crecen
+  // con la distancia: desde lejos (mapa de 30 km) el rayo tiene que llegar igual al suelo
+  const s0 = o.y > 230 ? (230 - o.y) / d.y : 0
+  const sEnd = (o.y + 30) / -d.y
+  let prev = s0
+  for (let s = s0; s <= sEnd + 5; s += Math.max(2.5, s * 0.004)) {
     const x = o.x + d.x * s
     const y = o.y + d.y * s
     const z = o.z + d.z * s
     if (Math.abs(x) > WORLD / 2 || Math.abs(z) > WORLD / 2) {
+      // Fuera del mapa: el pasto de alrededor está a 0
       if (y < 0) return { x, y: 0, z }
       prev = s
       continue
@@ -157,7 +162,7 @@ export function rayTerrain(t, ray) {
     if (y <= heightAt(t, x, z)) {
       let lo = prev
       let hi = s
-      for (let k = 0; k < 10; k++) {
+      for (let k = 0; k < 14; k++) {
         const m = (lo + hi) / 2
         const ym = o.y + d.y * m
         if (ym <= heightAt(t, o.x + d.x * m, o.z + d.z * m)) hi = m
