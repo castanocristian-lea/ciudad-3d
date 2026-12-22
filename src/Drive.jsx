@@ -3,11 +3,70 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { carGeos, materials } from './city/materials'
 import { NAV } from './Navigation'
+import { live } from './city/Traffic'
+import { cityUniforms } from './city/materials'
 
 // Manejar un auto por la ciudad, desde adentro (o desde atrás con C).
 // W/↑ acelera · S/↓ frena y da marcha atrás · A/D o ←/→ dobla · Espacio freno de mano · C cambia la cámara · Esc sale.
 // Solo por calles: si se sale del asfalto, choca y frena.
 const SEAT = { sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9] }
+
+// Obstáculos: edificios, cajas altas (barandas, carteles, postes) y autos estacionados, en una grilla
+const CELL = 8
+function buildGrid(layout, hide) {
+  const g = new Map()
+  const add = (o) => {
+    const r = Math.hypot(o.w, o.d) / 2
+    for (let i = Math.floor((o.x - r) / CELL); i <= Math.floor((o.x + r) / CELL); i++)
+      for (let j = Math.floor((o.z - r) / CELL); j <= Math.floor((o.z + r) / CELL); j++) {
+        const k = i * 100003 + j
+        if (!g.has(k)) g.set(k, [])
+        g.get(k).push(o)
+      }
+  }
+  for (const key of ['towers', 'shops', 'houses']) for (const b of layout?.[key] || []) add({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y0: b.y, y1: b.y + b.h })
+  for (const b of layout?.boxes || []) if (b.h >= 0.5 || b.y > 0.5) if (b.w < 60 && b.d < 60 && (b.h >= 0.5 || (b.d > 1 && b.w < 0.2))) add({ x: b.x, z: b.z, w: Math.max(b.w, 0.15), d: Math.max(b.d, 0.15), ry: b.ry || 0, y0: b.y, y1: b.y + b.h })
+  for (const c of layout?.cars || []) if (c !== hide && (c.parked || c.ri === undefined)) add({ x: c.x, z: c.z, w: 1.9, d: 4.5, ry: c.ry || 0, y0: c.y, y1: c.y + 1.5 })
+  return g
+}
+function hitsGrid(g, x, y, z, yaw) {
+  const fx = Math.sin(yaw)
+  const fz = Math.cos(yaw)
+  for (const k of [-1.5, 0, 1.5]) {
+    const cx = x + fx * k
+    const cz = z + fz * k
+    const list = g.get(Math.floor(cx / CELL) * 100003 + Math.floor(cz / CELL))
+    if (!list) continue
+    for (const o of list) {
+      if (o.y1 < y + 0.35 || o.y0 > y + 1.6) continue
+      const c = Math.cos(o.ry)
+      const sn = Math.sin(o.ry)
+      const dx = cx - o.x
+      const dz = cz - o.z
+      const lx = dx * c - dz * sn
+      const lz = dx * sn + dz * c
+      const qx = Math.max(-o.w / 2, Math.min(o.w / 2, lx))
+      const qz = Math.max(-o.d / 2, Math.min(o.d / 2, lz))
+      if (Math.hypot(lx - qx, lz - qz) < 0.95) return true
+    }
+  }
+  // Autos que circulan
+  for (const m of live.cars) {
+    const dx = m.x - x
+    const dz = m.z - z
+    if (dx * dx + dz * dz > 49) continue
+    const c = Math.cos(m.ry)
+    const sn = Math.sin(m.ry)
+    for (const k of [-1.5, 0, 1.5]) {
+      const lx = (x + fx * k - m.x) * c - (z + fz * k - m.z) * sn
+      const lz = (x + fx * k - m.x) * sn + (z + fz * k - m.z) * c
+      const qx = Math.max(-0.95, Math.min(0.95, lx))
+      const qz = Math.max(-2.25, Math.min(2.25, lz))
+      if (Math.hypot(lx - qx, lz - qz) < 0.95) return true
+    }
+  }
+  return false
+}
 
 function nearestRoad(segs, x, z) {
   let best = null
@@ -23,7 +82,7 @@ function nearestRoad(segs, x, z) {
   return best
 }
 
-export function Drive({ car, roads, onExit }) {
+export function Drive({ car, roads, layout, onExit }) {
   const { camera, controls, gl } = useThree()
   const body = useRef()
   const cabin = useRef()
@@ -40,6 +99,10 @@ export function Drive({ car, roads, onExit }) {
     }
     return out
   }, [roads])
+  const grid = useMemo(() => buildGrid(layout, car?.src || car), [layout, car])
+  const spot = useRef()
+  const tail = useRef()
+  const tailMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#5a0d08', toneMapped: false }), [])
   const paint = useMemo(() => {
     const m = materials.carBody.clone()
     m.color.set(car?.color || '#c33')
@@ -55,6 +118,7 @@ export function Drive({ car, roads, onExit }) {
     camera.near = 0.1
     camera.updateProjectionMatrix()
     return () => {
+      live.player = null
       const s = st.current
       const fx = Math.sin(s.yaw)
       const fz = Math.cos(s.yaw)
@@ -132,10 +196,21 @@ export function Drive({ car, roads, onExit }) {
       if (offRoad) return !n || n.score <= cur.score + 0.5 ? n || {} : null
       return n && n.score <= 0 ? n : null
     }
-    if (on(nx, nz)) (s.x = nx), (s.z = nz)
-    else if (on(nx, s.z)) (s.x = nx), (s.v *= 0.96)
-    else if (on(s.x, nz)) (s.z = nz), (s.v *= 0.96)
-    else s.v *= -0.25
+    // Calles + choques con edificios, postes, barandas y otros autos
+    const free = (x, z) => on(x, z) && !hitsGrid(grid, x, s.y, z, s.yaw)
+    if (free(nx, nz)) (s.x = nx), (s.z = nz)
+    else if (free(nx, s.z)) (s.x = nx), (s.v *= 0.96)
+    else if (free(s.x, nz)) (s.z = nz), (s.v *= 0.96)
+    else s.v *= -0.2
+    live.player = { x: s.x, z: s.z }
+    // Luz de freno y faros (de noche alumbran la calle)
+    const braking = brake && s.v > 0.3
+    tailMat.color.set(braking ? '#ff2a1a' : cityUniforms.uNight.value > 0.3 ? '#a3140c' : '#5a0d08')
+    if (spot.current) {
+      spot.current.intensity = cityUniforms.uNight.value * 120
+      spot.current.target.position.set(s.x + fx * 25, s.y, s.z + fz * 25)
+      spot.current.target.updateMatrixWorld()
+    }
     // Altura y pendiente de la calle (puentes, rampas)
     const here = nearestRoad(segs, s.x, s.z)
     const ahead = nearestRoad(segs, s.x + fx * 2, s.z + fz * 2)
@@ -180,6 +255,15 @@ export function Drive({ car, roads, onExit }) {
     <group ref={body}>
       <mesh geometry={g.body} material={paint} castShadow />
       <mesh geometry={g.detail} material={materials.carDetail} />
+      {/* Luces traseras (se prenden fuerte al frenar) y faros que iluminan la calle de noche */}
+      <group ref={tail}>
+        {[-1, 1].map((k) => (
+          <mesh key={k} position={[k * (W / 2 - 0.3), 0.78, -half - 0.05]} material={tailMat}>
+            <boxGeometry args={[0.38, 0.18, 0.06]} />
+          </mesh>
+        ))}
+      </group>
+      <spotLight ref={spot} position={[0, 0.8, half]} angle={0.55} penumbra={0.6} distance={60} decay={1.2} color="#fff1d0" intensity={0} castShadow={false} />
       {/* Interior: capó, tablero, volante, parantes y techo (se ven desde el asiento) */}
       <group ref={cabin}>
         <mesh position={[0, 0.8 * f, base + hood / 2]} material={paint}>

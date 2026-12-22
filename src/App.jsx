@@ -256,7 +256,7 @@ export default function App() {
         <CameraFly target={fly} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
         <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} />
-        {driving && <Drive car={driving} roads={layout?.roads} onExit={stopDrive} />}
+        {driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -281,7 +281,7 @@ export default function App() {
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water terrain={doc.terrain} rev={doc.terrainRev} />
             {layout && <MountainTrees terrain={doc.terrain} rev={doc.terrainRev} slabs={layout.slabs} roads={layout.roads} />}
-            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving} />
+            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
         <OrbitControls

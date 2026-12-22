@@ -5,6 +5,24 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 } }
 
+// De noche se prenden los faros (blanco cálido) y las luces traseras (rojo) de todos los autos
+function carLightsAtNight(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNight = cityUniforms.uNight
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        vec3 lc = vColor.rgb;
+        float head = step(0.9, lc.r) * step(0.85, lc.g) * step(lc.b, 0.88) * step(0.7, lc.b);
+        float tail = step(0.6, lc.r) * step(lc.g, 0.25) * step(lc.b, 0.25);
+        totalEmissiveRadiance += uNight * (head * vec3(3.2, 2.9, 2.2) + tail * vec3(1.6, 0.1, 0.05));`,
+      )
+  }
+  return m
+}
+
 // Huecos en el terreno y el agua (trincheras de calles bajo nivel): máscara sobre todo el mapa
 export const CUT_N = 2048
 export const cutUniforms = {
@@ -235,7 +253,7 @@ export const materials = {
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
   carBody: new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.45 }),
-  carDetail: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }),
+  carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
   leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),

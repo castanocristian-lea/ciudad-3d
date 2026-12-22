@@ -106,6 +106,7 @@ export function buildLayout(doc) {
     hits: [],
     labels: [],
     cars: [],
+    signals: [],
     streetSigns: [],
   }
   const half = doc.road / 2
@@ -145,7 +146,6 @@ export function buildLayout(doc) {
     }
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8)
-    if (!e.bridge && !lvA && !lvB) addWaterRails(L, pts, hw, doc.terrain)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
   addStreetSigns(L, doc, half)
@@ -875,7 +875,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
 // Autos en las calles (siempre los mismos para cada calle)
 function addCars(L, doc, prints = []) {
   const half = doc.road / 2
-  for (const r of L.roads) {
+  for (const [ri, r] of L.roads.entries()) {
     if (r.rail) continue
     const H = HW[r.kind]
     let h = 0
@@ -898,13 +898,15 @@ function addCars(L, doc, prints = []) {
       const side = rnd() < 0.5 ? 1 : -1
       // Algunos van por el carril, otros estacionados junto al cordón
       const Av = AVE[r.kind]
+      // Solo se estaciona donde hay estacionamiento (avenidas y bulevares); en el resto, todos circulan
+      const parked = !!Av && rnd() < 0.45
       const off = H
         ? H.med + 0.8 + ((r.half - H.med - 0.8) / H.n) * (Math.floor(rnd() * H.n) + 0.5)
         : Av
-          ? rnd() < 0.45
+          ? parked
             ? r.half - Av.park / 2 - 0.2
             : Av.med + 0.5 + ((r.half - Av.park - Av.med - 0.5) / 2) * (Math.floor(rnd() * 2) + 0.5)
-          : rnd() < 0.5 ? half - 1.3 : half * 0.45
+          : half * 0.45
       const x = a.x + (b.x - a.x) * t + -tz * off * side
       const z = a.z + (b.z - a.z) * t + tx * off * side
       const y = a.y + (b.y - a.y) * t + 0.05
@@ -913,7 +915,7 @@ function addCars(L, doc, prints = []) {
       const k = rnd()
       // Inclinado como la calle (puentes, rampas): la nariz sube o baja según hacia dónde mira
       const slope = ((b.y - a.y) / l) * (side < 0 ? -1 : 1)
-      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van' })
+      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van', ri, d, side, off, parked })
     }
   }
 }
@@ -956,7 +958,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'bosque' || p.type === 'selva') return null
+  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
@@ -1374,6 +1376,9 @@ const TL = {
 }
 const tlStyle = (era) => TL[era] || TL.original
 
+// Eje de un semáforo (0 = norte-sur, 1 = este-oeste) según hacia dónde mira
+export const signalAxis = (ry) => Math.round((((ry % Math.PI) + Math.PI) % Math.PI) / (Math.PI / 2)) % 2
+
 function trafficHead(L, x, y, z, ry, small = false, era) {
   const S = tlStyle(era)
   const s = small ? 0.7 : 1
@@ -1384,7 +1389,7 @@ function trafficHead(L, x, y, z, ry, small = false, era) {
     for (const sd of [1, -1]) {
       const ox = Math.sin(ry) * 0.21 * s * sd
       const oz = Math.cos(ry) * 0.21 * s * sd
-      L.boxes.push({ x: x + ox, y: y + (1.0 - i * 0.38) * s, z: z + oz, w: 0.26 * s, d: 0.04, h: 0.24 * s, ry, color: c })
+      L.signals.push({ x: x + ox, y: y + (1.0 - i * 0.38) * s, z: z + oz, w: 0.26 * s, h: 0.24 * s, ry, slot: i, axis: signalAxis(ry) })
       // Viseras sobre cada luz
       if (S.visor) L.boxes.push({ x: x + ox * 1.5, y: y + (1.2 - i * 0.38) * s, z: z + oz * 1.5, w: 0.3 * s, d: 0.16, h: 0.04, ry, color: S.head })
     }
@@ -1407,6 +1412,17 @@ function trafficPost(L, x, y, z, ry, ax, az, era, h = 4.6) {
 }
 
 const ROADWORKS = {
+  // Baranda de hierro a lo largo (local z): postes cada ~2 m y dos travesaños
+  baranda(rnd, p, L, id) {
+    const T = placeFrame(p)
+    const y = p.y
+    const len = p.d || 2
+    const n = Math.max(1, Math.round(len / 2))
+    for (let i = 0; i <= n; i++) L.boxes.push({ ...T.box(0, -len / 2 + (i * len) / n, 0.08, 0.08, y, 1.05, '#2f3338'), keep: true })
+    L.boxes.push({ ...T.box(0, 0, 0.07, len + 0.08, y + 1.0, 0.07, '#2f3338'), keep: true })
+    L.boxes.push({ ...T.box(0, 0, 0.04, len, y + 0.5, 0.04, '#2f3338'), keep: true })
+    L.hits.push({ id, x: p.x, y: y + 0.5, z: p.z, w: 0.6, d: len, h: 1.2, ry: p.ry })
+  },
   senal(rnd, p, L, id) {
     const T = placeFrame(p)
     const y = p.y

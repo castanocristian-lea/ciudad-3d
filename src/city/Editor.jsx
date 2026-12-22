@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Instanced } from './CityView'
+import { live } from './Traffic'
 import { geometries, materials } from './materials'
 import {
   addPlace,
@@ -194,6 +195,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [dragDoc, setDragDoc] = useState(null)
   const dragDocRef = useRef(null)
   const [hoverHandle, setHoverHandle] = useState(null)
+  const driveTimer = useRef(null)
   const toolDef = TOOL_BY_ID[tool] || {}
   const variant = toolDef.variantKey ? options.variants[toolDef.variantKey] : null
   const freeArea = !!PLACES[toolDef.place]?.free
@@ -519,6 +521,23 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setChain(null)
         setLineEnd(null)
       }
+    } else if (toolDef.place === 'baranda') {
+      // Baranda: clic donde empieza y clic donde termina (Shift sigue desde ahí)
+      const p = groundPoint(e)
+      if (!p) return
+      const sy = e.point && Math.abs(e.point.y - p.y) < 3 ? e.point.y : p.y
+      if (!chain) return setChain({ ...p, y: sy })
+      const dx = p.x - chain.x
+      const dz = p.z - chain.z
+      const l = Math.hypot(dx, dz)
+      if (l < 0.5) return
+      checkpoint()
+      commit(addPlace(docRef.current, { type: 'baranda', x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), w: 0.4, d: l }))
+      if (e.shiftKey) setChain({ ...p, y: sy })
+      else {
+        setChain(null)
+        setLineEnd(null)
+      }
     } else if (placeDef) {
       const p = groundPoint(e)
       if (!p) return
@@ -598,9 +617,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const p = groundPoint(e)
       if (p) setGhost({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) })
     }
-    if (streetTool && chain) {
+    if ((streetTool || toolDef.place === 'baranda') && chain) {
       const p = groundPoint(e)
-      if (p) setLineEnd(snapPoint(p))
+      if (p) setLineEnd(toolDef.place === 'baranda' ? p : snapPoint(p))
     }
     if (!d) return
     if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
@@ -692,7 +711,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
     if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
-    else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
+    else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], tool === 'baranda' ? 0.5 : doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
     if (dragDoc) {
       const d = drag.current
@@ -723,7 +742,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const dv = e.ray.direction
         const hitT = e.distance ?? Infinity
         let best = null
-        for (const c of cars) {
+        // Estacionados (posición fija) y los que circulan (posición de ahora)
+        const pool = [...cars.filter((c) => c.parked || c.ri === undefined), ...live.cars.map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
+        for (const c of pool) {
           const vx = c.x - o.x
           const vy = c.y + 0.8 - o.y
           const vz = c.z - o.z
@@ -733,9 +754,15 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const tol = Math.max(2.2, t * 0.012)
           if (d < tol && (!best || t < best.t)) best = { t, c }
         }
-        if (best) onDrive(best.c)
+        // Espera un instante: si es un doble clic (volar), no se sube al auto
+        if (best) {
+          const c = best.c
+          clearTimeout(driveTimer.current)
+          driveTimer.current = setTimeout(() => onDrive(c), 260)
+        }
       }}
       onDoubleClick={(e) => {
+        clearTimeout(driveTimer.current)
         // Mirar: doble clic vuela hasta ese punto
         if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
         setChain(null)

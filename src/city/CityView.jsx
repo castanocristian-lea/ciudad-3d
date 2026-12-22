@@ -5,6 +5,7 @@ import { Html } from '@react-three/drei'
 import { CAR_KIND_LIST, CUT_N, carGeos, cutUniforms, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt } from './model'
+import { Signals, Traffic } from './Traffic'
 
 const noRaycast = () => null
 
@@ -94,7 +95,8 @@ const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx })
 function Cars({ cars, hide }) {
   const g = useMemo(() => {
     const out = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []]))
-    for (const c of cars) if (c !== hide) (out[c.kind] || out.sedan).push(c)
+    // Los que circulan los dibuja el tránsito (Traffic); acá quedan los estacionados
+    for (const c of cars) if (c !== hide && (c.parked || c.ri === undefined)) (out[c.kind] || out.sedan).push(c)
     return out
   }, [cars, hide])
   return CAR_KIND_LIST.map((k) => (
@@ -636,6 +638,8 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Instanced items={layout.houses} geometry={geometries.building} material={materials.houses} map={boxMap} />
       <Roofs roofs={layout.roofs} />
       <Cars cars={layout.cars} hide={hideCar} />
+      <Traffic roads={layout.roads} cars={layout.cars} hide={hideCar} />
+      <Signals signals={layout.signals} />
       <StreetSigns signs={layout.streetSigns} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
