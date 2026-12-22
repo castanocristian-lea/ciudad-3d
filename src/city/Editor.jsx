@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Instanced } from './CityView'
 import { geometries, materials } from './materials'
@@ -33,9 +34,52 @@ const rayAtHeight = (ray, y) => {
   return ray.intersectPlane(plane, hit) ? { x: hit.x, z: hit.z } : null
 }
 
-const handleMap = (s) => (h) => ({ x: h.x, y: h.y + 1.2, z: h.z, sx: s, sy: s, sz: s })
-const nodeHandleMap = handleMap(2.2)
-const curveHandleMap = handleMap(1.6)
+// Puntos de edición del mismo tamaño en pantalla, cerca o lejos; el que está bajo el mouse crece
+function ScreenHandles({ items, size, material, hover, onHover, far = 900, ...rest }) {
+  const ref = useRef()
+  const last = useRef({ key: '', hover: -2 })
+  const o = useMemo(() => new THREE.Object3D(), [])
+  useFrame(({ camera }) => {
+    const mesh = ref.current
+    if (!mesh) return
+    const cp = camera.position
+    const key = `${cp.x.toFixed(1)},${cp.y.toFixed(1)},${cp.z.toFixed(1)},${items.length}`
+    if (key === last.current.key && hover === last.current.hover && last.current.items === items) return
+    last.current = { key, hover, items }
+    const f = Math.tan(((camera.fov || 45) * Math.PI) / 360) * 2
+    items.forEach((h, i) => {
+      const y = h.y + 0.6
+      const dist = Math.hypot(h.x - cp.x, y - cp.y, h.z - cp.z)
+      // Lejos se esconden (no tapan la ciudad); se acercan para editarlos
+      const s = dist > far ? 0 : Math.min(14, dist * f * size) * (i === hover ? 1.5 : 1) * Math.min(1, (far - dist) / (far * 0.2))
+      o.position.set(h.x, y, h.z)
+      o.scale.setScalar(s)
+      o.updateMatrix()
+      mesh.setMatrixAt(i, o.matrix)
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.computeBoundingSphere()
+  })
+  if (!items.length) return null
+  return (
+    <instancedMesh
+      key={items.length}
+      ref={ref}
+      args={[geometries.sphere, material, items.length]}
+      renderOrder={12}
+      onPointerMove={(e) => {
+        if (e.instanceId !== hover) onHover(e.instanceId)
+        document.body.style.cursor = 'grab'
+      }}
+      onPointerOut={() => {
+        onHover(-1)
+        document.body.style.cursor = ''
+      }}
+      {...rest}
+    />
+  )
+}
+
 const boxMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry ?? 0, sx: c.w, sy: c.h ?? 1.5, sz: c.d })
 
 // Cajas finas que siguen una línea de puntos (vista previa de calles)
@@ -123,6 +167,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [chain, setChain] = useState(null) // inicio de la calle que se está dibujando
   const [lineEnd, setLineEnd] = useState(null)
   const [ghost, setGhost] = useState(null)
+  // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
+  const [dragDoc, setDragDoc] = useState(null)
+  const dragDocRef = useRef(null)
+  const [hoverHandle, setHoverHandle] = useState(null)
   const toolDef = TOOL_BY_ID[tool] || {}
   const variant = toolDef.variantKey ? options.variants[toolDef.variantKey] : null
   const freeArea = !!PLACES[toolDef.place]?.free
@@ -137,6 +185,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const up = () => {
       const d = drag.current
       drag.current = null
+      if ((d?.type === 'node' || d?.type === 'curve') && dragDocRef.current) {
+        setDoc(dragDocRef.current)
+        dragDocRef.current = null
+        setDragDoc(null)
+      }
       if (d?.type === 'rect' && d.end) {
         const plan = planGrid(docRef.current, d.start, d.end, options.blockSize)
         checkpoint()
@@ -550,24 +603,55 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (d.type === 'brush') {
       brushAt(e.ray)
     } else if (d.type === 'node') {
-      const n = docRef.current.nodes[d.id]
+      const base = docRef.current
+      const n = base.nodes[d.id]
       const p = rayAtHeight(e.ray, n.y)
-      if (p) commit(moveNode(docRef.current, d.id, p.x, p.z))
+      if (!p) return
+      let { x, z } = p
+      // Se alinea con las esquinas vecinas (escuadra) salvo con Shift
+      if (!e.shiftKey) {
+        const near = []
+        for (const ed of deriveEdges(base).values()) {
+          if (ed.a === d.id) near.push(base.nodes[ed.b])
+          else if (ed.b === d.id) near.push(base.nodes[ed.a])
+        }
+        const tol = 2.5
+        let bx = null
+        let bz = null
+        for (const m of near) {
+          if (Math.abs(m.x - x) < tol && (bx === null || Math.abs(m.x - x) < Math.abs(bx - x))) bx = m.x
+          if (Math.abs(m.z - z) < tol && (bz === null || Math.abs(m.z - z) < Math.abs(bz - z))) bz = m.z
+        }
+        if (bx !== null) x = bx
+        if (bz !== null) z = bz
+      }
+      const nd = moveNode(base, d.id, x, z)
+      dragDocRef.current = nd
+      setDragDoc(nd)
     } else if (d.type === 'curve') {
-      const A = docRef.current.nodes[d.a]
-      const B = docRef.current.nodes[d.b]
+      const base = docRef.current
+      const A = base.nodes[d.a]
+      const B = base.nodes[d.b]
       const p = rayAtHeight(e.ray, (A.y + B.y) / 2)
-      if (p) commit(setCurve(docRef.current, d.key, { x: 2 * p.x - (A.x + B.x) / 2, z: 2 * p.z - (A.z + B.z) / 2 }))
+      if (!p) return
+      const mx = (A.x + B.x) / 2
+      const mz = (A.z + B.z) / 2
+      // Cerca de la recta, vuelve a ser recta (salvo con Shift)
+      const straight = !e.shiftKey && Math.hypot(p.x - mx, p.z - mz) < 2
+      const nd = setCurve(base, d.key, straight ? null : { x: 2 * p.x - mx, z: 2 * p.z - mz })
+      dragDocRef.current = nd
+      setDragDoc(nd)
     }
   }
 
   // Puntos para mover esquinas y curvar calles
   const handles = useMemo(() => {
     if (tool !== 'calles') return null
-    const nodes = Object.entries(doc.nodes).map(([id, n]) => ({ id, ...n }))
-    const curves = [...deriveEdges(doc).values()].map((e) => ({ ...e, ...edgeMidpoint(doc, e.a, e.b) }))
+    const D = dragDoc || doc
+    const nodes = Object.entries(D.nodes).map(([id, n]) => ({ id, ...n, y: n.y + (n.lv || 0) }))
+    const curves = [...deriveEdges(D).values()].map((e) => ({ ...e, ...edgeMidpoint(D, e.a, e.b) }))
     return { nodes, curves }
-  }, [tool, doc])
+  }, [tool, doc, dragDoc])
 
   const preview = useMemo(() => {
     const out = []
@@ -585,6 +669,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (ghost) out.push(ghost)
     if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
+    if (dragDoc) {
+      const d = drag.current
+      for (const ed of deriveEdges(dragDoc).values()) {
+        if (d?.type === 'node' ? ed.a === d.id || ed.b === d.id : ed.key === d?.key) out.push(...stripBoxes(sampleEdge(dragDoc, ed.a, ed.b), doc.road + 1))
+      }
+    }
     if (hoverId?.startsWith('e:')) {
       const [a, b] = hoverId.slice(2).split('|')
       if (doc.nodes[a] && doc.nodes[b]) out.push(...stripBoxes(sampleEdge(doc, a, b), doc.road + 1))
@@ -594,7 +684,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc])
+  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc, dragDoc])
 
   return (
     <group
@@ -635,14 +725,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
 
       {handles && (
         <>
-          <Instanced
+          <ScreenHandles
             items={handles.curves}
-            geometry={geometries.sphere}
+            size={0.006}
+            far={550}
             material={materials.handleCurve}
-            map={curveHandleMap}
-            castShadow={false}
-            receiveShadow={false}
-            renderOrder={11}
+            hover={hoverHandle?.kind === 'c' ? hoverHandle.i : -1}
+            onHover={(i) => setHoverHandle(i < 0 ? null : { kind: 'c', i })}
             onPointerDown={(e) => {
               if (e.button !== 0 || navigating) return
               e.stopPropagation()
@@ -657,14 +746,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
               commit(setCurve(docRef.current, c.key, null))
             }}
           />
-          <Instanced
+          <ScreenHandles
             items={handles.nodes}
-            geometry={geometries.sphere}
+            size={0.0085}
             material={materials.handleNode}
-            map={nodeHandleMap}
-            castShadow={false}
-            receiveShadow={false}
-            renderOrder={12}
+            hover={hoverHandle?.kind === 'n' ? hoverHandle.i : -1}
+            onHover={(i) => setHoverHandle(i < 0 ? null : { kind: 'n', i })}
             onPointerDown={(e) => {
               if (e.button !== 0 || navigating) return
               e.stopPropagation()
