@@ -524,7 +524,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const p = rayTerrain(docRef.current.terrain, ray)
     if (!p) return
     const d = docRef.current
-    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift, variant)
+    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift, variant, d.waterKind)
     commit({ ...d, terrainRev: d.terrainRev + 1 })
   }
 
@@ -647,7 +647,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       checkpoint()
       // Copia nueva del terreno, así el deshacer conserva la anterior
       const d = docRef.current
-      const next = { ...d, terrain: d.terrain.slice(), terrainRev: d.terrainRev + 1 }
+      // waterKind: qué tipo de agua se pintó en cada punto (lago, laguna, río, mar)
+      const next = { ...d, terrain: d.terrain.slice(), waterKind: d.waterKind ? d.waterKind.slice() : new Uint8Array(d.terrain.length), terrainRev: d.terrainRev + 1 }
       docRef.current = next
       drag.current = { type: 'brush' }
       brushAt(e.ray)

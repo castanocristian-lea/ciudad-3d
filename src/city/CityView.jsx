@@ -313,7 +313,7 @@ export function MountainTrees({ terrain, rev, slabs, roads }) {
   return <Trees trees={trees} />
 }
 
-export function Water({ terrain, rev }) {
+export function Water({ terrain, kinds, rev }) {
   // Pasto alrededor del mapa, para que no se vea el borde
   const F = 30000
   const side = (F - WORLD) / 2
@@ -357,12 +357,39 @@ export function Water({ terrain, rev }) {
   useLayoutEffect(() => {
     const pos = geo.attributes.position
     const col = geo.attributes.color
-    const shallow = new THREE.Color('#4f9c9a')
-    const deep = new THREE.Color('#1c4f6e')
+    // Cada tipo de agua con su color: orilla → hondo (y cuántos metros tarda en oscurecer)
+    const LOOK = [
+      ['#4f9c9a', '#1c4f6e', 2], // sin tipo (pintada antes)
+      ['#3f8f9c', '#1a4c6c', 4], // lago: azul verdoso
+      ['#7c9a5a', '#4d6b3e', 1.6], // laguna: verde, turbia
+      ['#8a8a62', '#5a6a55', 2.5], // río: pardo, con barro
+      ['#38c0c4', '#0a2a55', 12], // mar: turquesa en la orilla, azul marino en lo hondo
+    ].map(([a, b, d]) => [new THREE.Color(a), new THREE.Color(b), d])
+    const foam = new THREE.Color('#f2f6f5')
     const c = new THREE.Color()
+    const N = SEG + 1
+    // El tipo de un punto: el que se pintó más cerca (busca en un radio chico, porque el borde no se pinta)
+    const kindAt = (x, z) => {
+      if (!kinds) return 0
+      const cx = Math.round((x + WORLD / 2) / (WORLD / SEG))
+      const cz = Math.round((z + WORLD / 2) / (WORLD / SEG))
+      for (let r = 0; r <= 3; r++)
+        for (let dz = -r; dz <= r; dz++)
+          for (let dx = -r; dx <= r; dx++) {
+            const k = kinds[Math.min(SEG, Math.max(0, cz + dz)) * N + Math.min(SEG, Math.max(0, cx + dx))]
+            if (k) return k
+          }
+      return 0
+    }
     for (let i = 0; i < pos.count; i++) {
-      const depth = WATER_Y - heightAt(terrain, pos.getX(i), pos.getZ(i))
-      c.copy(shallow).lerp(deep, Math.min(1, Math.max(0, depth / 2)))
+      const x = pos.getX(i)
+      const z = pos.getZ(i)
+      const depth = WATER_Y - heightAt(terrain, x, z)
+      const [a, b, d] = LOOK[kindAt(x, z)] || LOOK[0]
+      c.copy(a).lerp(b, Math.min(1, Math.max(0, depth / d)))
+      // Espuma blanca donde rompe la ola (mar) o borde claro en la orilla
+      const k = kindAt(x, z)
+      if (depth > -0.2 && depth < (k === 4 ? 0.9 : 0.25)) c.lerp(foam, (k === 4 ? 0.55 : 0.2) * (1 - Math.max(0, depth) / (k === 4 ? 0.9 : 0.25)))
       col.setXYZ(i, c.r, c.g, c.b)
     }
     col.needsUpdate = true

@@ -98,7 +98,8 @@ export function ridged(x, z) {
 // Profundidad de cada tipo de agua (m bajo el terreno) y altura de la playa
 const WATER_DEPTH = { lago: -3.5, laguna: -1.6, rio: -2.6, mar: -16 }
 
-export function brush(t, x, z, radius, mode, invert, variant) {
+export const WATER_KINDS = ['', 'lago', 'laguna', 'rio', 'mar']
+export function brush(t, x, z, radius, mode, invert, variant, kinds) {
   const c0 = clamp(Math.floor((x - radius + WORLD / 2) / CELL), 0, SEG)
   const c1 = clamp(Math.ceil((x + radius + WORLD / 2) / CELL), 0, SEG)
   const r0 = clamp(Math.floor((z - radius + WORLD / 2) / CELL), 0, SEG)
@@ -122,6 +123,7 @@ export function brush(t, x, z, radius, mode, invert, variant) {
       } else {
         const target = invert ? 0.2 : WATER_DEPTH[variant] ?? -3.5
         t[i] += (target - t[i]) * Math.min(1, f * 0.35)
+        if (kinds && f > 0.05) kinds[i] = invert ? 0 : Math.max(1, WATER_KINDS.indexOf(variant || 'lago'))
       }
     }
   }

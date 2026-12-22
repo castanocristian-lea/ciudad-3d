@@ -297,7 +297,7 @@ export default function App() {
             }}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
-            <Water terrain={doc.terrain} rev={doc.terrainRev} />
+            <Water terrain={doc.terrain} kinds={doc.waterKind} rev={doc.terrainRev} />
             {layout && <MountainTrees terrain={doc.terrain} rev={doc.terrainRev} slabs={layout.slabs} roads={layout.roads} />}
             <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
