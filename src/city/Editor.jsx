@@ -25,6 +25,7 @@ import {
   setCurve,
   setUse,
   setLane,
+  setPave,
 } from './model'
 import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
@@ -286,7 +287,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const x = (d.start.x + d.end.x) / 2
           const z = (d.start.z + d.end.z) / 2
           checkpoint()
-          setDoc(addPlace(docRef.current, { type: d.place, x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
+          setDoc(addPlace(docRef.current, { type: d.place, ...(d.place === 'parque' && d.variant ? { variant: d.variant } : {}), x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
         }
       }
       if (d?.type === 'zone' && d.end) {
@@ -490,7 +491,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
   // Vías y calles con exactamente el mismo sistema: cuadra por cuadra, Shift sigue desde la última esquina
-  const railTool = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle')) && !(tool === 'bajoNivel' || tool === 'elevado' || (options.level && options.level !== 'nivel'))
+  const railTool = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren', 'empedrado', 'empedradoTram'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle')) && !(tool === 'bajoNivel' || tool === 'elevado' || (options.level && options.level !== 'nivel'))
   const snapPoint = (p) => {
     const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) : null)
     return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
@@ -533,7 +534,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const u = e.object.userData
     if (tool === 'manzanas' || freeArea || tool === 'borrarZona') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
-      if (p) drag.current = { type: freeArea ? 'park' : tool === 'manzanas' ? 'rect' : 'zone', place: toolDef.place, start: p }
+      if (p) drag.current = { type: freeArea ? 'park' : tool === 'manzanas' ? 'rect' : 'zone', place: toolDef.place, variant, start: p }
     } else if (streetTool) {
       const p = groundPoint(e)
       if (!p) return
@@ -544,12 +545,17 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       // Nivel: bajo tierra (trinchera), a nivel o elevada (viaducto); las rampas salen solas al conectar
       const lv = tool === 'bajoNivel' ? LEVEL_Y.bajo : tool === 'elevado' ? LEVEL_Y.alto : tool === 'puente' ? 0 : LEVEL_Y[options.level || 'nivel']
       // Vías: si hay calle, siguen la calle (rieles en esas cuadras); si no, vía libre con la forma que se quiera
-      const railOnStreet = (kind === 'tranviaCalle' || kind === 'tranvia' || kind === 'tren') && !lv
+      const cobble = kind === 'empedrado' || kind === 'empedradoTram'
+      const railOnStreet = (kind === 'tranviaCalle' || kind === 'tranvia' || kind === 'tren' || cobble) && !lv
       const path = railOnStreet && chain.id && pt.id ? streetPath(docRef.current, chain, pt) : null
       if (path) {
         checkpoint()
         let nd = docRef.current
-        for (const k of path.keys) nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
+        // Empedrar sobre calles que ya existen: cambia el piso de esas cuadras (y con tranvía, le suma los rieles)
+        for (const k of path.keys) {
+          if (cobble) nd = setPave(nd, k, 'adoquin')
+          if (kind !== 'empedrado') nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
+        }
         commit(nd)
         if (e.shiftKey) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
@@ -561,7 +567,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
       const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : undefined
       const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
-      if ((kind === 'tranviaCalle' || kind === 'bulevarTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
+      if ((kind === 'tranviaCalle' || kind === 'bulevarTram' || kind === 'empedradoTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
+      if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)

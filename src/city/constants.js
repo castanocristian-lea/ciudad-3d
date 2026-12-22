@@ -61,6 +61,17 @@ export const PLACES = {
   selva: { label: 'Selva', icon: '🌴', free: true },
 }
 
+// Épocas de estilo, iguales para manzanas, locales y monumentos
+export const STYLE_ERAS = [
+    { id: 'medieval', label: 'Medieval' },
+    { id: 'austro', label: 'Austrohúngara (Praga)' },
+    { id: 'paris', label: 'París y Buenos Aires' },
+    { id: 'ochenta', label: 'Años 80' },
+    { id: 'noventa', label: 'Años 90' },
+    { id: 'dosmil', label: '2000' },
+    { id: 'actual', label: '2026' },
+  ]
+
 // Estilos para elegir (para que no sea todo igual)
 export const VARIANTS = {
   casas: [
@@ -130,32 +141,18 @@ export const VARIANTS = {
     { id: 'chica', label: 'Comisaría de barrio', w: 16, d: 14, h: 7 },
     { id: 'central', label: 'Jefatura central', w: 34, d: 28, h: 16 },
   ],
+  parque: [
+    { id: 'verde', label: '🌳 Plaza verde' },
+    { id: 'praga', label: '🏰 Plaza empedrada (Praga)' },
+  ],
   obelisco: [
     { id: 'buenosaires', label: 'Obelisco de Buenos Aires', w: 30, d: 30, h: 68 },
-    { id: 'austro', label: 'Austrohúngara (Praga)' },
-    { id: 'ochenta', label: 'Años 80' },
-    { id: 'actual', label: '2026' },
+    ...STYLE_ERAS,
   ],
-  torre: [
-    { id: 'austro', label: 'Austrohúngara (Praga)' },
-    { id: 'ochenta', label: 'Años 80' },
-    { id: 'actual', label: '2026' },
-  ],
-  puerta: [
-    { id: 'austro', label: 'Austrohúngara (Praga)' },
-    { id: 'ochenta', label: 'Años 80' },
-    { id: 'actual', label: '2026' },
-  ],
-  estatua: [
-    { id: 'austro', label: 'Austrohúngara (Praga)' },
-    { id: 'ochenta', label: 'Años 80' },
-    { id: 'actual', label: '2026' },
-  ],
-  fuente: [
-    { id: 'austro', label: 'Austrohúngara (Praga)' },
-    { id: 'ochenta', label: 'Años 80' },
-    { id: 'actual', label: '2026' },
-  ],
+  torre: STYLE_ERAS,
+  puerta: STYLE_ERAS,
+  estatua: STYLE_ERAS,
+  fuente: STYLE_ERAS,
   bomberos: [
     { id: 'chica', label: 'Cuartel de barrio', w: 16, d: 20, h: 8 },
     { id: 'central', label: 'Cuartel central', w: 26, d: 26, h: 10 },
@@ -205,6 +202,8 @@ export const VARIANTS = {
   calle: [
     { id: 'calle', label: '🛣️ Calle' },
     { id: 'tranviaCalle', label: '🚋 Calle con tranvía' },
+    { id: 'empedrado', label: '🪨 Calle empedrada (adoquines)' },
+    { id: 'empedradoTram', label: '🪨🚋 Empedrada con tranvía' },
     { id: 'avenida', label: '🏙️ Avenida (2 por lado + estacionamiento)' },
     { id: 'bulevar', label: '🌳 Bulevar (cantero verde en el medio)' },
     { id: 'bulevarTram', label: '🚋 Bulevar con tranvía por el cantero' },
@@ -216,6 +215,8 @@ export const VARIANTS = {
   via: [
     { id: 'calle', label: '🛣️ Calle' },
     { id: 'tranviaCalle', label: '🚋 Calle con tranvía' },
+    { id: 'empedrado', label: '🪨 Calle empedrada (adoquines)' },
+    { id: 'empedradoTram', label: '🪨🚋 Empedrada con tranvía' },
     { id: 'avenida', label: '🏙️ Avenida (2 por lado + estacionamiento)' },
     { id: 'bulevar', label: '🌳 Bulevar (cantero verde en el medio)' },
     { id: 'bulevarTram', label: '🚋 Bulevar con tranvía por el cantero' },
@@ -256,16 +257,13 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
-export const ERAS = [
-  { id: 'mezcla', label: 'Mezcla' },
-  { id: 'austro', label: 'Austrohúngara (Praga)' },
-  { id: 'ochenta', label: 'Años 80' },
-  { id: 'actual', label: '2026' },
-  { id: 'original', label: 'Original' },
-]
+export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
+// Cada época nueva usa la arquitectura base de su familia y le suma lo propio
+export const ERA_FAMILY = { medieval: 'austro', paris: 'austro', noventa: 'ochenta', dosmil: 'actual' }
+export const eraBase = (e) => ERA_FAMILY[e] || e
 // Pisos que se pueden elegir al construir (0 = automático, como hasta ahora)
 export const FLOOR_CHOICES = {
   casas: [0, 1, 2, 3, 4],

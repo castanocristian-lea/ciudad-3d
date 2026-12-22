@@ -384,7 +384,8 @@ function useCuts(cuts) {
 function RoadSets({ roads, road, cuts }) {
   useCuts(cuts)
   const sets = useMemo(() => ({
-    calles: roads.filter((r) => !r.rail && !r.kind),
+    calles: roads.filter((r) => !r.rail && !r.kind && !r.pave),
+    empedradas: roads.filter((r) => !r.rail && !r.kind && r.pave),
     autopista: roads.filter((r) => r.kind === 'autopista'),
     autovia: roads.filter((r) => r.kind === 'autovia'),
     avenida: roads.filter((r) => r.kind === 'avenida'),
@@ -395,6 +396,7 @@ function RoadSets({ roads, road, cuts }) {
   return (
     <>
       <Roads roads={sets.calles} width={road} />
+      {sets.empedradas.length > 0 && <Roads roads={sets.empedradas} width={road} material={materials.cobble} />}
       {sets.autopista.length > 0 && <Roads roads={sets.autopista} width={27} />}
       {sets.autovia.length > 0 && <Roads roads={sets.autovia} width={21} />}
       {sets.avenida.length > 0 && <Roads roads={sets.avenida} width={20} />}
@@ -777,6 +779,8 @@ function patchMaterial(color) {
 export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   // Luces sueltas (bare) de monumentos y luminarias: solo la farola, sin poste
   const poles = useMemo(() => layout.lamps.filter((l) => !l.bare), [layout.lamps])
+  const discsPlain = useMemo(() => layout.discs.filter((d) => !d.pave), [layout.discs])
+  const discsPaved = useMemo(() => layout.discs.filter((d) => d.pave), [layout.discs])
   return (
     <group>
       {layout.hits.map((h) => (
@@ -797,7 +801,9 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
         <Label key={l.id} l={l} />
       ))}
       <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
-      <Instanced items={layout.discs} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
+      <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
+      <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
+      <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
       <Instanced items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} />
       {layout.slabs.map((s) => (
         <BlockSlab key={s.id} slab={s} hovered={s.id === hoverId} />

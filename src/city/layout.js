@@ -2,7 +2,7 @@
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -110,6 +110,7 @@ export function buildLayout(doc) {
     discs: [],
     cyls: [],
     roads: [],
+    paved: [],
     signs: [],
     hits: [],
     labels: [],
@@ -122,6 +123,7 @@ export function buildLayout(doc) {
   // Calles (de manzanas y sueltas) y puentes
   const ends = []
   const roadNodes = new Set()
+  const plainNodes = new Set()
   const nodeR = {}
   L.cuts = []
   const hwOf = (e) => (ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
@@ -137,7 +139,8 @@ export function buildLayout(doc) {
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave })
+    if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (e.rail) {
       addRailTrack(L, pts, e.rail)
@@ -153,17 +156,20 @@ export function buildLayout(doc) {
       addAvenue(L, pts, hw, e.kind, e.lane, nodeR, e)
     } else {
       if (e.lane) addLane(L, pts, half, e.lane)
-      if (!e.bridge && tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
-      addDashes(L.dashes, pts, half + 5.5)
+      // Empedradas: sin líneas pintadas (como en el centro de Praga)
+      if (!e.pave) {
+        if (!e.bridge && tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
+        addDashes(L.dashes, pts, half + 5.5)
+      }
     }
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8, (nodeR[e.a] || hw) + SIDEWALK_W, (nodeR[e.b] || hw) + SIDEWALK_W)
   }
-  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
+  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
-  for (const b of Object.values(doc.blocks)) if (TL[b.era]) for (const n of b.n) nodeEra[n] ||= b.era
+  for (const b of Object.values(doc.blocks)) if (TL[eraBase(b.era)]) for (const n of b.n) nodeEra[n] ||= eraBase(b.era)
   addCrossings(L, ends, half, nodeEra, nodeR)
 
   // Manzanas
@@ -206,7 +212,9 @@ export function buildLayout(doc) {
     const free = (it) => it.keep || !prints.some((f) => inRect(f, it.x, it.z))
     for (const k of [...LISTS, 'trees', 'streetSigns']) L[k] = L[k].filter(free)
   }
-  for (const [id, p] of places) {
+  for (const [id, p0] of places) {
+    // Épocas nuevas: el local se arma con la arquitectura de su familia (los colores salen de la época real)
+    const p = p0.era || MONUMENTS[p0.type] ? { ...p0, era: eraBase(p0.era), era0: p0.era, variant: MONUMENTS[p0.type] ? eraBase(p0.variant) : p0.variant } : p0
     const rnd = mulberry32(p.seed)
     const pmark = p.era && p.era !== 'original' ? [L.towers.length, L.shops.length, L.houses.length, L.roofs.length, L.boxes.length] : null
     if (p.type === 'parque') freePark(rnd, p, L, id)
@@ -228,7 +236,7 @@ export function buildLayout(doc) {
   return L
 }
 
-const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes', 'cyls']
+const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes', 'cyls', 'paved']
 
 // ---------- Puentes y calles sueltas ----------
 function densify(pts, step) {
@@ -1992,9 +2000,71 @@ function station(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))
 }
 
+// Plaza empedrada estilo Praga: adoquines, columna con estatua dorada, fuente, faroles, bancos, tilos,
+// puestos de mercado y mesitas de café en el borde
+function pragueSquare(rnd, p, L) {
+  const T = placeFrame(p)
+  const y = p.y + 0.3
+  const W = p.w
+  const D = p.d
+  L.paved.push(T.box(0, 0, W, D, p.y - 0.6, 0.9))
+  // Columna (tipo Mariánský sloup) en el centro
+  const c = T.W(0, 0)
+  L.boxes.push(T.box(0, 0, 6, 6, y, 0.5, '#8d8a84'))
+  L.boxes.push(T.box(0, 0, 4.6, 4.6, y + 0.5, 0.5, '#9a978f'))
+  L.boxes.push(T.box(0, 0, 2.6, 2.6, y + 1, 2.2, '#b3ada2'))
+  L.cyls.push({ x: c.x, y: y + 3.2, z: c.z, r: 0.45, h: 11, color: '#c9c2b4' })
+  L.boxes.push(T.box(0, 0, 1.3, 1.3, y + 14.2, 0.5, '#b3ada2'))
+  L.cyls.push({ x: c.x, y: y + 14.7, z: c.z, r: 0.32, h: 1.9, color: '#d4af37' })
+  L.cyls.push({ x: c.x, y: y + 16.6, z: c.z, r: 0.18, h: 0.4, color: '#e0bd4a' })
+  // Fuente octogonal a un costado
+  if (W > 30 && D > 30) {
+    const f = T.W(W * 0.25, D * 0.22)
+    L.cyls.push({ x: f.x, y, z: f.z, r: 3.4, h: 0.7, color: '#a8a296' })
+    L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 3.0, h: 0.25, color: '#4f7f9a' })
+    L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 0.5, h: 2.4, color: '#a8a296' })
+    L.cyls.push({ x: f.x, y: y + 2.9, z: f.z, r: 1.1, h: 0.25, color: '#a8a296' })
+  }
+  // Faroles y bancos alrededor
+  const ring = [T.W(-W / 2 + 2, -D / 2 + 2), T.W(W / 2 - 2, -D / 2 + 2), T.W(W / 2 - 2, D / 2 - 2), T.W(-W / 2 + 2, D / 2 - 2)].map((q) => ({ ...q, y }))
+  addLamps(L.lamps, ring, y)
+  for (const [lx, lz, r] of [[6, 0, 0], [-6, 0, 0], [0, 6, 1], [0, -6, 1]]) L.boxes.push({ ...T.box(lx, lz, r ? 1.8 : 0.6, r ? 0.6 : 1.8, y, 0.45, '#5a4030') })
+  // Tilos en las esquinas
+  for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    if (W < 24 || D < 24) break
+    tree(rnd, L, T.W(sx * (W / 2 - 5), sz * (D / 2 - 5)), y, range(rnd, 1, 1.3))
+  }
+  // Mercado: puestitos de madera con techo rojo a dos aguas
+  if (W > 36) {
+    const n = Math.min(8, Math.floor((W - 20) / 5))
+    for (let i = 0; i < n; i++) {
+      const lx = -W / 2 + 8 + i * 5
+      const lz = -D / 2 + 7
+      L.boxes.push(T.box(lx, lz, 3.2, 2.2, y, 1.1, '#8a5a34'))
+      L.boxes.push(T.box(lx, lz - 0.9, 3.2, 0.12, y + 1.1, 1.3, '#6b4528'))
+      L.roofs.push(T.box(lx, lz, 3.8, 2.8, y + 2.4, 1.0, pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22'])))
+    }
+  }
+  // Mesitas con sombrillas de un café
+  if (D > 36) {
+    for (let i = 0; i < 5; i++) {
+      const q = T.W(-W * 0.3 + i * 4, D / 2 - 6)
+      L.cyls.push({ x: q.x, y, z: q.z, r: 0.45, h: 0.75, color: '#e8e2d6' })
+      L.cyls.push({ x: q.x, y, z: q.z, r: 0.05, h: 2.4, color: '#5a5a5a' })
+      L.cyls.push({ x: q.x, y: y + 2.3, z: q.z, r: 1.4, h: 0.12, color: pick(rnd, ['#f2efe6', '#8a2a22', '#2f4f3a']) })
+    }
+  }
+}
+
 function freePark(rnd, p, L, id) {
   const T = placeFrame(p)
   const y = p.y + 0.3
+  if (p.variant === 'praga') {
+    pragueSquare(rnd, p, L)
+    L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
+    if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 20 })
+    return
+  }
   L.boxes.push(T.box(0, 0, p.w, p.d, p.y - 0.6, 0.9, '#5f9a4a'))
   L.boxes.push(T.box(0, 0, p.w, 2.2, y, 0.04, '#d8c9a3'))
   L.boxes.push(T.box(0, 0, 2.2, p.d, y, 0.04, '#d8c9a3'))
@@ -2367,7 +2437,12 @@ const ERA = {
   austro: { colors: ['#e9d9a6', '#e8c48a', '#efe3c4', '#e7b9a8', '#cfdcc0', '#f1e8d0', '#d9c4a0', '#f0d9b5'], maxH: 22 },
   ochenta: { colors: ['#b8b2a7', '#9e9a92', '#c9bfae', '#8d8578', '#a89f8d', '#cfc8b8'], maxH: 45 },
   actual: { colors: ['#f4f4f2', '#e9ecee', '#a7c4cf', '#d8e3e8', '#b98b5e', '#2f3b45'], maxH: 120 },
+  medieval: { colors: ['#efe6d2', '#e6d8b8', '#dcc69a', '#f2ead8', '#d9c3a0', '#e8d2b0'], maxH: 13 },
+  paris: { colors: ['#e9dfc8', '#e3d6bb', '#efe6d3', '#ddd0b3', '#e6dac0'], maxH: 24 },
+  noventa: { colors: ['#dccbbb', '#c99784', '#e8ded1', '#9fb2b5', '#bfa992', '#d8bcae'], maxH: 70 },
+  dosmil: { colors: ['#8fb0c0', '#7b98a8', '#b9cbd3', '#dfe5e8', '#5e7886', '#a5b8bf'], maxH: 160 },
 }
+const MED_ROOFS = ['#7a3a28', '#6b3423', '#8a4530', '#5e3a2a']
 const ERA_KEYS = Object.keys(ERA)
 
 // Transforma lo que generó una manzana al estilo de una época
@@ -2436,9 +2511,10 @@ function applyFloors(L, mark, block) {
 }
 
 function applyEra(L, mark, block, rnd) {
-  const era = block.era === 'mezcla' ? ERA_KEYS[Math.floor(rnd() * ERA_KEYS.length)] : block.era
-  const E = ERA[era]
+  const real = block.era === 'mezcla' ? ERA_KEYS[Math.floor(rnd() * ERA_KEYS.length)] : block.era
+  const E = ERA[real]
   if (!E) return
+  const era = eraBase(real)
   const [iT, iS, iH, iR] = mark
   // Techos: se rehacen según la época
   L.roofs.length = iR
@@ -2449,12 +2525,45 @@ function applyEra(L, mark, block, rnd) {
       it.color = pick(rnd, E.colors)
       if (it.h > E.maxH && !block.floors) it.h = E.maxH * range(rnd, 0.75, 1)
       const top = it.y + it.h
-      if (era === 'austro') {
+      if (real === 'medieval') {
+        // Entramado de madera: vigas oscuras por piso y en las esquinas, piso de arriba saliente y techo muy empinado
+        const beam = pick(rnd, ['#3b2a1e', '#4a3324', '#2f2219'])
+        if (it.h > 5) L.boxes.push({ ...it, y: it.y + 3.2, w: it.w * 1.07, d: it.d * 1.07, h: top - it.y - 3.2, color: it.color })
+        for (let yy = it.y + 3.0; yy < top - 0.5; yy += 3) L.boxes.push({ ...it, y: yy, w: it.w * 1.08, d: it.d * 1.08, h: 0.28, color: beam })
+        for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) L.boxes.push({ ...shift(it, (sx * it.w * 1.07) / 2, (sz * it.d * 1.07) / 2), y: it.y, w: 0.3, d: 0.3, h: it.h, color: beam })
+        L.boxes.push({ ...it, y: top - 0.25, w: it.w * 1.08, d: it.d * 1.08, h: 0.25, color: beam })
+        L.roofs.push({ ...it, y: top, w: it.w * 1.14, d: it.d * 1.14, h: Math.max(4, Math.min(10, Math.min(it.w, it.d) * 0.8)), color: pick(rnd, MED_ROOFS) })
+      } else if (real === 'paris') {
+        // Haussmann: piedra crema, balcón corrido de hierro en el 2º y el último piso, mansarda de zinc con chimeneas
+        L.boxes.push({ ...it, y: it.y, w: it.w * 1.03, d: it.d * 1.03, h: Math.min(it.h, 3.6), color: shade(it.color, 0.93) })
+        for (const yy of [it.y + 6.6, top - 3.4]) {
+          if (yy < it.y + 4) continue
+          L.boxes.push({ ...it, y: yy, w: it.w * 1.07, d: it.d * 1.07, h: 0.18, color: shade(it.color, 1.08) })
+          L.boxes.push({ ...it, y: yy + 0.95, w: it.w * 1.07, d: it.d * 1.07, h: 0.08, color: '#1d2126' })
+        }
+        L.boxes.push({ ...it, y: top - 0.6, w: it.w * 1.05, d: it.d * 1.05, h: 0.6, color: shade(it.color, 1.1) })
+        L.boxes.push({ ...it, y: top, w: it.w * 0.97, d: it.d * 0.97, h: 2.9, color: '#5b6670' })
+        L.roofs.push({ ...it, y: top + 2.9, w: it.w * 0.9, d: it.d * 0.9, h: 1.4, color: '#4e5862' })
+        const nc = Math.max(1, Math.floor(it.w / 7))
+        for (let i = 0; i < nc; i++) L.boxes.push({ ...shift(it, (-0.5 + (i + 0.5) / nc) * it.w * 0.8, it.d * 0.3), y: top + 2.9, w: 1.4, d: 0.6, h: 1.8, color: '#c9b49a' })
+      } else if (era === 'austro') {
         // Cornisa clara y techo de tejas
         L.boxes.push({ ...it, y: top - 0.9, w: it.w * 1.04, d: it.d * 1.04, h: 0.7, color: '#f6f1e6' })
         L.boxes.push({ ...it, y: it.y + 3.4, w: it.w * 1.02, d: it.d * 1.02, h: 0.35, color: '#f6f1e6' })
         L.roofs.push({ ...it, y: top, w: it.w * 1.06, d: it.d * 1.06, h: Math.max(2, Math.min(6, Math.min(it.w, it.d) * 0.4)), color: pick(rnd, RED_ROOFS) })
         if (it.h > 12 && rnd() < 0.15) L.roofs.push({ ...it, x: it.x, y: top + 3, w: 2.2, d: 2.2, h: 7, color: '#3f6f5a' })
+      } else if (real === 'noventa') {
+        // Posmoderno: esquina vidriada azul, franja de color arriba y remate escalonado
+        L.boxes.push({ ...shift(it, it.w * 0.38, it.d * 0.38), y: it.y + 3, w: it.w * 0.28, d: it.d * 0.28, h: Math.max(1, it.h - 3), color: '#3f6f8e' })
+        L.boxes.push({ ...it, y: top - 1.6, w: it.w * 1.02, d: it.d * 1.02, h: 1.6, color: pick(rnd, ['#2f7a7a', '#a8433a', '#3c5a8a', '#c9a227']) })
+        if (it.h > 15) L.boxes.push({ ...it, y: top, w: it.w * 0.6, d: it.d * 0.6, h: 3, color: shade(it.color, 0.92) })
+        L.boxes.push({ ...it, y: it.y, w: it.w * 1.03, d: it.d * 1.03, h: 3.4, color: shade(it.color, 0.8) })
+      } else if (real === 'dosmil') {
+        // Muro cortina: todo vidrio verdoso-azul con bandas de aluminio por piso; los altos, con antena
+        L.boxes.push({ ...it, y: it.y + 0.6, w: it.w * 1.015, d: it.d * 1.015, h: it.h - 0.6, color: pick(rnd, ['#4f7f96', '#5c8c8a', '#45708c', '#6a94a3']) })
+        for (let yy = it.y + 3.4; yy < top - 0.5; yy += 3.4) L.boxes.push({ ...it, y: yy, w: it.w * 1.025, d: it.d * 1.025, h: 0.16, color: '#c9d1d6' })
+        L.boxes.push({ ...it, y: top, w: it.w * 1.03, d: it.d * 1.03, h: 0.6, color: '#d5dbde' })
+        if (it.h > 60) L.boxes.push({ ...it, y: top + 0.6, w: 0.5, d: 0.5, h: it.h * 0.12, color: '#b9c0c5' })
       } else if (era === 'ochenta') {
         // Techo plano con borde y franjas de ventanas
         L.boxes.push({ ...it, y: top, w: it.w * 1.01, d: it.d * 1.01, h: 0.8, color: '#6f6a62' })
@@ -2473,7 +2582,7 @@ function applyEra(L, mark, block, rnd) {
 // los colores de la época y se les agrega techo/cornisa como a las manzanas
 const PLACE_KEEP = new Set(['#c62828', '#d32f2f', '#e53935', '#b71c1c', '#1565c0', '#0d47a1', '#ffffff', '#f5f5f5'])
 function applyPlaceEra(L, mark, p, rnd) {
-  const E = ERA[p.era]
+  const E = ERA[p.era0 || p.era]
   if (!E) return
   const [iT, iS, iH, iR, iB] = mark
   const wall = pick(rnd, E.colors)
@@ -2514,7 +2623,7 @@ const STREET_TREE = ['#4f7f3a', '#5a8a3f', '#467536', '#6b9a46']
 function addSidewalkLife(L, ring, corners, y, block, rnd) {
   const C = corners.map((i) => ring[i])
   const density = SIDEWALK_LIFE[block.use]
-  const kind = block.era === 'austro' ? 'redondo' : block.era === 'actual' ? 'alamo' : rnd() < 0.5 ? 'redondo' : 'copa'
+  const kind = eraBase(block.era) === 'austro' ? 'redondo' : eraBase(block.era) === 'actual' ? 'alamo' : rnd() < 0.5 ? 'redondo' : 'copa'
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]
     const b = ring[(i + 1) % ring.length]
@@ -2617,7 +2726,7 @@ function roofTop(L, b, top, rnd, era) {
 function detailBlock(L, mark, center, block, rnd) {
   const kinds = [['towers', mark[0]], ['shops', mark[1]], ['houses', mark[2]]]
   const ends = kinds.map(([k]) => L[k].length)
-  const era = block.era || 'original'
+  const era = eraBase(block.era || 'original')
   kinds.forEach(([k, i0], ki) => {
     for (let j = i0; j < ends[ki]; j++) {
       const b = L[k][j]
@@ -3081,7 +3190,19 @@ const GENERATORS = {
     for (let k = 0; k < 8; k++) tree(rnd, L, F.P(range(rnd, 0.05, 0.95), range(rnd, 0.82, 0.96)), F.y, range(rnd, 0.7, 1.1))
   },
 
-  parque(rnd, F, L) {
+  parque(rnd, F, L, block) {
+    if (block?.variant === 'praga') {
+      // La manzana entera como plaza empedrada: marco rectangular a partir de las esquinas
+      const c = F.P(0.5, 0.5)
+      const a = F.P(0, 0.5)
+      const b = F.P(1, 0.5)
+      const w = len(a, b)
+      const d = len(F.P(0.5, 0), F.P(0.5, 1))
+      const ux = (b.x - a.x) / (w || 1)
+      const uz = (b.z - a.z) / (w || 1)
+      pragueSquare(rnd, { x: c.x, z: c.z, y: F.y - 0.3, w, d, ry: Math.atan2(-uz, ux) }, L)
+      return
+    }
     // Senderos en cruz
     L.boxes.push({ ...F.box(0, 1, 0.47, 0.53), y: F.y, h: 0.06, color: '#d8c9a3' })
     L.boxes.push({ ...F.box(0.47, 0.53, 0, 1), y: F.y, h: 0.06, color: '#d8c9a3' })

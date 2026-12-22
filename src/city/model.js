@@ -150,6 +150,11 @@ export function deriveEdges(doc) {
     const e = edges.get(key)
     if (e && !e.rail) e.lane = lane
   }
+  // Calles empedradas (adoquines)
+  for (const key of Object.keys(doc.pave || {})) {
+    const e = edges.get(key)
+    if (e && !e.rail && !e.kind) e.pave = doc.pave[key]
+  }
   return edges
 }
 
@@ -197,6 +202,10 @@ function prune(doc) {
   if (doc.lanes) {
     doc.lanes = { ...doc.lanes }
     for (const k of Object.keys(doc.lanes)) if (!edges.has(k)) delete doc.lanes[k]
+  }
+  if (doc.pave) {
+    doc.pave = { ...doc.pave }
+    for (const k of Object.keys(doc.pave)) if (!edges.has(k)) delete doc.pave[k]
   }
   return doc
 }
@@ -340,6 +349,15 @@ export function setLane(doc, key, lane) {
   if (lane === 'quitar') delete lanes[key]
   else lanes[key] = lane
   return { ...doc, lanes }
+}
+
+// Empedrar una cuadra (pave = 'adoquin') o volverla asfalto (null)
+export function setPave(doc, key, pave) {
+  if ((doc.pave?.[key] || null) === (pave || null)) return doc
+  const next = { ...(doc.pave || {}) }
+  if (pave) next[key] = pave
+  else delete next[key]
+  return { ...doc, pave: next }
 }
 
 // Cambiar el estilo de un puente

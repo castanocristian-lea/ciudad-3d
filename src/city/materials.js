@@ -193,6 +193,27 @@ function withGround(mat, kind) {
                  float tl = 1.0 - step(0.05, tf.x) * step(0.05, tf.y);
                  float tn = gHash(floor(gq / 1.5));
                  diffuseColor.rgb *= (0.94 + tn * 0.1) * (1.0 - tl * 0.18);`
+              : kind === 'cobble'
+                ? `// Adoquines de granito en abanico (como en Praga); de lejos se funden en un gris parejo
+                   vec2 cq = gq / 0.34;
+                   float aw = 7.0;
+                   float ax = fract(cq.x / aw) - 0.5;
+                   cq.y += ax * ax * aw * 1.6;
+                   float row = floor(cq.y);
+                   cq.x += fract(row * 0.5) * 2.0 * 0.5 + gHash(vec2(row, 1.0)) * 0.3;
+                   vec2 cf = fract(cq);
+                   vec2 ci = floor(cq);
+                   vec2 fw = fwidth(cq);
+                   float far = smoothstep(0.25, 0.6, max(fw.x, fw.y));
+                   float jx = smoothstep(0.04, 0.1 + fw.x, cf.x) * smoothstep(0.04, 0.1 + fw.x, 1.0 - cf.x);
+                   float jy = smoothstep(0.04, 0.1 + fw.y, cf.y) * smoothstep(0.04, 0.1 + fw.y, 1.0 - cf.y);
+                   float stone = mix(jx * jy, 0.78, far);
+                   float h = gHash(ci);
+                   vec3 sc = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), h);
+                   sc = mix(sc, vec3(0.45, 0.45, 0.47), step(0.86, gHash(ci + 7.0)));
+                   sc *= 0.82 + 0.18 * sin(cf.x * 3.14159) * sin(cf.y * 3.14159);
+                   diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, mix(sc, vec3(0.64, 0.62, 0.6), far), stone);
+                   diffuseColor.rgb *= 0.9 + gNoise(gq * 0.15) * 0.2;`
               : kind === 'asphalt'
                 ? `float an = gNoise(gq * 0.6) * 0.5 + gNoise(gq * 4.0) * 0.5;
                    diffuseColor.rgb *= 0.88 + an * 0.22;
@@ -260,6 +281,7 @@ export const materials = {
   placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
   plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
   roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
+  cobble: withGround(new THREE.MeshStandardMaterial({ color: '#77736d', roughness: 0.85, side: THREE.DoubleSide }), 'cobble'),
   asphalt: withGround(new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }), 'asphalt'),
   sidewalk: withGround(new THREE.MeshStandardMaterial({ color: '#bcb8b0', roughness: 0.95 }), 'tiles'),
   grass: withGround(new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }), 'grass'),
