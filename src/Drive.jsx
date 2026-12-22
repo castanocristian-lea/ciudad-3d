@@ -203,10 +203,12 @@ export function Drive({ car, roads, layout, onExit }) {
   useEffect(() => {
     if (!car || !controls) return
     st.current = { x: car.x, z: car.z, y: car.y, yaw: car.ry || 0, v: 0, pitch: 0 }
-    const saved = { fov: camera.fov, near: camera.near }
+    const saved = { fov: camera.fov, near: camera.near, far: camera.far }
     controls.enabled = false
     camera.fov = 70
-    camera.near = 0.1
+    // Cerca 0,15 m (la cabina) y horizonte a 9 km: con 0,1 / 40 km todo lo casi pegado titilaba
+    camera.near = 0.15
+    camera.far = 9000
     camera.updateProjectionMatrix()
     return () => {
       live.player = null
@@ -217,6 +219,7 @@ export function Drive({ car, roads, layout, onExit }) {
       camera.position.set(s.x - fx * 45, s.y + 35, s.z - fz * 45)
       camera.fov = saved.fov
       camera.near = saved.near
+      camera.far = saved.far
       camera.updateProjectionMatrix()
       controls.enabled = true
       controls.update()

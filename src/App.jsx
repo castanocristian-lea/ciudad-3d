@@ -266,7 +266,7 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full select-none bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
-      <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 2]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }}>
+      <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 40000 }} onCreated={(s) => { if (import.meta.env.DEV) window.__r3f = s }}>
         <Environment time={time} />
         <Effects time={time} />
         <KeyboardPan />

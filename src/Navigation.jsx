@@ -51,6 +51,16 @@ export function Navigation({ terrain, walking, onWalk }) {
   }, [controls, walking, camera, gl, onWalk])
   useFrame((_, dt) => {
     if (controls) live.view = { x: controls.target.x, z: controls.target.z, cx: camera.position.x, cz: camera.position.z }
+    // Plano cercano según la altura: con near fijo en 1 m y far 40 km falta precisión de profundidad
+    // y las caras casi pegadas (vereda/calle, losas, cornisas) titilan al mover la cámara
+    if (!walking) {
+      const alt = Math.max(1, camera.position.y - heightAt(terrain, camera.position.x, camera.position.z))
+      const near = Math.min(60, Math.max(0.5, alt * 0.12))
+      if (Math.abs(near - camera.near) > camera.near * 0.08) {
+        camera.near = near
+        camera.updateProjectionMatrix()
+      }
+    }
     if (!controls || walking) return
     const t = controls.target
     const off = camera.position.clone().sub(t)

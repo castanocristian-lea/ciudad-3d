@@ -54,6 +54,8 @@ export function StreetView({ active, roads, onExit }) {
     look.current = { yaw: Math.atan2(-dir.x, -dir.z), pitch: 0 }
     if (n) camera.position.set(n.x, n.y + EYE + (n.d > n.half ? SIDEWALK_H : 0), n.z)
     camera.fov = 62
+    camera.near = 0.3
+    camera.far = 9000
     camera.updateProjectionMatrix()
     return () => {
       const s = saved.current
@@ -63,6 +65,7 @@ export function StreetView({ active, roads, onExit }) {
       controls.target.set(here.x + fwd.x * 10, here.y - EYE, here.z + fwd.z * 10)
       camera.position.set(here.x - fwd.x * 60, here.y + 55, here.z - fwd.z * 60)
       camera.fov = s?.fov || 42
+      camera.far = 40000
       camera.updateProjectionMatrix()
       controls.enabled = true
       controls.update()

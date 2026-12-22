@@ -37,7 +37,7 @@ function Sky({ radius = 30000, follow = true }) {
           uNight: { value: 0 },
           uTime: { value: 0 },
         },
-        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
         // Degradé + sol con halo + nubes que se mueven despacio (ruido fractal proyectado en el cielo)
         fragmentShader: `uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uSunDir; uniform vec3 uSunCol;
           uniform float uNight; uniform float uTime; varying vec3 vDir;
