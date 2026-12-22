@@ -55,9 +55,11 @@ export function Navigation({ terrain, walking, onWalk }) {
     // y las caras casi pegadas (vereda/calle, losas, cornisas) titilan al mover la cámara
     if (!walking) {
       const alt = Math.max(1, camera.position.y - heightAt(terrain, camera.position.x, camera.position.z))
-      const near = Math.min(60, Math.max(0.5, alt * 0.12))
-      if (Math.abs(near - camera.near) > camera.near * 0.08) {
+      const near = Math.min(60, Math.max(0.6, alt * 0.12))
+      const far = Math.max(60000, alt * 4)
+      if (Math.abs(near - camera.near) > camera.near * 0.08 || Math.abs(far - camera.far) > camera.far * 0.1) {
         camera.near = near
+        camera.far = far
         camera.updateProjectionMatrix()
       }
     }
@@ -87,7 +89,7 @@ export function Navigation({ terrain, walking, onWalk }) {
     if (held.has('KeyR')) (sph.phi = Math.max(0.08, sph.phi - 0.9 * k * NAV.speed)), (changed = true)
     if (held.has('KeyF')) (sph.phi = Math.min(Math.PI / 2.1, sph.phi + 0.9 * k * NAV.speed)), (changed = true)
     if (held.has('Equal') || held.has('NumpadAdd')) (sph.radius = Math.max(15, sph.radius * (1 - 1.6 * k * NAV.speed))), (changed = true)
-    if (held.has('Minus') || held.has('NumpadSubtract')) (sph.radius = Math.min(5000, sph.radius * (1 + 1.6 * k * NAV.speed))), (changed = true)
+    if (held.has('Minus') || held.has('NumpadSubtract')) (sph.radius = Math.min(controls.maxDistance || 45000, sph.radius * (1 + 1.6 * k * NAV.speed))), (changed = true)
     // Volver al norte (brújula)
     if (north.current) {
       let d = -sph.theta

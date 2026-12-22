@@ -65,7 +65,7 @@ export function StreetView({ active, roads, onExit }) {
       controls.target.set(here.x + fwd.x * 10, here.y - EYE, here.z + fwd.z * 10)
       camera.position.set(here.x - fwd.x * 60, here.y + 55, here.z - fwd.z * 60)
       camera.fov = s?.fov || 42
-      camera.far = 40000
+      camera.far = 60000
       camera.updateProjectionMatrix()
       controls.enabled = true
       controls.update()

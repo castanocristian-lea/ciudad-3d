@@ -294,8 +294,18 @@ export function MountainTrees({ terrain, rev, slabs, roads }) {
     const out = []
     const step = 11
     const C = ['#3b6b34', '#2f5a2e', '#466f37', '#355f3a', '#4f7a3a', '#2b5230']
+    // Zonas de 10×10 celdas sin nada alto se saltean (el mapa es grande: 30 km)
+    const N = SEG + 1
+    const TB = 10
+    const NT = Math.ceil(N / TB)
+    const tall = new Uint8Array(NT * NT)
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (terrain[r * N + c] > 2.5) tall[Math.floor(r / TB) * NT + Math.floor(c / TB)] = 1
+    const CW = WORLD / SEG
     for (let x = -WORLD / 2 + 20; x < WORLD / 2 - 20; x += step) {
+      const tc = Math.floor((x + WORLD / 2) / CW / TB)
       for (let z = -WORLD / 2 + 20; z < WORLD / 2 - 20; z += step) {
+        const tr = Math.floor((z + WORLD / 2) / CW / TB)
+        if (!tall[tr * NT + tc] && !tall[Math.min(NT - 1, tr + 1) * NT + tc] && !tall[tr * NT + Math.min(NT - 1, tc + 1)] && !tall[Math.max(0, tr - 1) * NT + tc] && !tall[tr * NT + Math.max(0, tc - 1)]) continue
         const jx = x + (hh(x, z) - 0.5) * step
         const jz = z + (hh(z, x) - 0.5) * step
         const h = heightAt(terrain, jx, jz)
@@ -327,7 +337,7 @@ export function MountainTrees({ terrain, rev, slabs, roads }) {
 
 export function Water({ terrain, kinds, rev }) {
   // Pasto alrededor del mapa, para que no se vea el borde
-  const F = 30000
+  const F = 120000
   const side = (F - WORLD) / 2
   const strips = [
     [0, -(WORLD / 2 + side / 2), F, side],
@@ -360,7 +370,7 @@ export function Water({ terrain, kinds, rev }) {
   })
   // Color según profundidad: verde agua en la orilla, azul profundo lejos
   const geo = useMemo(() => {
-    const n = 300
+    const n = 600
     const g = new THREE.PlaneGeometry(WORLD, WORLD, n, n)
     g.rotateX(-Math.PI / 2)
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3))
@@ -403,7 +413,16 @@ export function Water({ terrain, kinds, rev }) {
       const k = kindAt(x, z)
       if (depth > -0.2 && depth < (k === 4 ? 0.9 : 0.25)) c.lerp(foam, (k === 4 ? 0.55 : 0.2) * (1 - Math.max(0, depth) / (k === 4 ? 0.9 : 0.25)))
       col.setXYZ(i, c.r, c.g, c.b)
+      // Donde todo alrededor es tierra firme, el agua se hunde 40 m: si no, de lejos se pelea con el suelo (rayas azules)
+      let dry = true
+      for (const [ox, oz] of [[0, 0], [-30, 0], [30, 0], [0, -30], [0, 30], [-30, -30], [30, 30], [-30, 30], [30, -30]])
+        if (heightAt(terrain, x + ox, z + oz) < WATER_Y + 0.6) {
+          dry = false
+          break
+        }
+      pos.setY(i, dry ? -40 : 0)
     }
+    pos.needsUpdate = true
     col.needsUpdate = true
   }, [geo, terrain, rev])
   return (

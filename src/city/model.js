@@ -28,7 +28,7 @@ export function upgradeDoc(d) {
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
     // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
     const OS = Math.round(Math.sqrt(doc.terrain.length)) - 1
-    const OW = OS === 400 ? 2400 : OS * 10
+    const OW = OS === 400 ? 2400 : OS * 10 // mapas anteriores: celda de 10 m
     const grow = (old, Arr) => {
       const t = new Arr((SEG + 1) * (SEG + 1))
       const oc = OW / OS

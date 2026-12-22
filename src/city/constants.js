@@ -1,6 +1,6 @@
 // Medidas generales (en metros, más o menos)
-export const WORLD = 12000 // lado del terreno (12 km; antes 6 km)
-export const SEG = 1200 // divisiones del terreno por lado (celda de 10 m)
+export const WORLD = 30000 // lado del terreno (30 km; antes 12 y 6 km)
+export const SEG = 1500 // divisiones del terreno por lado (celda de 20 m)
 export const CELL = WORLD / SEG
 export const WATER_Y = -0.6 // nivel del agua
 export const BASE_Y = -8 // hasta dónde bajan las losas y calles (tapa huecos al subir cuadras)
