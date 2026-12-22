@@ -139,7 +139,22 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             )}
             <div className="mt-3 space-y-3">
               {tool === 'manzanas' && <Slider label="Tamaño de manzana" value={options.blockSize} min={20} max={90} onChange={set('blockSize')} />}
-              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Pincel" value={options.brushSize} min={10} max={3000} log onChange={set('brushSize')} />}
+              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && (
+                <div>
+                  <div className="mb-1 text-xs text-white/70">Pincel</div>
+                  <Chips
+                    items={[
+                      { id: 'ampliar', label: '➕ Ampliar' },
+                      { id: 'reducir', label: '➖ Reducir' },
+                    ]}
+                    value={options.brushMode || 'ampliar'}
+                    onPick={set('brushMode')}
+                    color={options.brushMode === 'reducir' ? 'bg-rose-500' : 'bg-sky-500'}
+                  />
+                  <div className="mt-1 text-[11px] text-white/45">{tool === 'agua' ? 'Reducir vuelve a tierra' : tool === 'playa' ? 'Reducir vuelve a pasto' : 'Reducir baja la montaña'} · Shift invierte mientras pintás</div>
+                </div>
+              )}
+              {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Tamaño" value={options.brushSize} min={10} max={3000} log onChange={set('brushSize')} />}
               {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
             </div>
             {tool === 'cambiar' && extra}

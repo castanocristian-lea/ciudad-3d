@@ -524,7 +524,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const p = rayTerrain(docRef.current.terrain, ray)
     if (!p) return
     const d = docRef.current
-    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift, variant, d.waterKind)
+    brush(d.terrain, p.x, p.z, options.brushSize, tool, shift !== (options.brushMode === 'reducir'), variant, d.waterKind)
     commit({ ...d, terrainRev: d.terrainRev + 1 })
   }
 

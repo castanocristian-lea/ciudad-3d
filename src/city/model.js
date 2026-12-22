@@ -119,7 +119,9 @@ export function brush(t, x, z, radius, mode, invert, variant, kinds) {
       if (mode === 'montana') {
         // Rocosa: crece más en las crestas y menos en las quebradas; suave: lomas redondeadas
         const k = variant === 'suave' ? 1 : 0.25 + 1.9 * ridged(px, pz)
-        t[i] = clamp(t[i] + (invert ? -1.6 : 1.6 * k) * f, -20, 220)
+        // Reducir baja hasta el piso (0), no cava pozos
+        if (invert) t[i] = t[i] > 0 ? Math.max(0, t[i] - 1.6 * f) : t[i]
+        else t[i] = clamp(t[i] + 1.6 * k * f, -20, 220)
       } else if (mode === 'playa') {
         // Arena apenas sobre el agua, con pendiente suave hacia el agua; con Shift vuelve a pasto
         const target = invert ? 0.2 : t[i] < -0.6 ? Math.max(t[i], -1.4) : -0.3
