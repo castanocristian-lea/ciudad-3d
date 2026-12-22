@@ -76,12 +76,16 @@ export default function App() {
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
   const [route, setRoute] = useState(null)
+  const [noRoute, setNoRoute] = useState(false)
   // Cómo llegar: desde el auto (si se maneja), la persona o el centro de la pantalla
   const goTo = (r) => {
     if (!r || r.none) return
     const from = routeOrigin(walking)
     const R = findRoute(doc, searchIdx.book, from, r)
-    if (!R) return
+    if (!R) {
+      setNoRoute(true)
+      return setTimeout(() => setNoRoute(false), 3000)
+    }
     setRoute({ ...R, to: r.title, dest: { x: r.x, z: r.z, title: r.title } })
     if (!driving && !walking) setFly({ points: [from, r] })
   }
@@ -319,6 +323,11 @@ export default function App() {
       <Compass />
       <RoutePanel route={driving ? null : route} onClose={() => setRoute(null)} onFly={(p) => !driving && !walking && setFly({ points: [p], zoom: 0.4 })} />
       <Help speed={speed} onSpeed={setSpeed} />
+      {noRoute && (
+        <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-rose-600/90 px-4 py-1.5 text-sm font-semibold text-white shadow-xl backdrop-blur">
+          No encontré un camino por las calles hasta ahí
+        </div>
+      )}
       {speedToast > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-sm font-semibold text-white shadow-xl backdrop-blur">
           Velocidad {speed}×

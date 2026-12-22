@@ -3,21 +3,26 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
-export const cityUniforms = { uNight: { value: 0 } }
+export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
 
 // De noche se prenden los faros (blanco cálido) y las luces traseras (rojo) de todos los autos
 function carLightsAtNight(m) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = cityUniforms.uNight
+    sh.uniforms.uTime = cityUniforms.uTime
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <common>', '#include <common>\nuniform float uNight;\nuniform float uTime;')
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         vec3 lc = vColor.rgb;
         float head = step(0.9, lc.r) * step(0.85, lc.g) * step(lc.b, 0.88) * step(0.7, lc.b);
         float tail = step(0.6, lc.r) * step(lc.g, 0.25) * step(lc.b, 0.25);
-        totalEmissiveRadiance += uNight * (head * vec3(3.2, 2.9, 2.2) + tail * vec3(1.6, 0.1, 0.05));`,
+        totalEmissiveRadiance += uNight * (head * vec3(3.2, 2.9, 2.2) + tail * vec3(1.6, 0.1, 0.05));
+        float fr = step(0.95, lc.r) * step(lc.g, 0.08) * step(lc.b, 0.1);
+        float fb = step(0.95, lc.b) * step(lc.r, 0.08) * step(lc.g, 0.3);
+        float ph = step(0.5, fract(uTime * 2.2));
+        totalEmissiveRadiance += fr * ph * vec3(5.0, 0.2, 0.2) + fb * (1.0 - ph) * vec3(0.3, 0.6, 5.0);`,
       )
   }
   return m
@@ -317,6 +322,14 @@ const CAR_KINDS = {
   hatch: { L: 3.9, W: 1.74, wy: 0.31, wx: 1.25, pts: [[-1.95, 0.3], [1.95, 0.3], [1.95, 0.72], [1.2, 0.9], [0.4, 1.45], [-1.55, 1.45], [-1.95, 1.15], [-1.95, 0.7]], A: 3, B: 4, C: 5, D: 6 },
   suv: { L: 4.7, W: 1.95, wy: 0.4, wx: 1.45, pts: [[-2.35, 0.42], [2.35, 0.42], [2.35, 1.0], [1.45, 1.16], [0.75, 1.78], [-2.05, 1.8], [-2.35, 1.5], [-2.35, 0.95]], A: 3, B: 4, C: 5, D: 6 },
   van: { L: 5.2, W: 2.0, wy: 0.38, wx: 1.7, pts: [[-2.6, 0.38], [2.6, 0.38], [2.6, 0.95], [2.25, 1.25], [1.55, 2.2], [-2.5, 2.22], [-2.6, 2.0], [-2.6, 0.95]], A: 3, B: 4, C: 5, D: 6 },
+  // Auto chiquito de ciudad
+  mini: { L: 3.2, W: 1.6, wy: 0.28, wx: 1.0, pts: [[-1.6, 0.28], [1.6, 0.28], [1.6, 0.68], [1.05, 0.85], [0.45, 1.42], [-1.3, 1.42], [-1.6, 1.12], [-1.6, 0.66]], A: 3, B: 4, C: 5, D: 6 },
+  // Camión con caja
+  camion: { L: 7.6, W: 2.4, wy: 0.5, wx: 2.7, pts: [[-3.8, 0.55], [3.8, 0.55], [3.8, 1.45], [3.55, 2.5], [2.4, 2.6], [2.3, 3.5], [-3.8, 3.5], [-3.8, 1.2]], A: 2, B: 3, C: 4, D: 2 },
+  // Patrullero (sedán con balizas) y ambulancia (furgón con balizas y franja)
+  policia: { L: 4.6, W: 1.84, wy: 0.33, wx: 1.4, pts: [[-2.3, 0.3], [2.3, 0.3], [2.3, 0.74], [1.28, 0.95], [0.56, 1.42], [-0.88, 1.42], [-1.58, 1.0], [-2.3, 0.92]], A: 3, B: 4, C: 5, D: 6, extra: 'policia' },
+  ambulancia: { L: 5.6, W: 2.1, wy: 0.4, wx: 1.85, pts: [[-2.8, 0.4], [2.8, 0.4], [2.8, 1.0], [2.45, 1.3], [1.8, 2.25], [-2.75, 2.45], [-2.8, 2.25], [-2.8, 1.0]], A: 3, B: 4, C: 5, D: 6, extra: 'ambulancia' },
+  moto: { L: 2.1, W: 0.8, moto: true },
 }
 export const CAR_KIND_LIST = Object.keys(CAR_KINDS)
 const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
@@ -328,8 +341,42 @@ function painted(g, color) {
   g.setAttribute('color', new THREE.BufferAttribute(arr, 3))
   return g.index ? g.toNonIndexed() : g
 }
+// Moto con su conductor (casco y campera); el color de la moto va en el cuerpo
+function motoGeometries() {
+  const body = mergeGeometries([
+    new THREE.BoxGeometry(0.9, 0.32, 0.34).translate(0.15, 0.78, 0),
+    new THREE.BoxGeometry(0.55, 0.22, 0.3).translate(0.65, 0.95, 0).rotateZ(0),
+    new THREE.BoxGeometry(0.5, 0.18, 0.3).translate(-0.55, 0.72, 0),
+  ].map((g) => g.toNonIndexed()))
+  const parts = []
+  for (const x of [-0.72, 0.72]) {
+    parts.push(painted(new THREE.CylinderGeometry(0.33, 0.33, 0.12, 16).rotateX(Math.PI / 2).translate(x, 0.33, 0), '#141516'))
+    parts.push(painted(new THREE.CylinderGeometry(0.16, 0.16, 0.14, 10).rotateX(Math.PI / 2).translate(x, 0.33, 0), '#9aa0a6'))
+  }
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.6, 0.06).translate(0.72, 0.7, 0).rotateZ(0), '#2a2d31'))
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.06, 0.7).translate(0.78, 1.12, 0), '#2a2d31'))
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.12, 0.16).translate(1.02, 0.98, 0), '#fff3cf'))
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.1, 0.14).translate(-0.82, 0.86, 0), '#c0261d'))
+  parts.push(painted(new THREE.BoxGeometry(0.6, 0.1, 0.32).translate(-0.15, 0.98, 0), '#1b1c1e'))
+  // Conductor
+  parts.push(painted(new THREE.BoxGeometry(0.34, 0.62, 0.42).translate(-0.12, 1.32, 0), '#2d3a4a'))
+  parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, 0.17), '#2d3a4a'))
+  parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, -0.17), '#2d3a4a'))
+  parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, 0.2), '#22262b'))
+  parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, -0.2), '#22262b'))
+  parts.push(painted(new THREE.SphereGeometry(0.17, 12, 8).translate(-0.08, 1.8, 0), '#d9dde1'))
+  parts.push(painted(new THREE.BoxGeometry(0.06, 0.1, 0.24).translate(0.08, 1.8, 0), '#1d2731'))
+  const detail = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
+  for (const g of [body, detail]) {
+    g.rotateY(-Math.PI / 2)
+    g.computeVertexNormals()
+  }
+  return { body, detail }
+}
+
 function carGeometries(kind) {
   const K = CAR_KINDS[kind]
+  if (K.moto) return motoGeometries()
   const bev = 0.1
   const shape = new THREE.Shape(K.pts.map(([x, y]) => new THREE.Vector2(x, y)))
   const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: 2, curveSegments: 4 })
@@ -360,6 +407,29 @@ function carGeometries(kind) {
   }
   // Patente
   parts.push(painted(new THREE.BoxGeometry(0.04, 0.12, 0.5).translate(-K.L / 2 - 0.04, P[0][1] + 0.3, 0), '#f2f2f2'))
+  const roofY = Math.max(...P.map((p) => p[1]))
+  const roofX = (P[K.C][0] + P[K.B][0]) / 2
+  if (K.extra === 'policia') {
+    // Balizas roja y azul (titilan), franja azul y letras en la puerta
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, -0.33), '#ff0a12'))
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.07, 0.33), '#0a3cff'))
+    for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.L * 0.82, 0.16, 0.02).translate(-0.05, 0.72, sz * (K.W / 2 + 0.035)), '#1f3f8f'))
+  }
+  if (K.extra === 'ambulancia') {
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, -0.45), '#ff0a12'))
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, 0.45), '#0a3cff'))
+    for (const sz of [-1, 1]) {
+      parts.push(painted(new THREE.BoxGeometry(K.L * 0.92, 0.22, 0.02).translate(0, 1.05, sz * (K.W / 2 + 0.035)), '#d32f2f'))
+      // Cruz en el costado
+      parts.push(painted(new THREE.BoxGeometry(0.62, 0.18, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
+      parts.push(painted(new THREE.BoxGeometry(0.18, 0.62, 0.02).translate(-1.1, 1.65, sz * (K.W / 2 + 0.04)), '#d32f2f'))
+    }
+  }
+  if (kind === 'camion') {
+    // Separación entre cabina y caja, y puertas traseras
+    parts.push(painted(new THREE.BoxGeometry(0.08, 2.9, K.W + 0.02).translate(2.25, 2.0, 0), '#3a3d42'))
+    parts.push(painted(new THREE.BoxGeometry(0.04, 2.6, 0.04).translate(-K.L / 2 - 0.03, 2.1, 0), '#3a3d42'))
+  }
   const detail = mergeGeometries(parts.map((g) => g.toNonIndexed ? (g.index ? g.toNonIndexed() : g) : g))
   // El frente del auto mira a +z (igual que las cajas)
   for (const g of [body, detail]) {

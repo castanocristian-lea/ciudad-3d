@@ -26,6 +26,12 @@ const PASTEL_COLORS = ['#e8d8b0', '#d9b8a0', '#cfd8c0', '#e6c9c9', '#d8d0e8', '#
 const MODERN_COLORS = ['#f4f4f2', '#e6e6e3', '#cfd2d4', '#3c4044', '#b9a690', '#8a8f94']
 const OFFICE_COLORS = ['#8e9aa6', '#6e7c8a', '#a7b1ba', '#55606b', '#9aa7a3']
 const RED_ROOFS = ['#a0482e', '#8c3b2e', '#b5553a', '#94442f']
+// Variedad: autos de todos los tamaños, camiones, motos y algún patrullero o ambulancia
+function carKind(k, parked) {
+  const kind = k < 0.26 ? 'sedan' : k < 0.44 ? 'hatch' : k < 0.57 ? 'suv' : k < 0.66 ? 'mini' : k < 0.74 ? 'van' : k < 0.81 ? 'camion' : k < 0.92 ? (parked ? 'hatch' : 'moto') : k < 0.96 ? 'policia' : 'ambulancia'
+  const fixed = { policia: '#f2f4f7', ambulancia: '#f4f4f2', camion: ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e'][Math.floor(k * 1000) % 4] }[kind]
+  return fixed ? { kind, color: fixed } : { kind }
+}
 const CAR_COLORS = ['#b3261e', '#1f2f45', '#e9ecef', '#e9ecef', '#8a9198', '#8a9198', '#1d5c96', '#e0b000', '#2e6b3f', '#141414', '#141414', '#6b2737', '#c46a1b']
 
 const len = (a, b) => Math.hypot(b.x - a.x, b.z - a.z)
@@ -924,7 +930,7 @@ function addCars(L, doc, prints = []) {
       const k = rnd()
       // Inclinado como la calle (puentes, rampas): la nariz sube o baja según hacia dónde mira
       const slope = ((b.y - a.y) / l) * (side < 0 ? -1 : 1)
-      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), kind: k < 0.4 ? 'sedan' : k < 0.7 ? 'hatch' : k < 0.9 ? 'suv' : 'van', ri, d, side, off, parked })
+      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), ...carKind(k, parked), ri, d, side, off, parked })
     }
   }
 }
