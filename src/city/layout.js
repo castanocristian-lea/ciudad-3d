@@ -172,15 +172,16 @@ export function buildLayout(doc) {
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
-  for (const b of Object.values(doc.blocks)) if (TL[eraBase(b.era)]) for (const n of b.n) nodeEra[n] ||= eraBase(b.era)
+  for (const b of Object.values(doc.blocks)) if (!b.loose && TL[eraBase(b.era)]) for (const n of b.n) nodeEra[n] ||= eraBase(b.era)
   addCrossings(L, ends, half, nodeEra, nodeR)
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
     const { ring, corners } = blockRing(doc, block)
     const top = block.n.reduce((s, n) => s + doc.nodes[n].y, 0) / 4 + SIDEWALK_H
-    const slab = inset(ring, half)
-    const innerRing = inset(ring, half + SIDEWALK_W)
+    // Lote suelto: sin calle alrededor, el terreno entero es el lote (con un borde chico)
+    const slab = block.loose ? ring : inset(ring, half)
+    const innerRing = block.loose ? inset(ring, 0.6) : inset(ring, half + SIDEWALK_W)
     const C = corners.map((i) => innerRing[i])
     L.slabs.push({
       id,
@@ -189,8 +190,8 @@ export function buildLayout(doc) {
       patch: PATCH_COLORS[block.use] ? { ring: innerRing, color: PATCH_COLORS[block.use] } : null,
       sig: `${block.use}|${top.toFixed(2)}|${slab.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(';')}`,
     })
-    addLamps(L.lamps, inset(ring, half + 0.8), top)
-    if (SIDEWALK_LIFE[block.use]) addSidewalkLife(L, inset(ring, half + 2.1), corners, top, block, mulberry32(block.seed + 21))
+    if (!block.loose) addLamps(L.lamps, inset(ring, half + 0.8), top)
+    if (!block.loose && SIDEWALK_LIFE[block.use]) addSidewalkLife(L, inset(ring, half + 2.1), corners, top, block, mulberry32(block.seed + 21))
     const rnd = mulberry32(block.seed)
     const F = makeFrame(C, top)
     const mark = LISTS.map((k) => L[k].length)

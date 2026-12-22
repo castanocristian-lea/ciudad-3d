@@ -5,6 +5,7 @@ import { Instanced } from './CityView'
 import { live } from './Traffic'
 import { geometries, materials } from './materials'
 import {
+  addLot,
   addPlace,
   addStreet,
   brush,
@@ -27,7 +28,7 @@ import {
   setLane,
   setPave,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, lotSize, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -508,6 +509,16 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (d !== docRef.current) commit(d)
   }
 
+  const applyLot = (e) => {
+    const u = e.object.userData
+    if (u.blockId && !docRef.current.blocks[u.blockId]?.loose) return
+    const p = u.blockId ? { x: e.point.x, z: e.point.z } : rayTerrain(docRef.current.terrain, e.ray)
+    if (!p) return
+    const use = toolDef.use
+    const d = addLot(docRef.current, p.x, p.z, lotSize(use, options.lotScale), use, variant, ERA_USES.includes(use) ? options.era : undefined, FLOOR_CHOICES[use] ? options.floors?.[use] || 0 : undefined)
+    if (d !== docRef.current) commit(d)
+  }
+
   const applyErase = (e) => {
     const u = e.object.userData
     let d = docRef.current
@@ -639,7 +650,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       drag.current = { type: 'erase' }
       applyErase(e)
     } else if (blockTools) {
-      if (!u.blockId) return
+      if (!u.blockId) {
+        // Pasto: lote suelto (arrastrando, una hilera)
+        if (!LOT_SIZES[toolDef.use]) return
+        checkpoint()
+        drag.current = { type: 'lot' }
+        applyLot(e)
+        return
+      }
       checkpoint()
       drag.current = { type: 'paint' }
       applyBlockTool(u.blockId, true)
@@ -698,6 +716,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
     } else if (d.type === 'paint') {
       applyBlockTool(u.blockId, false)
+    } else if (d.type === 'lot') {
+      applyLot(e)
     } else if (d.type === 'erase') {
       applyErase(e)
     } else if (d.type === 'lane') {
@@ -754,7 +774,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const handles = useMemo(() => {
     if (tool !== 'calles') return null
     const D = dragDoc || doc
-    const nodes = Object.entries(D.nodes).map(([id, n]) => ({ id, ...n, y: n.y + (n.lv || 0) }))
+    const nodes = Object.entries(D.nodes).filter(([, n]) => !n.lot).map(([id, n]) => ({ id, ...n, y: n.y + (n.lv || 0) }))
     const curves = [...deriveEdges(D).values()].map((e) => ({ ...e, ...edgeMidpoint(D, e.a, e.b) }))
     return { nodes, curves }
   }, [tool, doc, dragDoc])

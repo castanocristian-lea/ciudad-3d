@@ -191,6 +191,7 @@ export function pointInPoly(x, z, pts) {
 export function deriveEdges(doc) {
   const edges = new Map()
   for (const b of Object.values(doc.blocks)) {
+    if (b.loose) continue // lote suelto: sin calles alrededor
     for (let i = 0; i < b.n.length; i++) {
       const a = b.n[i]
       const c = b.n[(i + 1) % b.n.length]
@@ -271,6 +272,7 @@ export function nearestNode(nodes, x, z, maxDist) {
   let best = null
   let bd = maxDist
   for (const [id, n] of Object.entries(nodes)) {
+    if (n.lot) continue // esquinas de lotes sueltos: las calles no se enganchan
     const d = Math.hypot(n.x - x, n.z - z)
     if (d < bd) {
       bd = d
@@ -326,6 +328,36 @@ export function createGrid(doc, plan) {
     }
   }
   return prune(next)
+}
+
+// Lote suelto (sin barrio ni calles): se acomoda en una grilla invisible del tamaño del lote.
+// Si ya hay un lote en esa celda, se le cambia el uso; dentro de una manzana o pisando otro lote no hace nada.
+export function addLot(doc, x, z, size, use, variant = null, era, floors) {
+  const cx = (Math.floor(x / size.w) + 0.5) * size.w
+  const cz = (Math.floor(z / size.d) + 0.5) * size.d
+  for (const [id, b] of Object.entries(doc.blocks)) {
+    const P = b.n.map((k) => doc.nodes[k])
+    if (b.loose) {
+      const bx = P.reduce((s, p) => s + p.x, 0) / 4
+      const bz = P.reduce((s, p) => s + p.z, 0) / 4
+      if (Math.abs(bx - cx) < 0.5 && Math.abs(bz - cz) < 0.5) return setUse(doc, id, use, variant, era, floors)
+      const hw = Math.abs(P[2].x - P[0].x) / 2
+      const hd = Math.abs(P[2].z - P[0].z) / 2
+      if (Math.abs(bx - cx) < hw + size.w / 2 - 0.5 && Math.abs(bz - cz) < hd + size.d / 2 - 0.5) return doc
+    } else if (pointInPoly(cx, cz, P)) return doc
+  }
+  const next = { ...doc, nodes: { ...doc.nodes }, blocks: { ...doc.blocks } }
+  const ids = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => {
+    const id = `n${next.nextId++}`
+    const nx = cx + (sx * size.w) / 2
+    const nz = cz + (sz * size.d) / 2
+    next.nodes[id] = { x: nx, y: Math.max(0, heightAt(doc.terrain, cx, cz)), z: nz, lot: true }
+    return id
+  })
+  const b = { n: ids, use, variant, era, seed: randSeed(), dens: 0.6, loose: true }
+  if (floors) b.floors = floors
+  next.blocks[`b${next.nextId++}`] = b
+  return next
 }
 
 export function moveNode(doc, id, x, z) {

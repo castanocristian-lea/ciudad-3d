@@ -299,6 +299,20 @@ export const FLOOR_CHOICES = {
   comercios: [0, 1, 2, 3, 5],
 }
 export const floorChips = (use) => (FLOOR_CHOICES[use] || []).map((n) => ({ id: n, label: n ? `${n}` : 'Auto' }))
+// Lotes sueltos (sin barrio): clic en el pasto con Casas/Edificios/Comercios. Medida base por uso (ancho × fondo, m)
+// y la grilla invisible es del mismo tamaño, así los lotes vecinos quedan en fila
+export const LOT_SIZES = { casas: [12, 14], edificios: [18, 20], comercios: [14, 16] }
+export const LOT_SCALES = [
+  { id: 'chico', label: 'Chico', k: 0.75 },
+  { id: 'normal', label: 'Normal', k: 1 },
+  { id: 'grande', label: 'Grande', k: 1.6 },
+]
+export const lotSize = (use, scale) => {
+  const k = (LOT_SCALES.find((s) => s.id === scale) || LOT_SCALES[1]).k
+  const [w, d] = LOT_SIZES[use] || [16, 16]
+  return { w: Math.round(w * k), d: Math.round(d * k) }
+}
+
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)
 export const ERA_PLACES = ['semaforo', 'tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'supermercado', 'mala', 'restaurante', 'kiosco', 'farmacia']
