@@ -549,6 +549,8 @@ function patchMaterial(color) {
 }
 
 export function CityView({ layout, road, hoverId, showNames }) {
+  // Luces sueltas (bare) de monumentos y luminarias: solo la farola, sin poste
+  const poles = useMemo(() => layout.lamps.filter((l) => !l.bare), [layout.lamps])
   return (
     <group>
       {layout.hits.map((h) => (
@@ -582,7 +584,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
       <Trees trees={layout.trees} />
-      <Instanced items={layout.lamps} geometry={geometries.lampPole} material={materials.pole} map={poleMap} />
+      <Instanced items={poles} geometry={geometries.lampPole} material={materials.pole} map={poleMap} />
       <Instanced items={layout.lamps} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} />
     </group>
   )

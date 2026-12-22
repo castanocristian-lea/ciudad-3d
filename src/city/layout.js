@@ -547,7 +547,7 @@ function addHighway(L, pts, hw, kind) {
         L.boxes.push({ x, y: y + 1, z, w: 0.25, d: 0.25, h: 10, ry: sp.ry, color: '#8a9096', keep: true })
         for (const sd of [-1, 1]) {
           L.boxes.push({ x: x + sp.rx * 1.6 * sd, y: y + 10.8, z: z + sp.rz * 1.6 * sd, w: 3.4, d: 0.15, h: 0.15, ry: sp.ry + Math.PI / 2, color: '#8a9096', keep: true })
-          L.lamps.push({ x: x + sp.rx * 3.2 * sd, y: y + 5.2, z: z + sp.rz * 3.2 * sd })
+          L.lamps.push({ x: x + sp.rx * 3.2 * sd, y: y + 5.2, z: z + sp.rz * 3.2 * sd, bare: true })
         }
         next += 45
       } else {
@@ -986,7 +986,7 @@ const MONUMENTS = {
         L.boxes.push({ ...T.box(0, 0, 2.6 - t * 2, 2.6 - t * 2, y + 0.45 + k * 3.2, 3.21, k % 2 ? STEEL : GLASS), ry: p.ry + t * 0.8 })
       }
       L.boxes.push(T.box(0, 0, 0.15, 0.15, y + 32.4, 6, '#e0e0e0'))
-      L.lamps.push({ ...T.W(0, 0), y: y + 33.5 })
+      L.lamps.push({ ...T.W(0, 0), y: y + 33.5, bare: true })
     }
     addPlaceMeta(L, id, p, T, 8, 8, 25)
   },
@@ -1061,7 +1061,7 @@ const MONUMENTS = {
       for (const s of [-1, 1]) L.boxes.push(T.box(0, s * (d / 2 - 1), 1.2, 2, y, 1, '#3b3f44'))
       archOver(L, T, y + 0.8, d - 2, 17, 0.8, 1.2, STEEL)
       archOver(L, T, y + 1.2, d - 4, 15.5, 0.25, 1.4, GLASS)
-      L.lamps.push({ ...T.W(0, 0), y: y + 11.6 })
+      L.lamps.push({ ...T.W(0, 0), y: y + 11.6, bare: true })
     }
     addPlaceMeta(L, id, p, T, 8, d, 16)
   },
@@ -1100,7 +1100,7 @@ const MONUMENTS = {
         const a = k * 0.45
         B(Math.cos(a) * 1.6, Math.sin(a) * 1.6, 2.4, 0.5, 0.35 + k * 0.65, 0.66, k % 2 ? STEEL : '#e9eef1', a)
       }
-      L.lamps.push({ ...T.W(3, 3), y: y - 4.5 })
+      L.lamps.push({ ...T.W(3, 3), y: y - 4.5, bare: true })
     }
     addPlaceMeta(L, id, p, T, 7, 7, 10)
   },
@@ -1255,7 +1255,7 @@ const ROADWORKS = {
       B(0, 0, 0.5, 0.5, y, 0.6, '#2f3b33')
       B(0, 0, 0.18, 0.18, y, 4.2, '#2f3b33')
       B(0, 0, 0.55, 0.55, y + 4.2, 0.12, '#2f3b33')
-      L.lamps.push({ x: q.x, y: y - 1.2, z: q.z })
+      L.lamps.push({ x: q.x, y: y - 1.2, z: q.z, bare: true })
       B(0, 0, 0.7, 0.7, y + 4.55, 0.16, '#2f3b33')
       B(0, 0, 0.12, 0.12, y + 4.71, 0.35, '#2f3b33')
     } else if (p.variant === 'doble') {
@@ -1263,13 +1263,13 @@ const ROADWORKS = {
       for (const s of [-1, 1]) {
         B(s * 1.1, 0, 2.2, 0.12, y + 7.3, 0.12, '#8d9399')
         const r = T.W(s * 2.1, 0)
-        L.lamps.push({ x: r.x, y: y + 1.85, z: r.z })
+        L.lamps.push({ x: r.x, y: y + 1.85, z: r.z, bare: true })
       }
     } else {
       B(0, 0, 0.2, 0.2, y, 7, '#8d9399')
       B(0, 1.1, 0.14, 2.2, y + 6.85, 0.14, '#8d9399')
       const r = T.W(0, 2.1)
-      L.lamps.push({ x: r.x, y: y + 1.4, z: r.z })
+      L.lamps.push({ x: r.x, y: y + 1.4, z: r.z, bare: true })
     }
     addPlaceMeta(L, id, p, T, 1, 1, 6)
   },
