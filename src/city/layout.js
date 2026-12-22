@@ -228,6 +228,7 @@ export function buildLayout(doc) {
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
+    else if (p.type === 'castillo') castle(rnd, p, L, id)
     else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
     else if (p.type === 'banco') bank(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
@@ -1429,6 +1430,216 @@ function archOver(L, T, y, span, rise, thick, depth, color) {
     const hh = rise * Math.sqrt(Math.max(0, 1 - (zm / (span / 2)) ** 2))
     L.boxes.push(T.box(0, zm, depth, z1 - z0 + 0.02, y + hh, thick, color))
   }
+}
+
+// ---------- Castillos y palacios ----------
+function castle(rnd, p, L, id) {
+  const T = placeFrame(p)
+  const y0 = p.y
+  const v = p.variant || 'praga'
+  const cyl = (lx, lz, y, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y, r, h, color })
+  // Techo a dos aguas escalonado (las "roofs" son pirámides de punta única)
+  const gable = (lx, lz, len, wid, y, h, color, steps = 6) => {
+    for (let k = 0; k < steps; k++) L.boxes.push(T.box(lx, lz, len, wid * (1 - k / steps), y + (k * h) / steps, h / steps + 0.02, color))
+  }
+  const gableZ = (lx, lz, wid, len, y, h, color, steps = 6) => {
+    for (let k = 0; k < steps; k++) L.boxes.push(T.box(lx, lz, wid * (1 - k / steps), len, y + (k * h) / steps, h / steps + 0.02, color))
+  }
+  // Cono / chapitel redondo con cilindros que se afinan
+  const cone = (lx, lz, y, r, h, color, n = 9) => {
+    for (let k = 0; k < n; k++) cyl(lx, lz, y + (k * h) / n, r * (1 - k / n) + 0.05, h / n + 0.02, color)
+  }
+  // Cúpula en bulbo / media naranja (perfil por cilindros)
+  const dome = (lx, lz, y, r, h, color, onion = false) => {
+    const n = 10
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const rr = onion ? r * (Math.sin(Math.PI * Math.min(1, t * 1.25)) * 0.9 + 0.1) * (1 - t * 0.85) * 1.35 : r * Math.sqrt(Math.max(0, 1 - t * t))
+      cyl(lx, lz, y + (k * h) / n, Math.max(0.15, rr), h / n + 0.02, color)
+    }
+  }
+  // Almenas a lo largo de un muro (de a → b en el plano local)
+  const merlons = (ax, az, bx, bz, y, color) => {
+    const len = Math.hypot(bx - ax, bz - az)
+    const n = Math.floor(len / 2.2)
+    const along = Math.abs(bx - ax) > Math.abs(bz - az)
+    for (let k = 0; k <= n; k++) {
+      const t = n ? k / n : 0
+      L.boxes.push(T.box(ax + (bx - ax) * t, az + (bz - az) * t, along ? 1.1 : 1.6, along ? 1.6 : 1.1, y, 1.4, color))
+    }
+  }
+  // Ala de palacio: cuerpo con ventanas, cornisa y techo
+  const wing = (lx, lz, w, d, h, wall, roof, roofH = 7) => {
+    L.shops.push(T.box(lx, lz, w, d, y0, h, wall))
+    L.boxes.push(T.box(lx, lz, w + 0.6, d + 0.6, y0 + h - 0.5, 0.6, shade(wall, 1.12)))
+    L.boxes.push(T.box(lx, lz, w + 0.4, d + 0.4, y0, 1.2, shade(wall, 0.85)))
+    if (w >= d) gable(lx, lz, w + 0.4, d + 0.8, y0 + h, roofH, roof)
+    else gableZ(lx, lz, w + 0.8, d + 0.4, y0 + h, roofH, roof)
+  }
+  const tree = (lx, lz, s = 1, kind = 'redondo') => L.trees.push({ ...T.W(lx, lz), y: y0 + 0.3, s, kind, color: pick(rnd, ['#4f7f38', '#3f6f33', '#5a8a3e']) })
+
+  if (v === 'praga') {
+    const WALL = '#eee5cf'
+    const COPPER = '#5f8f7e'
+    const SLATE = '#3c4447'
+    const GOTH = '#9b968b'
+    // Terraza de piedra (baja hasta la ladera) y patios empedrados
+    L.boxes.push(T.box(0, 0, 216, 104, y0 - 8, 8.1, '#b6ab93'))
+    L.boxes.push(T.box(0, 0, 212, 100, y0, 0.15, '#d6cdb9'))
+    // Alas del palacio alrededor de dos patios
+    wing(-6, 43, 204, 14, 17, WALL, COPPER, 7)
+    wing(-16, -43, 184, 14, 15, WALL, COPPER, 6)
+    wing(-99, 0, 14, 72, 16, WALL, COPPER, 6)
+    wing(-38, 0, 12, 72, 15, WALL, COPPER, 6)
+    wing(99, -24, 14, 38, 15, WALL, COPPER, 6)
+    wing(99, 27, 14, 18, 15, WALL, COPPER, 6)
+    // Portón de entrada con columnas y escudo
+    for (const sd of [-1, 1]) L.boxes.push(T.box(104, 9 + sd * 4.5, 2.2, 2.2, y0, 9, '#cfc4ad'))
+    L.boxes.push(T.box(104, 9, 2.4, 11.4, y0 + 9, 2.2, '#cfc4ad'))
+    L.boxes.push(T.box(104.6, 9, 0.3, 2.4, y0 + 9.2, 1.8, '#c9a33a'))
+    // Catedral gótica en el patio grande: nave alta, techo empinado, contrafuertes, ábside y torres
+    const cx = 30
+    L.houses.push(T.box(cx, 0, 78, 18, y0, 30, GOTH))
+    gable(cx, 0, 78, 19, y0 + 30, 15, SLATE, 8)
+    for (let k = -4; k <= 4; k++) for (const sd of [-1, 1]) {
+      L.boxes.push(T.box(cx + k * 8.5, sd * 10.5, 2, 3, y0, 20, GOTH))
+      L.boxes.push(T.box(cx + k * 8.5, sd * 10.5, 1.2, 1.2, y0 + 20, 6, shade(GOTH, 0.92)))
+      L.roofs.push(T.box(cx + k * 8.5, sd * 10.5, 1.4, 1.4, y0 + 26, 3, shade(GOTH, 0.85)))
+    }
+    cyl(cx + 40, 0, y0, 9, 27, GOTH)
+    cone(cx + 40, 0, y0 + 27, 9.6, 10, SLATE)
+    // Fachada oeste con dos torres agujas y rosetón
+    for (const sd of [-1, 1]) {
+      L.houses.push(T.box(cx - 41, sd * 6.5, 8, 8, y0, 58, GOTH))
+      L.roofs.push(T.box(cx - 41, sd * 6.5, 8.6, 8.6, y0 + 58, 24, SLATE))
+      for (const [ox, oz] of [[-3.8, -3.8], [3.8, -3.8], [-3.8, 3.8], [3.8, 3.8]]) L.roofs.push(T.box(cx - 41 + ox, sd * 6.5 + oz, 1, 1, y0 + 56, 5, GOTH))
+    }
+    cyl(cx - 45.2, 0, y0 + 22, 3.4, 0.4, '#3b4a6b')
+    L.boxes.push(T.box(cx - 45.1, 0, 0.3, 4, y0, 8, '#3a2f28'))
+    // Gran torre sur con chapitel de bulbos verdes y reloj dorado
+    L.houses.push(T.box(cx + 8, 12, 13, 13, y0, 62, GOTH))
+    L.boxes.push(T.box(cx + 8, 18.6, 3.4, 0.3, y0 + 46, 3.4, '#c9a33a'))
+    cyl(cx + 8, 12, y0 + 62, 6, 3, COPPER)
+    dome(cx + 8, 12, y0 + 65, 6.2, 8, COPPER, true)
+    cyl(cx + 8, 12, y0 + 73, 2.2, 4, COPPER)
+    dome(cx + 8, 12, y0 + 77, 2.8, 5, COPPER, true)
+    cone(cx + 8, 12, y0 + 82, 0.9, 6, '#d4af37', 4)
+    // Torre redonda de la muralla (blanca con techo cónico) y torre del palacio con bulbo
+    cyl(-104, -50, y0 - 8, 7, 34, '#e9e2d3')
+    cone(-104, -50, y0 + 26, 7.6, 12, '#7a4234')
+    L.shops.push(T.box(-99, 0, 10, 10, y0 + 16, 10, WALL))
+    dome(-99, 0, y0 + 26, 4.5, 7, COPPER, true)
+    cone(-99, 0, y0 + 33, 0.5, 4, '#d4af37', 3)
+    // Obeliscos / estatua y faroles en los patios; jardines en la ladera sur
+    L.boxes.push(T.box(0, 18, 2, 2, y0 + 0.15, 1.2, '#cbbd9e'))
+    L.roofs.push(T.box(0, 18, 1.4, 1.4, y0 + 1.35, 14, '#6b6255'))
+    for (const [lx, lz] of [[-70, 25], [-70, -25], [-8, 25], [-8, -25], [70, 25], [70, -25], [90, 0]]) L.lamps.push({ ...T.W(lx, lz), y: y0 + 0.15 })
+    for (let k = 0; k < 22; k++) tree(-100 + k * 9.5, 57 + (k % 2) * 3, 1.1, k % 3 ? 'redondo' : 'conifera')
+    addPlaceMeta(L, id, p, T, 212, 100, 92)
+    return
+  }
+
+  if (v === 'medieval') {
+    const ST = '#8f8a7f'
+    const ROOF = '#5b3a2e'
+    // Loma y patio de armas
+    L.boxes.push(T.box(0, 0, 84, 84, y0 - 4, 4.15, '#7f7a62'))
+    L.boxes.push(T.box(0, 0, 70, 70, y0, 0.15, '#a69b84'))
+    // Muralla con camino de ronda y almenas
+    for (const [lx, lz, w, d] of [[0, -35, 70, 3], [0, 35, 70, 3], [-35, 0, 3, 70], [35, 0, 3, 70]]) {
+      L.boxes.push(T.box(lx, lz, w, d, y0, 11, ST))
+      L.boxes.push(T.box(lx, lz, w + 0.6, d + 0.6, y0 + 10.6, 0.5, shade(ST, 0.9)))
+    }
+    merlons(-33, -36.6, 33, -36.6, y0 + 11.1, ST)
+    merlons(-33, 36.6, -9, 36.6, y0 + 11.1, ST)
+    merlons(9, 36.6, 33, 36.6, y0 + 11.1, ST)
+    merlons(-36.6, -33, -36.6, 33, y0 + 11.1, ST)
+    merlons(36.6, -33, 36.6, 33, y0 + 11.1, ST)
+    // Torres redondas en las esquinas con techo cónico
+    for (const [lx, lz] of [[-35, -35], [35, -35], [-35, 35], [35, 35]]) {
+      cyl(lx, lz, y0 - 4, 5.6, 22, shade(ST, 1.04))
+      cyl(lx, lz, y0 + 18, 6.2, 1, shade(ST, 0.9))
+      cone(lx, lz, y0 + 19, 6.4, 10, ROOF)
+    }
+    // Puerta fortificada con dos torres, rastrillo y puente levadizo
+    for (const sd of [-1, 1]) {
+      L.houses.push(T.box(sd * 6.5, 36, 7, 8, y0, 17, shade(ST, 1.06)))
+      merlons(sd * 6.5 - 3, 40.6, sd * 6.5 + 3, 40.6, y0 + 17, ST)
+    }
+    L.boxes.push(T.box(0, 36, 6, 8, y0 + 7, 10, shade(ST, 1.06)))
+    L.boxes.push(T.box(0, 40.1, 4.4, 0.3, y0, 6.5, '#2b2520'))
+    L.boxes.push(T.box(0, 45, 4.6, 9, y0 - 0.2, 0.4, '#6e5338'))
+    // Torre del homenaje con torrecilla
+    L.houses.push(T.box(-6, -14, 18, 18, y0, 31, shade(ST, 1.02)))
+    merlons(-14.5, -23.6, 2.5, -23.6, y0 + 31, ST)
+    merlons(-14.5, -4.4, 2.5, -4.4, y0 + 31, ST)
+    merlons(-15.6, -22.5, -15.6, -5.5, y0 + 31, ST)
+    merlons(3.6, -22.5, 3.6, -5.5, y0 + 31, ST)
+    cyl(2, -22, y0 + 31, 2.4, 7, shade(ST, 1.04))
+    cone(2, -22, y0 + 38, 2.8, 5, ROOF)
+    // Bandera
+    cyl(-6, -14, y0 + 31, 0.12, 9, '#3a3a3a')
+    L.boxes.push(T.box(-4.4, -14, 3, 0.08, y0 + 38, 1.8, '#b3261e'))
+    // Gran salón y capilla en el patio
+    L.houses.push(T.box(17, -15, 26, 10, y0, 9, '#a59d8c'))
+    gable(17, -15, 26, 10.6, y0 + 9, 5, ROOF)
+    L.houses.push(T.box(18, 14, 9, 16, y0, 10, '#b0a896'))
+    gableZ(18, 14, 9.6, 16, y0 + 10, 5, ROOF)
+    L.roofs.push(T.box(18, 5, 3, 3, y0 + 13, 8, ROOF))
+    // Pozo, carros y antorchas
+    cyl(-14, 14, y0 + 0.15, 1.6, 1, '#7d776b')
+    for (const [lx, lz] of [[-25, 25], [25, 25], [-25, -28], [25, -2]]) L.lamps.push({ ...T.W(lx, lz), y: y0 + 0.15 })
+    for (let k = 0; k < 10; k++) tree(-38 + k * 8.5, 46 + (k % 2) * 2.5, 1, 'conifera')
+    addPlaceMeta(L, id, p, T, 84, 84, 40)
+    return
+  }
+
+  // Palacio barroco: cuerpo central con cúpula, alas en U, patio de honor y jardín a la francesa
+  const WALL = '#f2e3b8'
+  const ROOF = '#55606a'
+  const COPPER = '#6aa08c'
+  L.boxes.push(T.box(0, 0, 150, 124, y0, 0.12, '#d9d0bc'))
+  wing(0, -44, 66, 20, 21, WALL, ROOF, 7)
+  L.shops.push(T.box(0, -36, 22, 10, y0, 24, shade(WALL, 1.04)))
+  for (let k = -2; k <= 2; k++) L.boxes.push(T.box(k * 4, -30.8, 1.2, 1.2, y0 + 1.2, 18, '#fbf6ea'))
+  L.boxes.push(T.box(0, -30.6, 22.6, 1.6, y0 + 19.2, 2, '#fbf6ea'))
+  L.roofs.push(T.box(0, -31, 22, 3, y0 + 21.2, 4, '#fbf6ea'))
+  cyl(0, -44, y0 + 28, 7.5, 5, '#f7ecd0')
+  dome(0, -44, y0 + 33, 8, 10, COPPER)
+  cyl(0, -44, y0 + 43, 1.6, 3, '#f7ecd0')
+  cone(0, -44, y0 + 46, 1.2, 4, '#d4af37', 4)
+  for (const sd of [-1, 1]) {
+    wing(sd * 41, -6, 16, 56, 17, WALL, ROOF, 6)
+    L.shops.push(T.box(sd * 41, 26, 20, 16, y0, 19, shade(WALL, 1.03)))
+    L.roofs.push(T.box(sd * 41, 26, 21, 17, y0 + 19, 7, ROOF))
+    for (let k = -3; k <= 3; k++) L.boxes.push(T.box(sd * 41 + k * 2.6, 34.3, 0.8, 0.5, y0 + 1, 16, '#fbf6ea'))
+    // Estatuas sobre la balaustrada
+    for (let k = 0; k < 5; k++) L.boxes.push(T.box(sd * (12 + k * 6), -33.6, 0.7, 0.7, y0 + 21, 1.8, '#e9e4d6'))
+  }
+  // Patio de honor con fuente
+  cyl(0, -5, y0 + 0.12, 7, 0.8, '#d8d2c4')
+  cyl(0, -5, y0 + 0.5, 6.2, 0.45, '#4f8fa0')
+  cyl(0, -5, y0 + 0.9, 0.8, 3.5, '#e2dccd')
+  // Reja de entrada con portón
+  for (let lx = -32; lx <= 32; lx += 4) if (Math.abs(lx) > 4) L.boxes.push(T.box(lx, 36, 0.25, 0.25, y0, 2.6, '#22262a'))
+  L.boxes.push(T.box(0, 36, 66, 0.15, y0 + 2.2, 0.15, '#22262a'))
+  for (const sd of [-1, 1]) L.boxes.push(T.box(sd * 5, 36, 1.4, 1.4, y0, 4, '#e2dccd'))
+  // Jardín a la francesa: canteros con borde de ligustro, caminos y fuente redonda
+  for (let i = -2; i <= 2; i++) {
+    if (i === 0) continue
+    for (let j = 0; j < 2; j++) {
+      const lx = i * 13
+      const lz = 45 + j * 12
+      L.boxes.push(T.box(lx, lz, 11, 9, y0 + 0.12, 0.25, '#5f8f43'))
+      L.boxes.push(T.box(lx, lz, 11.4, 9.4, y0 + 0.12, 0.7, '#2f5a2e'))
+      L.boxes.push(T.box(lx, lz, 10.2, 8.2, y0 + 0.12, 0.72, '#5f8f43'))
+    }
+  }
+  cyl(0, 51, y0 + 0.12, 5, 0.6, '#d8d2c4')
+  cyl(0, 51, y0 + 0.4, 4.4, 0.4, '#4f8fa0')
+  for (let k = 0; k < 9; k++) for (const sd of [-1, 1]) L.trees.push({ ...T.W(sd * 70, -50 + k * 13), y: y0 + 0.3, s: 1, kind: 'conifera', color: '#2f5a2e' })
+  for (const [lx, lz] of [[-12, 30], [12, 30], [-20, -10], [20, -10]]) L.lamps.push({ ...T.W(lx, lz), y: y0 + 0.15 })
+  addPlaceMeta(L, id, p, T, 150, 124, 50)
 }
 
 const MONUMENTS = {

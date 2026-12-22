@@ -3,6 +3,17 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { WORLD } from './constants'
 
+// Todos los materiales: la luz que sale se limita y un valor inválido (NaN/infinito) se vuelve 0.
+// Un destello del sol en vidrio o agua muy pulidos podía pasar el máximo de los buffers del postproceso
+// (half float); el Bloom lo desparramaba y ese cuadro salía NEGRO entero (la pantalla titilaba).
+if (!THREE.ShaderChunk.opaque_fragment.includes('cityClamp')) {
+  THREE.ShaderChunk.opaque_fragment =
+    `// cityClamp
+    if (any(isnan(outgoingLight)) || any(isinf(outgoingLight))) outgoingLight = vec3(0.0);
+    outgoingLight = clamp(outgoingLight, 0.0, 2000.0);
+    ` + THREE.ShaderChunk.opaque_fragment
+}
+
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
 
