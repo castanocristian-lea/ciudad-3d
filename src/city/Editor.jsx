@@ -604,11 +604,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
         return
       }
-      const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
-      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : undefined
+      const use = kind === 'puente' ? options.bridgeUse || 'autos' : null
+      const rail = kind === 'tren' || kind === 'tranvia' ? kind : use === 'tren' || use === 'tranvia' ? use : undefined
+      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : use === 'peatones' ? 'peatonal' : undefined
       const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
       if ((kind === 'tranviaCalle' || kind === 'bulevarTram' || kind === 'empedradoTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
+      if (use === 'autosTranvia' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
+      if (use === 'peatones' && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)

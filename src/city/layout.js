@@ -127,17 +127,18 @@ export function buildLayout(doc) {
   const plainNodes = new Set()
   const nodeR = {}
   L.cuts = []
-  const hwOf = (e) => (ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
+  const hwOf = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
   // Primero: el ancho de cada esquina (la calle más ancha que llega), para no meter faroles ni autos adentro del cruce
   for (const e of deriveEdges(doc).values()) for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hwOf(e))
   L.nodeR = nodeR
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
-    const hw = ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
+    if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
+    const hw = e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
     if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB)
-    if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
+    if (e.bridge) pts = bridgeProfile(pts, L, hw, e.bridge === true ? 'arco' : e.bridge)
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave })
@@ -315,6 +316,7 @@ const BRIDGE = {
   colgante: { rise: (T) => Math.min(3, T * 0.025), pier: 0, color: '#b03a2e', rail: '#b03a2e' },
   atirantado: { rise: (T) => Math.min(3, T * 0.025), pier: 0, color: '#e9e9e9', rail: '#d0d0d0' },
   piedra: { rise: (T) => Math.min(6, Math.max(2, T * 0.05)), pier: 18, pierW: 3.5, color: '#9c8f78', rail: '#a89a80' },
+  medieval: { rise: (T) => Math.min(9, Math.max(3, T * 0.09)), pier: 14, pierW: 4, color: '#7d7568', rail: '#857d70' },
 }
 
 function bridgeProfile(pts, L, half, style) {
@@ -341,7 +343,7 @@ function bridgeProfile(pts, L, half, style) {
   if (S.pier) {
     for (let d = S.pier * 0.7; d < total - 8; d += S.pier) {
       const q = at(d)
-      const w = style === 'piedra' ? half * 2 + 1.5 : S.pierW
+      const w = style === 'piedra' || style === 'medieval' ? half * 2 + 1.5 : S.pierW
       L.boxes.push({ x: q.x, y: -14, z: q.z, w, d: S.pierW, h: q.y - 1.2 + 14, ry: q.ry, color: S.color })
     }
   }
@@ -372,6 +374,44 @@ function bridgeProfile(pts, L, half, style) {
       L.boxes.push({ x: q.x, y: q.y + 7, z: q.z, w: half * 2 + 4, d: 5, h: 12, ry: q.ry, color: '#4a4038' })
       L.roofs.push({ x: q.x, y: q.y + 19, z: q.z, w: half * 2 + 4.5, d: 5.5, h: 6, ry: q.ry, color: '#2f2a26' })
     }
+  }
+  if (style === 'medieval') {
+    // Lomo de burro sobre arcos ojivales cortos, tajamares en punta, almenas, torre fortificada en el medio
+    const ST = S.color
+    for (let d = 1; d < total; d += 1.4) {
+      const u = ((d - S.pier * 0.7) / S.pier) % 1
+      const k = u < 0 ? u + 1 : u
+      const q = at(d)
+      const th = 1.2 + 6.5 * Math.pow(2 * Math.abs(k - 0.5), 1.35)
+      L.boxes.push({ x: q.x, y: q.y - 1.2 - th, z: q.z, w: half * 2 + 1, d: 1.5, h: th, ry: q.ry, color: ST })
+    }
+    for (let d = S.pier * 0.7; d < total - 8; d += S.pier) {
+      const q = at(d)
+      for (const s of [-1, 1]) {
+        const c = side(q, s, half + 1.6, -14)
+        L.boxes.push({ ...c, w: 2.9, d: 2.9, h: q.y - 0.4 + 14, ry: q.ry + Math.PI / 4, color: shade(ST, 0.93) })
+        L.roofs.push({ ...side(q, s, half + 1.6, q.y - 0.4), w: 3, d: 3, h: 1.6, ry: q.ry + Math.PI / 4, color: shade(ST, 0.85) })
+        // Descanso para peatones sobre el tajamar (con almenas)
+        L.boxes.push({ ...side(q, s, half + 1.2, q.y - 0.3), w: 2.2, d: 3.4, h: 1.5, ry: q.ry, color: S.rail })
+      }
+    }
+    // Almenas sobre los pretiles
+    for (let d = 1.2; d < total - 1; d += 2.2) {
+      const q = at(d)
+      for (const s of [-1, 1]) L.boxes.push({ ...side(q, s, half + 0.15, q.y + 1.15), w: 0.6, d: 1, h: 0.75, ry: q.ry, color: S.rail })
+    }
+    // Torre fortificada en el medio (los autos pasan por el arco) y torrecita en la entrada
+    const towers = total > 40 ? [total / 2, 2.5] : [total / 2]
+    towers.forEach((d, i) => {
+      const q = at(d)
+      const big = i === 0
+      const H = big ? 17 : 11
+      for (const s of [-1, 1]) L.boxes.push({ ...side(q, s, half + 1.1, q.y - 1), w: 2.2, d: big ? 7 : 5, h: H + 1, ry: q.ry, color: shade(ST, 1.05) })
+      L.boxes.push({ x: q.x, y: q.y + 5.6, z: q.z, w: half * 2 + 4.4, d: big ? 7 : 5, h: H - 5.6, ry: q.ry, color: shade(ST, 1.05) })
+      L.boxes.push({ x: q.x, y: q.y + 5.2, z: q.z, w: half * 2, d: (big ? 7 : 5) + 0.1, h: 0.4, ry: q.ry, color: '#3a2f28' })
+      L.roofs.push({ x: q.x, y: q.y + H, z: q.z, w: half * 2 + 5, d: (big ? 7 : 5) + 0.6, h: big ? 10 : 6, ry: q.ry, color: '#4a3b30' })
+      if (big) for (const s of [-1, 1]) for (const e2 of [-1, 1]) L.roofs.push({ ...side({ ...q, x: q.x + q.tx * e2 * 3.2, z: q.z + q.tz * e2 * 3.2 }, s, half + 2, q.y + H), w: 1.6, d: 1.6, h: 4, ry: q.ry, color: '#4a3b30' })
+    })
   }
   if (style === 'colgante') {
     const H = Math.min(45, total * 0.22) + 10
@@ -422,8 +462,8 @@ function bridgeProfile(pts, L, half, style) {
     }
   }
   // Barandas
-  const rh = style === 'piedra' ? 1.2 : 1.1
-  const rw = style === 'piedra' ? 0.6 : 0.3
+  const rh = style === 'piedra' || style === 'medieval' ? 1.2 : 1.1
+  const rw = style === 'piedra' ? 0.6 : style === 'medieval' ? 0.8 : 0.3
   for (let i = 0; i < out.length - 1; i++) {
     const a = out[i]
     const b = out[i + 1]
@@ -942,7 +982,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
 function addCars(L, doc, prints = []) {
   const half = doc.road / 2
   for (const [ri, r] of L.roads.entries()) {
-    if (r.rail) continue
+    if (r.rail || r.kind === 'peatonal') continue
     const H = HW[r.kind]
     let h = 0
     for (const ch of r.key) h = (h * 31 + ch.charCodeAt(0)) | 0

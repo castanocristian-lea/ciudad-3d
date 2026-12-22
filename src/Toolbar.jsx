@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { BRIDGE_USES, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
   // log: la barra avanza en escala logarítmica (fino en lo chico, rápido en lo grande)
@@ -139,6 +139,12 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
               <>
                 <Title>Nivel</Title>
                 <Chips items={LEVELS} value={options.level || 'nivel'} onPick={set('level')} color="bg-amber-500" />
+              </>
+            )}
+            {tool === 'puente' && (
+              <>
+                <Title>Uso</Title>
+                <Chips items={BRIDGE_USES} value={options.bridgeUse || 'autos'} onPick={set('bridgeUse')} color="bg-emerald-500" />
               </>
             )}
             {turnable && (

@@ -109,6 +109,7 @@ export const VARIANTS = {
     { id: 'colgante', label: 'Colgante' },
     { id: 'atirantado', label: 'Atirantado' },
     { id: 'piedra', label: 'De piedra (estilo Praga)' },
+    { id: 'medieval', label: '🏰 Medieval (arcos ojivales, almenas y torre)' },
   ],
   supermercado: [
     { id: 'mini', label: 'Minimercado', w: 12, d: 14, h: 4.5 },
@@ -329,6 +330,15 @@ export const lotSize = (use, scale) => {
 
 // Ancho de cada muralla (vista previa y huella)
 export const WALL_W = { medieval: 3, austro: 6, paris: 1.8, ochenta: 0.6, noventa: 0.6, dosmil: 0.4, actual: 0.6 }
+
+// Para quién es el puente (chip "Uso" de la herramienta Puente)
+export const BRIDGE_USES = [
+  { id: 'autos', label: '🚗 Autos' },
+  { id: 'peatones', label: '🚶 Peatones' },
+  { id: 'tranvia', label: '🚋 Tranvía' },
+  { id: 'autosTranvia', label: '🚗🚋 Autos y tranvía' },
+  { id: 'tren', label: '🚆 Tren' },
+]
 
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)

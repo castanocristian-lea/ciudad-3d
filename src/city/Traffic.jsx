@@ -90,7 +90,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       const acc = [0]
       for (let i = 1; i < r.pts.length; i++) acc.push(acc[i - 1] + Math.hypot(r.pts[i].x - r.pts[i - 1].x, r.pts[i].z - r.pts[i - 1].z))
       const [a, b] = r.key.split('|')
-      return { r, acc, total: acc[acc.length - 1], a, b, ok: !r.rail && acc[acc.length - 1] > 1 }
+      return { r, acc, total: acc[acc.length - 1], a, b, ok: !r.rail && r.kind !== 'peatonal' && acc[acc.length - 1] > 1 }
     })
     // Calles superpuestas (dos manzanas que dibujan la misma calle): queda una sola para el tránsito
     const C = 10
