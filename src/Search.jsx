@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { ERAS, PLACES, USES, VARIANTS } from './city/constants'
-import { sampleEdge, streetLines } from './city/model'
+import { addressBook, addressOf, locate } from './city/addresses'
 
 // Palabras extra para encontrar cosas aunque no se escriba el nombre exacto
 const EXTRA = {
@@ -52,19 +52,23 @@ const variantLabel = (key, id) => VARIANTS[key]?.find((v) => v.id === id)?.label
 // Todo lo que se puede buscar en la ciudad, con su ubicación
 export function searchIndex(doc) {
   const out = []
+  const book = addressBook(doc)
+  out.book = book
   for (const [id, p] of Object.entries(doc.places || {})) {
     const def = PLACES[p.type]
     if (!def) continue
     const kind = [variantLabel(p.type, p.variant), ERAS.find((e) => e.id === p.era)?.label].filter(Boolean).join(' · ')
+    const addr = addressOf(book, p.x, p.z)
     out.push({
       id,
       icon: def.icon,
       title: p.name || def.label,
-      sub: [p.name ? def.label : '', kind].filter(Boolean).join(' · '),
+      sub: [p.name ? def.label : '', kind, addr?.text].filter(Boolean).join(' · '),
+      addr,
       x: p.x,
       y: p.y,
       z: p.z,
-      text: norm([p.name, def.label, kind, EXTRA[p.type], p.type].join(' ')),
+      text: norm([p.name, def.label, kind, EXTRA[p.type], p.type, addr?.text].join(' ')),
     })
   }
   for (const [id, b] of Object.entries(doc.blocks || {})) {
@@ -86,22 +90,55 @@ export function searchIndex(doc) {
       block: true,
     })
   }
-  // Calles con su nombre (automático o propio)
-  const { lines } = streetLines(doc)
-  lines.forEach((ln, i) => {
-    const mid = ln.keys[Math.floor(ln.keys.length / 2)]
-    const [a, b] = mid.split('|')
-    if (!doc.nodes[a] || !doc.nodes[b]) return
-    const pts = sampleEdge(doc, a, b)
-    const p = pts[Math.floor(pts.length / 2)]
-    out.push({ id: `calle-${i}`, icon: '🪧', title: ln.name, sub: `${ln.kind === 'autopista' ? 'Autopista' : ln.kind === 'autovia' ? 'Autovía' : 'Calle'} · ${ln.keys.length} cuadra${ln.keys.length > 1 ? 's' : ''}`, x: p.x, y: p.y, z: p.z, text: norm(`${ln.name} calle avenida`), street: true })
+  // Calles con su nombre (automático o propio) y su numeración
+  book.streets.forEach((st, i) => {
+    const p = locate(st, Math.round(st.length / 2))
+    const k = st.kind === 'autopista' ? 'Autopista' : st.kind === 'autovia' ? 'Autovía' : 'Calle'
+    out.push({ id: `calle-${i}`, icon: '🪧', title: st.name, sub: `${k} · del 1 al ${Math.round(st.length)}`, x: p.x, y: p.y, z: p.z, text: norm(`${st.name} calle avenida`), street: true, st })
   })
   return out
 }
 
+const tokens = (t) => norm(t).split(/\s+/).filter(Boolean)
+const nameHas = (name, words) => words.length > 0 && words.every((w) => norm(name).includes(w))
+
 export function runSearch(index, q) {
-  const words = norm(q).split(/\s+/).filter(Boolean)
+  const raw = norm(q).trim()
+  const words = raw.split(/\s+/).filter(Boolean)
   if (!words.length) return []
+  const book = index.book
+  // Esquina: "Corrientes y Národní", "Corrientes esq Národní", "Corrientes & Národní"
+  const cm = raw.match(/^(?:esquina\s+(?:de\s+)?)?(.+?)\s+(?:y|esq\.?|esquina|&|con)(?:\s+(.*))?$/)
+  if (book && cm) {
+    const A = tokens(cm[1])
+    const B = tokens(cm[2] || '')
+    const found = []
+    for (const c of book.corners) {
+      for (const [x, y, nx] of [[c.a, c.b, c.na], [c.b, c.a, c.nb]]) {
+        if (nameHas(x, A) && (!B.length || nameHas(y, B))) {
+          found.push({ id: `esq-${c.id}-${x}-${y}`, icon: '✚', title: `${x} y ${y}`, sub: `Esquina · ${x} ${nx}`, x: c.x, y: c.y, z: c.z, corner: true })
+          break
+        }
+      }
+    }
+    if (found.length) return found
+  }
+  // Calle y número: "Corrientes 1234"
+  const nm = raw.match(/^(.+?)\s+(\d+)$/)
+  if (book && nm) {
+    const A = tokens(nm[1])
+    const n = Number(nm[2])
+    const found = []
+    for (const st of book.streets) {
+      if (!nameHas(st.name, A)) continue
+      const p = locate(st, n)
+      const over = n > st.length + 1
+      found.push({ id: `dir-${st.name}-${n}`, icon: '📍', title: `${st.name} ${n}`, sub: over ? `La calle llega hasta el ${Math.round(st.length)}` : `Vereda ${n % 2 ? 'impar' : 'par'}`, x: p.x, y: p.y, z: p.z, address: true })
+    }
+    // Lo que está en esa dirección (a menos de 40 números)
+    const near = index.filter((it) => it.addr && nameHas(it.addr.street, A) && Math.abs(it.addr.number - n) <= 40)
+    if (found.length) return [...found, ...near]
+  }
   const hits = index.filter((it) => words.every((w) => it.text.includes(w)))
   // Primero lo que tiene nombre propio y los locales; después las manzanas
   return hits.sort((a, b) => (b.title !== a.title) - (a.title !== b.title) || (a.block ? 1 : 0) - (b.block ? 1 : 0))
@@ -145,12 +182,12 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
               e.currentTarget.blur()
             }
             if (e.key === 'Enter' && results.length) {
-              if (results.length === 1) onGo(results[0])
+              if (results.length === 1 || results[0].address || results[0].corner) onGo(results[0])
               else onShowAll(results)
               setOpen(false)
             }
           }}
-          placeholder="Buscar: Malá Argenta, Corrientes, Národní, hospital…  ( / )"
+          placeholder="Buscar: Malá Argenta, Corrientes 1200, Corrientes y Národní…  ( / )"
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-white/45"
         />
         {q && (
