@@ -273,11 +273,15 @@ export function setCurve(doc, key, point) {
   return { ...doc, curves }
 }
 
-export function setUse(doc, id, use, variant = null, era) {
+export function setUse(doc, id, use, variant = null, era, floors) {
   const b = doc.blocks[id]
   const e = era === undefined ? b?.era : era
-  if (!b || (b.use === use && (b.variant ?? null) === variant && b.era === e)) return doc
-  return { ...doc, blocks: { ...doc.blocks, [id]: { ...b, use, variant, era: e, seed: randSeed() } } }
+  const f = floors === undefined ? b?.floors || 0 : floors || 0
+  if (!b || (b.use === use && (b.variant ?? null) === variant && b.era === e && (b.floors || 0) === f)) return doc
+  const nb = { ...b, use, variant, era: e, seed: b.use === use && (b.variant ?? null) === variant && b.era === e ? b.seed : randSeed() }
+  if (f) nb.floors = f
+  else delete nb.floors
+  return { ...doc, blocks: { ...doc.blocks, [id]: nb } }
 }
 
 // ---------- Calles sueltas y puentes ----------

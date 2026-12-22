@@ -241,6 +241,13 @@ export const ERAS = [
   { id: 'actual', label: '2026' },
   { id: 'original', label: 'Original' },
 ]
+// Pisos que se pueden elegir al construir (0 = automático, como hasta ahora)
+export const FLOOR_CHOICES = {
+  casas: [0, 1, 2, 3, 4],
+  edificios: [0, 3, 5, 8, 12, 20, 30, 45, 60],
+  comercios: [0, 1, 2, 3, 5],
+}
+export const floorChips = (use) => (FLOOR_CHOICES[use] || []).map((n) => ({ id: n, label: n ? `${n}` : 'Auto' }))
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)
 export const ERA_PLACES = ['semaforo', 'tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'supermercado', 'mala', 'restaurante', 'kiosco', 'farmacia']

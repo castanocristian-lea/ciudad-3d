@@ -2,7 +2,7 @@
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -169,6 +169,7 @@ export function buildLayout(doc) {
     const F = makeFrame(C, top)
     const mark = LISTS.map((k) => L[k].length)
     GENERATORS[block.use]?.(rnd, F, L, block)
+    if (block.floors && FLOOR_CHOICES[block.use]) applyFloors(L, mark, block)
     if (block.era && block.era !== 'original' && ERA_USES.includes(block.use)) applyEra(L, mark, block, mulberry32(block.seed + 7))
     if (ERA_USES.includes(block.use)) detailBlock(L, mark, F.P(0.5, 0.5), block, mulberry32(block.seed + 13))
     if (block.name) {
@@ -2015,6 +2016,70 @@ const ERA = {
 const ERA_KEYS = Object.keys(ERA)
 
 // Transforma lo que generó una manzana al estilo de una época
+// Pisos elegidos: cada edificio (con sus escalones y lo que tiene pegado) se estira o achica en altura
+// hasta esa cantidad de pisos; las partes chicas (garajes, anexos) se estiran en proporción
+function applyFloors(L, mark, block) {
+  const n = block.floors
+  const H = block.use === 'casas' ? n * 3 + 0.4 : block.use === 'comercios' ? 1.2 + n * 3.4 : 1 + n * 3.2
+  const inside = (b, o, pad) => {
+    const c = Math.cos(b.ry || 0)
+    const sn = Math.sin(b.ry || 0)
+    const dx = o.x - b.x
+    const dz = o.z - b.z
+    return Math.abs(dx * c - dz * sn) <= b.w / 2 + pad && Math.abs(dx * sn + dz * c) <= b.d / 2 + pad
+  }
+  const vols = []
+  LISTS.slice(0, 3).forEach((k, li) => {
+    for (let j = mark[li]; j < L[k].length; j++) if (L[k][j].w >= 2.5 && L[k][j].d >= 2.5) vols.push(L[k][j])
+  })
+  if (!vols.length) return
+  // Bases y escalones apilados encima
+  const parent = new Map()
+  for (const v of vols) {
+    let best = null
+    for (const u of vols) if (u !== v && v.y >= u.y + u.h - 1.2 && v.y > u.y + 0.5 && inside(u, v, 0.3) && (!best || u.y + u.h > best.y + best.h)) best = u
+    if (best) parent.set(v, best)
+  }
+  const baseOf = (v) => {
+    let b = v
+    for (let k = 0; k < 8 && parent.has(b); k++) b = parent.get(b)
+    return b
+  }
+  const stacks = new Map()
+  for (const v of vols) {
+    const b = baseOf(v)
+    if (!stacks.has(b)) stacks.set(b, { base: b, parts: [], top: 0 })
+    const st = stacks.get(b)
+    st.parts.push(v)
+    st.top = Math.max(st.top, v.y + v.h)
+  }
+  let maxH = 0
+  for (const st of stacks.values()) maxH = Math.max(maxH, st.top - st.base.y)
+  const list = [...stacks.values()]
+  for (const st of list) {
+    const hs = st.top - st.base.y
+    st.f = hs >= maxH * 0.6 ? H / hs : H / maxH
+    st.oldTop = st.top
+    st.newTop = st.base.y + hs * st.f
+  }
+  // Lo demás (techos, balcones, cornisas, tanques…) sigue al edificio sobre el que está
+  LISTS.slice(3).forEach((k, li) => {
+    for (let j = mark[li + 3]; j < L[k].length; j++) {
+      const o = L[k][j]
+      let st = null
+      for (const c of list) if (o.y >= c.base.y - 0.2 && o.y <= c.oldTop + 12 && inside(c.base, o, 0.9) && (!st || c.oldTop > st.oldTop)) st = c
+      if (!st) continue
+      if (o.y >= st.oldTop - 1.2) o.y += st.newTop - st.oldTop
+      else o.y = st.base.y + (o.y - st.base.y) * st.f
+    }
+  })
+  for (const st of list)
+    for (const v of st.parts) {
+      v.y = st.base.y + (v.y - st.base.y) * st.f
+      v.h *= st.f
+    }
+}
+
 function applyEra(L, mark, block, rnd) {
   const era = block.era === 'mezcla' ? ERA_KEYS[Math.floor(rnd() * ERA_KEYS.length)] : block.era
   const E = ERA[era]
@@ -2027,7 +2092,7 @@ function applyEra(L, mark, block, rnd) {
       const it = L[k][j]
       if (it.w < 2.5 || it.d < 2.5) continue
       it.color = pick(rnd, E.colors)
-      if (it.h > E.maxH) it.h = E.maxH * range(rnd, 0.75, 1)
+      if (it.h > E.maxH && !block.floors) it.h = E.maxH * range(rnd, 0.75, 1)
       const top = it.y + it.h
       if (era === 'austro') {
         // Cornisa clara y techo de tejas

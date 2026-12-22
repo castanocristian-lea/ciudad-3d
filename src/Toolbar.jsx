@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ERAS, ERA_PLACES, ERA_USES, GROUPS, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm' }) {
   return (
@@ -97,6 +97,12 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
               <>
                 <Title>Época</Title>
                 <Chips items={ERAS} value={options.era} onPick={set('era')} color="bg-amber-500" />
+              </>
+            )}
+            {FLOOR_CHOICES[current.use] && (
+              <>
+                <Title>Pisos</Title>
+                <Chips items={floorChips(current.use)} value={options.floors?.[current.use] || 0} onPick={(n) => setOptions((o) => ({ ...o, floors: { ...(o.floors || {}), [current.use]: n } }))} color="bg-emerald-500" />
               </>
             )}
             {(tool === 'calle' || tool === 'via') && (

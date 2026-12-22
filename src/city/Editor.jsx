@@ -25,7 +25,7 @@ import {
   setUse,
   setLane,
 } from './model'
-import { ERA_PLACES, ERA_USES, LEVEL_Y, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, PLACES, SIDEWALK_W, TOOL_BY_ID, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -446,7 +446,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const applyBlockTool = (id, first) => {
     let d = docRef.current
     if (!id || !d.blocks[id]) return
-    if (toolDef.use) d = setUse(d, id, toolDef.use, variant, ERA_USES.includes(toolDef.use) ? options.era : undefined)
+    if (toolDef.use) d = setUse(d, id, toolDef.use, variant, ERA_USES.includes(toolDef.use) ? options.era : undefined, FLOOR_CHOICES[toolDef.use] ? options.floors?.[toolDef.use] || 0 : undefined)
     else if (tool === 'altura') {
       if (!first) return
       d = raiseBlock(d, id, shift ? -options.step : options.step)
