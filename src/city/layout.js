@@ -1,6 +1,7 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, heightAt, nodeY, sampleEdge } from './model'
+import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
+import { nameStyle } from './streetNames'
 import { ERA_USES, PLACES, SIDEWALK_H, SIDEWALK_W, WATER_Y } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -105,6 +106,7 @@ export function buildLayout(doc) {
     hits: [],
     labels: [],
     cars: [],
+    streetSigns: [],
   }
   const half = doc.road / 2
 
@@ -141,6 +143,7 @@ export function buildLayout(doc) {
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
+  addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
   for (const b of Object.values(doc.blocks)) if (TL[b.era]) for (const n of b.n) nodeEra[n] ||= b.era
@@ -183,7 +186,7 @@ export function buildLayout(doc) {
   if (prints.length) {
     // Rieles y carriles (keep) siguen de largo: una parada en el medio de la calle no los corta
     const free = (it) => it.keep || !prints.some((f) => inRect(f, it.x, it.z))
-    for (const k of [...LISTS, 'trees']) L[k] = L[k].filter(free)
+    for (const k of [...LISTS, 'trees', 'streetSigns']) L[k] = L[k].filter(free)
   }
   for (const [id, p] of places) {
     const rnd = mulberry32(p.seed)
@@ -442,6 +445,49 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0) {
   sm[sm.length - 1] = raw[raw.length - 1]
   if (lvA || lvB) return out.map((p, i) => ({ ...p, y: sm[i] }))
   return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + (i && i < out.length - 1 ? 0.25 : 0) }))
+}
+
+// ---------- Carteles con el nombre de la calle ----------
+// En cada cruce de dos calles distintas: un poste en la esquina con una placa por calle
+function addStreetSigns(L, doc, half) {
+  const { lines, byKey } = streetLines(doc)
+  L.streetLines = lines
+  const N = doc.nodes
+  const at = {}
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail || e.bridge || ROAD_W[e.kind] || byKey[e.key] === undefined) continue
+    ;(at[e.a] ||= []).push(e)
+    ;(at[e.b] ||= []).push(e)
+  }
+  for (const [n, es] of Object.entries(at)) {
+    if (es.length < 3 || N[n].lv) continue
+    const P = N[n]
+    const dirOf = (e) => {
+      const Q = N[e.a === n ? e.b : e.a]
+      const l = Math.hypot(Q.x - P.x, Q.z - P.z) || 1
+      return [(Q.x - P.x) / l, (Q.z - P.z) / l]
+    }
+    const e1 = es[0]
+    const e2 = es.find((f) => byKey[f.key] !== byKey[e1.key])
+    if (!e2) continue
+    const [ax, az] = dirOf(e1)
+    const [bx, bz] = dirOf(e2)
+    const off = half + SIDEWALK_W * 0.55
+    const x = P.x + (ax + bx) * off
+    const z = P.z + (az + bz) * off
+    const y = nodeY(P) + SIDEWALK_H
+    L.boxes.push({ x, y, z, w: 0.1, d: 0.1, h: 3.2, ry: 0, color: '#2b2e33' })
+    ;[e1, e2].forEach((e, i) => {
+      const name = lines[byKey[e.key]].name
+      const [dx, dz] = dirOf(e)
+      const ry = Math.atan2(dx, dz) + Math.PI / 2
+      const w = Math.min(3.4, 0.8 + name.length * 0.13)
+      // La placa sobresale del poste hacia su calle
+      const sx = x + dx * (w / 2 - 0.1)
+      const sz = z + dz * (w / 2 - 0.1)
+      for (const flip of [0, Math.PI]) L.streetSigns.push({ x: sx, y: y + 2.75 + i * 0.36, z: sz, ry: ry + flip, w, h: 0.3, text: name, style: nameStyle(name) })
+    })
+  }
 }
 
 // ---------- Niveles: trinchera, viaducto y autopistas ----------

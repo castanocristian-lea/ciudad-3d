@@ -16,6 +16,8 @@ Usuario habla español (rioplatense); textos de la UI en español. Diseño en co
 - `city/Editor.jsx` — eventos del mouse por herramienta (manzanas drag, calle/puente cadena con Esc/doble clic, locales con placePose mirando a la calle, parqueLibre drag, nombrar, borrar, pintar zonas, pinceles de terreno, handles de esquinas/curvas).
 - `city/Environment.jsx` — cielo degradé (shader), sol cuya sombra sigue a la cámara, reflejos con Lightformer (sin niebla, a pedido). `city/Effects.jsx` — postproceso (@react-three/postprocessing): N8AO, Bloom, SMAA, Vignette. Autos: addCars en layout.js. `city/materials.js` — materiales/geometrías compartidas.
 - `Search.jsx` — buscador arriba al centro (/ o ⌘K): searchIndex(doc) junta locales y manzanas con nombre, tipo, estilo, época y sinónimos (EXTRA); SearchPins = marcadores; CameraFly = vuelo de cámara.
+- `Navigation.jsx` — teclado (WASD mover, Q/E girar, R/F inclinar, +/− zoom), cámara nunca bajo el terreno, brújula (evento ciudad-norte); doble clic en Mirar vuela (onFly → CameraFly con zoom).
+- Nombres de calles: city/streetNames.js (Praga + Buenos Aires + autopistas); model.streetLines(doc) junta cuadras que siguen derecho (<28°) y pone nombre fijo por hash sin repetir; doc.streetNames[edgeKey] = nombre propio (setStreetName, Nombrar sobre la calle). layout.addStreetSigns → L.streetSigns (placas por esquina, estilo praga/ba), StreetSigns en CityView (una textura por nombre). Buscador también encuentra calles.
 - Guardado: IndexedDB con idb-keyval (en src/storage/cities.js ): lista de ciudades + `doc:<id>`. `city/fromSeed.js` = ciudad inicial generada; `city/random.js` = azar con semilla.
 
 ## Modelo del doc (v2)

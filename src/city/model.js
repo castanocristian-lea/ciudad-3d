@@ -4,6 +4,7 @@
 // - curves: calles curvadas, clave "a|b" -> punto de control { x, z }
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
+import { AUTOPISTAS, CITY_NAMES } from './streetNames'
 import { CELL, DEFAULT_ROAD, PLACES, SEG, WORLD } from './constants'
 
 export function emptyDoc() {
@@ -364,7 +365,100 @@ export function deletePlace(doc, id) {
 }
 
 // kind: 'block' o 'place'
+// Calles "de verdad": se juntan las cuadras que siguen derecho en una misma esquina
+export function streetLines(doc) {
+  const edges = [...deriveEdges(doc).values()].filter((e) => !e.rail)
+  const N = doc.nodes
+  const at = {}
+  for (const e of edges) {
+    ;(at[e.a] ||= []).push(e)
+    ;(at[e.b] ||= []).push(e)
+  }
+  const dir = (e, from) => {
+    const A = N[from]
+    const B = N[from === e.a ? e.b : e.a]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    return [(B.x - A.x) / l, (B.z - A.z) / l]
+  }
+  const seen = new Set()
+  const lines = []
+  const byKey = {}
+  const sorted = [...edges].sort((p, q) => (p.key < q.key ? -1 : 1))
+  for (const e0 of sorted) {
+    if (seen.has(e0.key)) continue
+    const keys = [e0.key]
+    seen.add(e0.key)
+    // Sigue derecho para los dos lados
+    for (const start of [e0.b, e0.a]) {
+      let e = e0
+      let n = start
+      for (let guard = 0; guard < 400; guard++) {
+        const [ix, iz] = dir(e, n === e.a ? e.b : e.a)
+        let best = null
+        let bestDot = Math.cos((28 * Math.PI) / 180)
+        for (const f of at[n] || []) {
+          if (f === e || seen.has(f.key) || (f.kind || '') !== (e0.kind || '')) continue
+          const [fx, fz] = dir(f, n)
+          const d = ix * fx + iz * fz
+          if (d > bestDot) {
+            bestDot = d
+            best = f
+          }
+        }
+        if (!best) break
+        seen.add(best.key)
+        keys.push(best.key)
+        n = n === best.a ? best.b : best.a
+        e = best
+      }
+    }
+    lines.push({ keys, kind: e0.kind })
+  }
+  // Nombre: el que puso la persona (en cualquiera de sus cuadras) o uno automático que no se repita
+  const used = new Set()
+  const auto = []
+  for (const ln of lines) {
+    const own = ln.keys.map((k) => doc.streetNames?.[k]).find(Boolean)
+    if (own) {
+      ln.name = own
+      ln.custom = true
+      used.add(own)
+    } else auto.push(ln)
+  }
+  for (const ln of auto) {
+    const list = ln.kind ? AUTOPISTAS : CITY_NAMES
+    let h = 0
+    for (const ch of [...ln.keys].sort()[0]) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+    let name = null
+    for (let k = 0; k < list.length; k++) {
+      const c = list[(h + k * 7) % list.length]
+      if (!used.has(c)) {
+        name = c
+        break
+      }
+    }
+    ln.name = name || `${list[h % list.length]} ${2 + (h % 9)}`
+    used.add(ln.name)
+  }
+  lines.forEach((ln, i) => ln.keys.forEach((k) => (byKey[k] = i)))
+  return { lines, byKey }
+}
+
+// Cambiar el nombre de una calle entera (todas sus cuadras); vacío = vuelve al automático
+export function setStreetName(doc, key, name) {
+  const { lines, byKey } = streetLines(doc)
+  const ln = lines[byKey[key]]
+  if (!ln) return doc
+  const streetNames = { ...(doc.streetNames || {}) }
+  for (const k of ln.keys) {
+    if (name) streetNames[k] = name
+    else delete streetNames[k]
+  }
+  return { ...doc, streetNames }
+}
+
 export function setName(doc, kind, id, name) {
+  if (kind === 'street') return setStreetName(doc, id, name)
   const coll = kind === 'block' ? 'blocks' : 'places'
   const item = doc[coll][id]
   if (!item) return doc

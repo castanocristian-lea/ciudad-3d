@@ -7,7 +7,7 @@ import Environment from './city/Environment'
 import Editor from './city/Editor'
 import { CityView, MountainTrees, Terrain, Water } from './city/CityView'
 import { buildLayout } from './city/layout'
-import { emptyDoc, setName, upgradeDoc } from './city/model'
+import { emptyDoc, setName, streetLines, upgradeDoc } from './city/model'
 import { fromSeed } from './city/fromSeed'
 import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
@@ -15,6 +15,7 @@ import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
 import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
+import { Compass, Navigation } from './Navigation'
 import {
   createCity,
   deleteCity,
@@ -159,13 +160,19 @@ export default function App() {
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places],
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames],
   )
 
   const navigating = tool === 'mirar' || space
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
+    if (kind === 'street') {
+      const { lines, byKey } = streetLines(d)
+      const ln = lines[byKey[id]]
+      if (ln) setNaming({ kind, id, title: 'Calle', value: ln.name })
+      return
+    }
     const item = kind === 'block' ? d?.blocks[id] : d?.places[id]
     if (!item) return
     const title = kind === 'block' ? USES[item.use]?.label || 'Manzana' : PLACES[item.type]?.label || 'Lugar'
@@ -202,6 +209,7 @@ export default function App() {
         <Effects time={time} />
         <KeyboardPan />
         <CameraFly target={fly} />
+        <Navigation terrain={doc?.terrain} />
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -216,6 +224,7 @@ export default function App() {
             setHoverId={setHoverId}
             onName={askName}
             onPick={setPicked}
+            onFly={(p) => setFly({ points: [p], zoom: 0.5 })}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water terrain={doc.terrain} rev={doc.terrainRev} />
@@ -231,8 +240,8 @@ export default function App() {
           panSpeed={1.2}
           minPolarAngle={0.05}
           zoomToCursor
-          zoomSpeed={0.5}
-          dampingFactor={0.08}
+          zoomSpeed={0.7}
+          dampingFactor={0.06}
           screenSpacePanning={false}
           mouseButtons={navigating ? NAV_BUTTONS : TOOL_BUTTONS}
           maxPolarAngle={Math.PI / 2.1}
@@ -241,6 +250,7 @@ export default function App() {
         />
       </Canvas>
 
+      <Compass />
       {doc && (
         <SearchBox
           index={searchIdx}

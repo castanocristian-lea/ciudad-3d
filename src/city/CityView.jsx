@@ -481,6 +481,56 @@ function signTexture({ text, bg, fg, sun, w, h }) {
   return tex
 }
 
+// Placas con el nombre de la calle: una textura por nombre y todas sus placas en una sola llamada
+const nameCache = new Map()
+function nameTexture(text, style) {
+  const key = `${style}|${text}`
+  if (nameCache.has(key)) return nameCache.get(key)
+  const H = 64
+  const W = 512
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = H
+  const g = c.getContext('2d')
+  if (style === 'praga') {
+    g.fillStyle = '#c8102e'
+    g.fillRect(0, 0, W, H)
+    g.fillStyle = '#ffffff'
+    g.fillRect(6, 6, W - 12, H - 12)
+    g.fillStyle = '#1a1a1a'
+  } else {
+    g.fillStyle = '#111316'
+    g.fillRect(0, 0, W, H)
+    g.fillStyle = '#ffffff'
+  }
+  let size = 40
+  g.font = `bold ${size}px system-ui, sans-serif`
+  while (g.measureText(text).width > W - 40 && size > 16) g.font = `bold ${--size}px system-ui, sans-serif`
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText(text, W / 2, H / 2 + 2)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 4
+  const mat = new THREE.MeshBasicMaterial({ map: t, toneMapped: false })
+  nameCache.set(key, mat)
+  return mat
+}
+const unitPlane = new THREE.PlaneGeometry(1, 1)
+const signMap = (s) => ({ x: s.x, y: s.y, z: s.z, ry: s.ry, sx: s.w, sy: s.h, sz: 1 })
+function StreetSigns({ signs }) {
+  const groups = useMemo(() => {
+    const m = new Map()
+    for (const s of signs) {
+      const k = `${s.style}|${s.text}`
+      if (!m.has(k)) m.set(k, [])
+      m.get(k).push(s)
+    }
+    return [...m.entries()]
+  }, [signs])
+  return groups.map(([k, items]) => <Instanced key={k} items={items} geometry={unitPlane} material={nameTexture(items[0].text, items[0].style)} map={signMap} castShadow={false} receiveShadow={false} />)
+}
+
 function Sign({ s }) {
   const tex = signTexture(s)
   return (
@@ -581,6 +631,7 @@ export function CityView({ layout, road, hoverId, showNames }) {
       <Instanced items={layout.houses} geometry={geometries.box} material={materials.houses} map={boxMap} />
       <Roofs roofs={layout.roofs} />
       <Cars cars={layout.cars} />
+      <StreetSigns signs={layout.streetSigns} />
       <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
       <Trees trees={layout.trees} />

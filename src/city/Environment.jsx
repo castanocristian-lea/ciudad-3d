@@ -24,12 +24,38 @@ function Sky() {
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
-        uniforms: { uTop: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() } },
+        uniforms: {
+          uTop: { value: new THREE.Color() },
+          uMid: { value: new THREE.Color() },
+          uHor: { value: new THREE.Color() },
+          uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+          uSunCol: { value: new THREE.Color() },
+          uNight: { value: 0 },
+          uTime: { value: 0 },
+        },
         vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; varying vec3 vDir;
-          void main(){ float h = max(vDir.y, 0.0);
+        // Degradé + sol con halo + nubes que se mueven despacio (ruido fractal proyectado en el cielo)
+        fragmentShader: `uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uSunDir; uniform vec3 uSunCol;
+          uniform float uNight; uniform float uTime; varying vec3 vDir;
+          float hs(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          float ns(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
+            return mix(mix(hs(i), hs(i+vec2(1,0)), f.x), mix(hs(i+vec2(0,1)), hs(i+vec2(1,1)), f.x), f.y); }
+          float fbm(vec2 p){ float v = 0.0; float a = 0.5; for (int k = 0; k < 5; k++){ v += a * ns(p); p *= 2.03; a *= 0.5; } return v; }
+          void main(){ vec3 d = normalize(vDir); float h = max(d.y, 0.0);
             vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.18, h));
             c = mix(c, uTop, smoothstep(0.18, 0.8, h));
+            float sd = max(dot(d, normalize(uSunDir)), 0.0);
+            c += uSunCol * (pow(sd, 6.0) * 0.18 + pow(sd, 60.0) * 0.35) * (1.0 - uNight);
+            c = mix(c, uSunCol * 1.6 + 0.4, smoothstep(0.9993, 0.9997, sd) * (1.0 - uNight));
+            if (d.y > 0.0) {
+              vec2 uv = d.xz / (d.y + 0.12) * 1.3 + vec2(uTime * 0.004, uTime * 0.0015);
+              float n = fbm(uv);
+              float cl = smoothstep(0.52, 0.78, n) * smoothstep(0.0, 0.12, d.y);
+              vec3 lit = mix(vec3(1.0), uSunCol, 0.35) * (1.0 - uNight * 0.85) + uHor * 0.08;
+              vec3 shade = mix(uMid, vec3(0.62, 0.66, 0.72), 0.5) * (1.0 - uNight * 0.8);
+              vec3 cc = mix(shade, lit, smoothstep(0.5, 0.95, n + sd * 0.25));
+              c = mix(c, cc, cl * 0.9);
+            }
             gl_FragColor = vec4(c, 1.0); }`,
       }),
     [],
@@ -39,6 +65,10 @@ function Sky() {
     mat.uniforms.uTop.value.copy(cur.top)
     mat.uniforms.uMid.value.copy(cur.mid)
     mat.uniforms.uHor.value.copy(cur.hor)
+    mat.uniforms.uSunDir.value.copy(cur.dir)
+    mat.uniforms.uSunCol.value.copy(cur.sun)
+    mat.uniforms.uNight.value = cur.night
+    mat.uniforms.uTime.value += 0.016
     ref.current?.position.copy(camera.position)
   })
   return (

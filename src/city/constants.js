@@ -322,7 +322,7 @@ export const TOOLS = [
   { id: 'montana', icon: '⛰️', label: 'Montaña', hint: 'Pintá para levantar montañas. Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
-  { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una manzana, un lugar o una estación para ponerle nombre (al poner una estación te lo pregunta solo)' },
+  { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una calle, una manzana, un lugar o una estación para ponerle nombre. Las calles ya tienen nombre automático (Praga y Buenos Aires): si lo borrás, vuelve el automático.' },
   { id: 'borrar', icon: '🗑', label: 'Borrar', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
   { id: 'borrarZona', icon: '⬚', label: 'Borrar zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
 ]

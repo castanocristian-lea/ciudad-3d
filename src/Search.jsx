@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { ERAS, PLACES, USES, VARIANTS } from './city/constants'
+import { sampleEdge, streetLines } from './city/model'
 
 // Palabras extra para encontrar cosas aunque no se escriba el nombre exacto
 const EXTRA = {
@@ -85,6 +86,16 @@ export function searchIndex(doc) {
       block: true,
     })
   }
+  // Calles con su nombre (automático o propio)
+  const { lines } = streetLines(doc)
+  lines.forEach((ln, i) => {
+    const mid = ln.keys[Math.floor(ln.keys.length / 2)]
+    const [a, b] = mid.split('|')
+    if (!doc.nodes[a] || !doc.nodes[b]) return
+    const pts = sampleEdge(doc, a, b)
+    const p = pts[Math.floor(pts.length / 2)]
+    out.push({ id: `calle-${i}`, icon: '🪧', title: ln.name, sub: `${ln.kind === 'autopista' ? 'Autopista' : ln.kind === 'autovia' ? 'Autovía' : 'Calle'} · ${ln.keys.length} cuadra${ln.keys.length > 1 ? 's' : ''}`, x: p.x, y: p.y, z: p.z, text: norm(`${ln.name} calle avenida`), street: true })
+  })
   return out
 }
 
@@ -139,7 +150,7 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
               setOpen(false)
             }
           }}
-          placeholder="Buscar: Malá Argenta, hospital, una calle con nombre…  ( / )"
+          placeholder="Buscar: Malá Argenta, Corrientes, Národní, hospital…  ( / )"
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-white/45"
         />
         {q && (
@@ -203,7 +214,8 @@ export function CameraFly({ target }) {
     for (const p of pts) box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z))
     const center = box.getCenter(new THREE.Vector3())
     const size = box.getSize(new THREE.Vector3())
-    const dist = Math.min(4500, Math.max(90, Math.max(size.x, size.z) * 1.3))
+    const now = camera.position.distanceTo(controls.target)
+    const dist = target.zoom ? Math.max(40, now * target.zoom) : Math.min(4500, Math.max(90, Math.max(size.x, size.z) * 1.3))
     const dir = camera.position.clone().sub(controls.target).normalize()
     if (dir.y < 0.35) dir.setY(0.55).normalize()
     goal.current = { target: center, pos: center.clone().addScaledVector(dir, dist) }

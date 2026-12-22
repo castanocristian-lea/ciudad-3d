@@ -109,7 +109,7 @@ function streetPath(doc, p, q) {
 }
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -472,7 +472,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       else if (key && docRef.current.streets?.[key]?.bridge) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {
+      const key = roadKeyOf(e)
       if (u.placeId) onName('place', u.placeId)
+      else if (key) onName('street', key)
       else if (u.blockId) onName('block', u.blockId)
     } else if (tool === 'borrar') {
       checkpoint()
@@ -598,7 +600,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     <group
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onDoubleClick={() => {
+      onDoubleClick={(e) => {
+        // Mirar: doble clic vuela hasta ese punto
+        if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
         setChain(null)
         setLineEnd(null)
       }}

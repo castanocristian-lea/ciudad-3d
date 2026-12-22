@@ -63,12 +63,26 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         bGlass = mix(bGlass, vec3(0.55, 0.68, 0.8), step(0.72, bHash) * 0.45);
         bGlass = mix(bGlass, vec3(0.86, 0.82, 0.74), step(bHash, 0.12) * 0.6);
         bGlass *= mix(0.5, 1.0, smoothstep(0.0, 0.12, 0.78 - f.y));
+        // Desgaste: manchas suaves, base más oscura y chorreado bajo las ventanas
+        vec2 bq = vec2(dot(vWPos.xz, tng), vWPos.y);
+        float bn = fract(sin(dot(floor(bq * 0.35), vec2(41.3, 289.1))) * 9631.7);
+        float bn2 = fract(sin(dot(floor(bq * 1.7 + 3.1), vec2(17.7, 91.3))) * 5211.3);
+        diffuseColor.rgb *= (0.93 + bn * 0.1) * (0.97 + bn2 * 0.05) * mix(1.0, 0.94, side);
+        diffuseColor.rgb *= mix(0.82, 1.0, smoothstep(0.0, 2.5, vWPos.y - floor(vWPos.y / 400.0) * 400.0 - 0.2));
+        float bStreak = side * step(0.3, f.x) * step(f.x, 0.7) * step(f.y, 0.2) * (1.0 - bWin) * step(${minY.toFixed(2)}, vWPos.y);
+        diffuseColor.rgb *= 1.0 - bStreak * 0.07;
         diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWin * 0.9);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.2, bWin);`,
+        roughnessFactor = mix(roughnessFactor, 0.06 + bHash * 0.1, bWin);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        // Vidrio: refleja el cielo y lo que hay alrededor
+        metalnessFactor = mix(metalnessFactor, 0.75, bWin);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
