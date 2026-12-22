@@ -506,9 +506,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         return
       }
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
-      const road = kind === 'autopista' || kind === 'autovia' ? kind : undefined
+      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : undefined
       const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
-      if (kind === 'tranviaCalle' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
+      if ((kind === 'tranviaCalle' || kind === 'bulevarTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)

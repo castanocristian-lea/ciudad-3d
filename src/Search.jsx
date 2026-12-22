@@ -93,7 +93,7 @@ export function searchIndex(doc) {
   // Calles con su nombre (automático o propio) y su numeración
   book.streets.forEach((st, i) => {
     const p = locate(st, Math.round(st.length / 2))
-    const k = st.kind === 'autopista' ? 'Autopista' : st.kind === 'autovia' ? 'Autovía' : 'Calle'
+    const k = { autopista: 'Autopista', autovia: 'Autovía', avenida: 'Avenida', bulevar: 'Bulevar' }[st.kind] || 'Calle'
     out.push({ id: `calle-${i}`, icon: '🪧', title: st.name, sub: `${k} · del 1 al ${Math.round(st.length)}`, x: p.x, y: p.y, z: p.z, text: norm(`${st.name} calle avenida`), street: true, st })
   })
   return out

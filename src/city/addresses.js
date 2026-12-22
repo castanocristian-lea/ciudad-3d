@@ -3,7 +3,7 @@ import { sampleEdge, streetLines } from './model'
 // Direcciones como en Buenos Aires: cada calle se numera por metros desde una de sus puntas
 // (la de más al oeste; si empatan, la de más al norte). Impares a la izquierda, pares a la derecha.
 // Se calcula a partir de la posición: cualquier cosa que esté sobre una calle tiene dirección.
-const ROAD_HALF = { autopista: 13.5, autovia: 10.5 }
+const ROAD_HALF = { autopista: 13.5, autovia: 10.5, avenida: 10, bulevar: 14 }
 
 function orderLine(doc, keys) {
   const adj = {}

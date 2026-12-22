@@ -118,7 +118,7 @@ export function buildLayout(doc) {
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
-    const hw = ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
+    const hw = ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
     if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB)
     if (e.bridge) pts = bridgeProfile(pts, L, half, e.bridge === true ? 'arco' : e.bridge)
@@ -136,18 +136,23 @@ export function buildLayout(doc) {
       addHighway(L, pts, hw, e.kind)
       continue
     }
-    if (e.lane) addLane(L, pts, half, e.lane)
-    if (!e.bridge && tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
-    addDashes(L.dashes, pts, half + 5.5)
-    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1] }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2] })
-    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, half + 0.8)
+    if (AVE[e.kind]) {
+      addAvenue(L, pts, hw, e.kind, e.lane, nodeR, e)
+    } else {
+      if (e.lane) addLane(L, pts, half, e.lane)
+      if (!e.bridge && tl > half * 2 + 4) for (const sp of spans(pts, half + 1, tl - half - 1).out) for (const sd of [-1, 1]) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
+      addDashes(L.dashes, pts, half + 5.5)
+    }
+    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw })
+    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8)
+    if (!e.bridge && !lvA && !lvB) addWaterRails(L, pts, hw, doc.terrain)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
   for (const b of Object.values(doc.blocks)) if (TL[b.era]) for (const n of b.n) nodeEra[n] ||= b.era
-  addCrossings(L, ends, half, nodeEra)
+  addCrossings(L, ends, half, nodeEra, nodeR)
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
@@ -473,9 +478,10 @@ function addStreetSigns(L, doc, half) {
     if (!e2) continue
     const [ax, az] = dirOf(e1)
     const [bx, bz] = dirOf(e2)
-    const off = half + SIDEWALK_W * 0.55
-    const x = P.x + (ax + bx) * off
-    const z = P.z + (az + bz) * off
+    const w1 = (AVE_W[e1.kind] ? AVE_W[e1.kind] / 2 : half) + SIDEWALK_W * 0.55
+    const w2 = (AVE_W[e2.kind] ? AVE_W[e2.kind] / 2 : half) + SIDEWALK_W * 0.55
+    const x = P.x + ax * w2 + bx * w1
+    const z = P.z + az * w2 + bz * w1
     const y = nodeY(P) + SIDEWALK_H
     L.boxes.push({ x, y, z, w: 0.1, d: 0.1, h: 3.2, ry: 0, color: '#2b2e33' })
     ;[e1, e2].forEach((e, i) => {
@@ -493,6 +499,10 @@ function addStreetSigns(L, doc, half) {
 
 // ---------- Niveles: trinchera, viaducto y autopistas ----------
 const ROAD_W = { autopista: 27, autovia: 21 }
+// Avenidas (calles de ciudad, con cruces, veredas y carteles): 2 carriles por lado + estacionamiento;
+// el bulevar además tiene un cantero verde en el medio (donde puede ir el tranvía)
+export const AVE_W = { avenida: 20, bulevar: 28 }
+const AVE = { avenida: { med: 0.25, park: 2.5 }, bulevar: { med: 4, park: 2.5 } }
 const CONCRETE_W = '#a9a59c'
 
 // Recorre la calle: donde va bajo tierra abre la trinchera (muros + hueco en el terreno);
@@ -554,6 +564,112 @@ function dashedAt(L, pts, off, skip, every = 9) {
     for (let d = 0; d < sp.l; d += every) {
       const t = d / sp.l
       L.dashes.push({ x: sp.a.x + (sp.b.x - sp.a.x) * t + sp.rx * off, y: sp.a.y + (sp.b.y - sp.a.y) * t + 0.07, z: sp.a.z + (sp.b.z - sp.a.z) * t + sp.rz * off, ry: sp.ry })
+    }
+  }
+}
+
+// Avenida y bulevar: estacionamiento junto al cordón (con marcas), 2 carriles por lado,
+// doble línea amarilla (avenida) o cantero verde con árboles y faroles (bulevar).
+// Con tranvía: en la avenida va por los carriles del medio; en el bulevar, por el cantero.
+function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
+  const A = AVE[kind]
+  const total = pathLen(pts)
+  const r0 = Math.max(nodeR[e.a] || 0, hw) + 1
+  const r1 = Math.max(nodeR[e.b] || 0, hw) + 1
+  if (total < r0 + r1 + 4) return
+  const out = spans(pts, r0, total - r1).out
+  const tramMed = kind === 'bulevar' && lane === 'tranvia'
+  for (const sp of out) {
+    for (const sd of [-1, 1]) {
+      strip(L, sp, sd * (hw - A.park), 0.14, 0.045, 0.012, '#e6e3da')
+      strip(L, sp, sd * (hw - 0.4), 0.14, 0.045, 0.012, '#e6e3da')
+      if (kind === 'avenida') strip(L, sp, sd * 0.15, 0.12, 0.045, 0.012, '#f1d25a')
+      else {
+        // Cordón del cantero
+        strip(L, sp, sd * (A.med - 0.15), 0.3, 0.04, 0.2, '#cfcabd')
+      }
+    }
+    if (kind === 'bulevar') strip(L, sp, 0, A.med * 2 - 0.6, 0.04, 0.18, tramMed ? '#9b968c' : '#5f8f4a')
+    if (tramMed) for (const o of [-1.6, 1.6]) for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.16, 0.24, 0.05, '#c9ced3')
+  }
+  // Líneas de carril y marcas de estacionamiento
+  for (const sd of [-1, 1]) dashedAt(L, pts, sd * (A.med + (hw - A.park - A.med) / 2), r0)
+  let acc = 0
+  for (const sp of out) {
+    for (let d = (5.5 - (acc % 5.5)) % 5.5; d < sp.l; d += 5.5) {
+      const t = d / sp.l
+      const x = sp.a.x + (sp.b.x - sp.a.x) * t
+      const z = sp.a.z + (sp.b.z - sp.a.z) * t
+      const y = sp.a.y + (sp.b.y - sp.a.y) * t + 0.05
+      for (const sd of [-1, 1]) L.boxes.push({ x: x + sp.rx * sd * (hw - A.park / 2 - 0.2), y, z: z + sp.rz * sd * (hw - A.park / 2 - 0.2), w: A.park - 0.4, d: 0.12, h: 0.012, ry: sp.ry, color: '#e6e3da', keep: true })
+    }
+    acc += sp.l
+  }
+  if (tramMed) catenary(L, out, [0.01], [-1.6, 1.6], 35)
+  else if (kind === 'avenida' && lane === 'tranvia') addLane(L, pts, 4, 'tranvia')
+  else if (lane) addLane(L, pts, hw - A.park, lane)
+  // Bulevar: árboles y faroles en el cantero
+  if (kind === 'bulevar' && !tramMed) {
+    let next = 6
+    acc = 0
+    for (const sp of out) {
+      while (next < acc + sp.l) {
+        const t = (next - acc) / sp.l
+        const x = sp.a.x + (sp.b.x - sp.a.x) * t
+        const z = sp.a.z + (sp.b.z - sp.a.z) * t
+        const y = sp.a.y + (sp.b.y - sp.a.y) * t + 0.22
+        const k = Math.round(next / 9)
+        if (k % 3 === 0) L.lamps.push({ x, y, z })
+        else L.trees.push({ x, y, z, s: 0.8, color: STREET_TREE[k % STREET_TREE.length], kind: 'redondo' })
+        next += 9
+      }
+      acc += sp.l
+    }
+  }
+}
+
+// Barandas donde la calle da al agua (costanera): se buscan hacia afuera del cordón
+function addWaterRails(L, pts, hw, terrain) {
+  if (!terrain) return
+  const { out } = spans(pts, 0, pathLen(pts))
+  for (const sp of out) {
+    const n = Math.max(1, Math.round(sp.l / 2.2))
+    for (const sd of [-1, 1]) {
+      let run = null
+      const flush = () => {
+        if (!run || run.cnt < 1) return (run = null)
+        const t0 = run.t0
+        const t1 = run.t1
+        const tm = (t0 + t1) / 2
+        const x = sp.a.x + (sp.b.x - sp.a.x) * tm + sp.rx * sd * run.o
+        const z = sp.a.z + (sp.b.z - sp.a.z) * tm + sp.rz * sd * run.o
+        const y = sp.a.y + (sp.b.y - sp.a.y) * tm + SIDEWALK_H
+        const lg = (t1 - t0) * sp.l + 0.1
+        L.boxes.push({ x, y: y + 1.0, z, w: 0.07, d: lg, h: 0.07, ry: sp.ry, color: '#2f3338', keep: true })
+        L.boxes.push({ x, y: y + 0.5, z, w: 0.04, d: lg, h: 0.04, ry: sp.ry, color: '#2f3338', keep: true })
+        run = null
+      }
+      for (let i = 0; i <= n; i++) {
+        const t = i / n
+        const bx = sp.a.x + (sp.b.x - sp.a.x) * t
+        const bz = sp.a.z + (sp.b.z - sp.a.z) * t
+        let found = null
+        for (let o = hw + 1; o <= hw + 9; o += 1) {
+          if (heightAt(terrain, bx + sp.rx * sd * o, bz + sp.rz * sd * o) < WATER_Y + 0.2) {
+            found = Math.max(hw + 0.35, Math.min(hw + SIDEWALK_W - 0.25, o - 1.2))
+            break
+          }
+        }
+        if (found === null) {
+          flush()
+          continue
+        }
+        const y = sp.a.y + (sp.b.y - sp.a.y) * t + SIDEWALK_H
+        L.boxes.push({ x: bx + sp.rx * sd * found, y, z: bz + sp.rz * sd * found, w: 0.08, d: 0.08, h: 1.05, ry: sp.ry, color: '#2f3338', keep: true })
+        if (!run) run = { t0: t, t1: t, o: found, cnt: 0 }
+        else (run.t1 = t), run.cnt++
+      }
+      flush()
     }
   }
 }
@@ -718,21 +834,23 @@ function addLane(L, pts, half, lane) {
 }
 
 // Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
-function addCrossings(L, ends, half, nodeEra) {
+function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
   const deg = {}
   for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
-  for (const { node, p, q } of ends) {
+  for (const { node, p, q, hw } of ends) {
     if (!q || deg[node] < 3) continue
+    const half = hw || half0
+    const big = Math.max(half, nodeR[node] || half)
     let dx = q.x - p.x
     let dz = q.z - p.z
     const l = Math.hypot(dx, dz) || 1
-    if (l < half * 2 + 8) continue
+    if (l < big * 2 + 8) continue
     dx /= l
     dz /= l
     const rx = dz
     const rz = -dx
     const ry = Math.atan2(dx, dz)
-    const at = half + 2.6
+    const at = big + 2.6
     const y = p.y + 0.05
     for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
       L.boxes.push({ x: p.x + dx * at + rx * o, y, z: p.z + dz * at + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
@@ -742,8 +860,8 @@ function addCrossings(L, ends, half, nodeEra) {
     if (deg[node] >= 4) {
       // Semáforo en la esquina derecha de quien llega; el brazo cruza hacia el medio de la calle
       const era = nodeEra?.[node]
-      const sx = p.x + dx * (half + 0.8) + rx * (half + 1.2)
-      const sz = p.z + dz * (half + 0.8) + rz * (half + 1.2)
+      const sx = p.x + dx * (big + 0.8) + rx * (half + 1.2)
+      const sz = p.z + dz * (big + 0.8) + rz * (half + 1.2)
       const sy = p.y + SIDEWALK_H
       const arm = trafficPost(L, sx, sy, sz, ry, -rx, -rz, era)
       const face = ry + Math.PI
@@ -779,7 +897,14 @@ function addCars(L, doc, prints = []) {
       const tz = (b.z - a.z) / l
       const side = rnd() < 0.5 ? 1 : -1
       // Algunos van por el carril, otros estacionados junto al cordón
-      const off = H ? H.med + 0.8 + ((r.half - H.med - 0.8) / H.n) * (Math.floor(rnd() * H.n) + 0.5) : rnd() < 0.5 ? half - 1.3 : half * 0.45
+      const Av = AVE[r.kind]
+      const off = H
+        ? H.med + 0.8 + ((r.half - H.med - 0.8) / H.n) * (Math.floor(rnd() * H.n) + 0.5)
+        : Av
+          ? rnd() < 0.45
+            ? r.half - Av.park / 2 - 0.2
+            : Av.med + 0.5 + ((r.half - Av.park - Av.med - 0.5) / 2) * (Math.floor(rnd() * 2) + 0.5)
+          : rnd() < 0.5 ? half - 1.3 : half * 0.45
       const x = a.x + (b.x - a.x) * t + -tz * off * side
       const z = a.z + (b.z - a.z) * t + tx * off * side
       const y = a.y + (b.y - a.y) * t + 0.05

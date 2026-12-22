@@ -430,7 +430,7 @@ export function streetLines(doc) {
     } else auto.push(ln)
   }
   for (const ln of auto) {
-    const list = ln.kind ? AUTOPISTAS : CITY_NAMES
+    const list = ln.kind === 'autopista' || ln.kind === 'autovia' ? AUTOPISTAS : CITY_NAMES
     let h = 0
     for (const ch of [...ln.keys].sort()[0]) h = (h * 31 + ch.charCodeAt(0)) >>> 0
     let name = null
@@ -442,6 +442,8 @@ export function streetLines(doc) {
       }
     }
     ln.name = name || `${list[h % list.length]} ${2 + (h % 9)}`
+    // Avenidas y bulevares llevan "Av." adelante (si el nombre no lo trae)
+    if ((ln.kind === 'avenida' || ln.kind === 'bulevar') && !/^(av\.|avenida|bulevar|boulevard)/i.test(ln.name)) ln.name = `${ln.kind === 'bulevar' ? 'Bulevar' : 'Av.'} ${ln.name}`
     used.add(ln.name)
   }
   lines.forEach((ln, i) => ln.keys.forEach((k) => (byKey[k] = i)))

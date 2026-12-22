@@ -200,6 +200,9 @@ export const VARIANTS = {
   calle: [
     { id: 'calle', label: '🛣️ Calle' },
     { id: 'tranviaCalle', label: '🚋 Calle con tranvía' },
+    { id: 'avenida', label: '🏙️ Avenida (2 por lado + estacionamiento)' },
+    { id: 'bulevar', label: '🌳 Bulevar (cantero verde en el medio)' },
+    { id: 'bulevarTram', label: '🚋 Bulevar con tranvía por el cantero' },
     { id: 'tranvia', label: '🛤️ Vía de tranvía sola' },
     { id: 'tren', label: '🚆 Vía de tren' },
     { id: 'autopista', label: '🛣️ Autopista (3 carriles por lado)' },
@@ -208,6 +211,9 @@ export const VARIANTS = {
   via: [
     { id: 'calle', label: '🛣️ Calle' },
     { id: 'tranviaCalle', label: '🚋 Calle con tranvía' },
+    { id: 'avenida', label: '🏙️ Avenida (2 por lado + estacionamiento)' },
+    { id: 'bulevar', label: '🌳 Bulevar (cantero verde en el medio)' },
+    { id: 'bulevarTram', label: '🚋 Bulevar con tranvía por el cantero' },
     { id: 'tranvia', label: '🛤️ Vía de tranvía sola' },
     { id: 'tren', label: '🚆 Vía de tren' },
     { id: 'autopista', label: '🛣️ Autopista (3 carriles por lado)' },
