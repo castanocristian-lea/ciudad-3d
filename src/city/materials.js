@@ -196,7 +196,18 @@ function withGround(mat, kind) {
               : kind === 'asphalt'
                 ? `float an = gNoise(gq * 0.6) * 0.5 + gNoise(gq * 4.0) * 0.5;
                    diffuseColor.rgb *= 0.88 + an * 0.22;
-                   diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;`
+                   diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;
+                   // Grano de piedra, parches de bacheo, fisuras y manchas de aceite
+                   float grain = gHash(floor(gq * 18.0));
+                   diffuseColor.rgb *= 0.93 + step(0.82, grain) * 0.16 - step(grain, 0.06) * 0.1;
+                   vec2 pc = floor(gq / 7.0);
+                   vec2 pf = fract(gq / 7.0);
+                   float ph = gHash(pc + 3.1);
+                   float patchM = step(0.86, ph) * step(0.15, pf.x) * step(pf.x, 0.15 + 0.35 + gHash(pc) * 0.4) * step(0.2, pf.y) * step(pf.y, 0.6);
+                   diffuseColor.rgb *= 1.0 - patchM * 0.22;
+                   float cr = abs(gNoise(gq * 0.35 + 11.0) - 0.5);
+                   diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.012, cr)) * step(0.55, gNoise(gq * 0.04 + 2.0)) * 0.35;
+                   diffuseColor.rgb *= 1.0 - smoothstep(0.78, 0.9, gNoise(gq * 0.9 + 5.0)) * 0.12;`
                 : `float tn2 = gNoise(gq * 0.02) * 0.5 + gNoise(gq * 0.15) * 0.35 + gNoise(gq * 1.2) * 0.15;
                    diffuseColor.rgb *= 0.84 + tn2 * 0.32;`
         }`,
@@ -257,7 +268,8 @@ export const materials = {
   tramBed: withGround(new THREE.MeshStandardMaterial({ color: '#6c8f52', roughness: 1 }), 'grass'),
   dash: new THREE.MeshStandardMaterial({ color: '#e8e2c8', roughness: 0.8 }),
   pole: new THREE.MeshStandardMaterial({ color: '#2e3238', roughness: 0.6, metalness: 0.4 }),
-  carBody: new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.45 }),
+  // Pintura de auto: base metalizada + barniz brillante que refleja el cielo
+  carBody: new THREE.MeshPhysicalMaterial({ roughness: 0.38, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.2 }),
   carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
