@@ -626,9 +626,9 @@ export function CityView({ layout, road, hoverId, showNames }) {
       {layout.slabs.map((s) => (
         <BlockSlab key={s.id} slab={s} hovered={s.id === hoverId} />
       ))}
-      <Instanced items={layout.towers} geometry={geometries.box} material={materials.towers} map={boxMap} />
-      <Instanced items={layout.shops} geometry={geometries.box} material={materials.shops} map={boxMap} />
-      <Instanced items={layout.houses} geometry={geometries.box} material={materials.houses} map={boxMap} />
+      <Instanced items={layout.towers} geometry={geometries.building} material={materials.towers} map={boxMap} />
+      <Instanced items={layout.shops} geometry={geometries.building} material={materials.shops} map={boxMap} />
+      <Instanced items={layout.houses} geometry={geometries.building} material={materials.houses} map={boxMap} />
       <Roofs roofs={layout.roofs} />
       <Cars cars={layout.cars} />
       <StreetSigns signs={layout.streetSigns} />

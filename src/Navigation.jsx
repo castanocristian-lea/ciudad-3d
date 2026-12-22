@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { heightAt } from './city/model'
@@ -9,8 +9,8 @@ const NAV_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR'
 
 // Teclado: WASD mueve, Q/E gira, R/F inclina, +/- acerca y aleja (suave, mientras se mantiene apretada)
 // Además: la cámara nunca entra bajo el terreno y la brújula se puede usar para volver al norte.
-export function Navigation({ terrain }) {
-  const { camera, controls } = useThree()
+export function Navigation({ terrain, walking, onWalk }) {
+  const { camera, controls, gl } = useThree()
   const north = useRef(null)
   useEffect(() => {
     const down = (e) => {
@@ -24,15 +24,29 @@ export function Navigation({ terrain }) {
     window.addEventListener('keyup', up)
     window.addEventListener('blur', blur)
     window.addEventListener('ciudad-norte', goNorth)
+    // Zoom al máximo y seguir acercando = bajar a la calle (modo caminar)
+    let pushes = 0
+    const wheel = (e) => {
+      const c = controls
+      if (!c || walking || e.deltaY >= 0) return (pushes = 0)
+      if (camera.position.distanceTo(c.target) <= c.minDistance + 2) {
+        if (++pushes > 3) {
+          pushes = 0
+          onWalk?.()
+        }
+      } else pushes = 0
+    }
+    gl.domElement.addEventListener('wheel', wheel)
     return () => {
+      gl.domElement.removeEventListener('wheel', wheel)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
       window.removeEventListener('ciudad-norte', goNorth)
     }
-  }, [])
+  }, [controls, walking, camera, gl, onWalk])
   useFrame((_, dt) => {
-    if (!controls) return
+    if (!controls || walking) return
     const t = controls.target
     const off = camera.position.clone().sub(t)
     const dist = off.length()
@@ -98,5 +112,54 @@ export function Compass() {
         <span className="absolute left-1/2 top-3 h-3.5 w-1 -translate-x-1/2 rounded bg-red-400" style={{ clipPath: 'polygon(50% 0, 100% 100%, 0 100%)' }} />
       </span>
     </button>
+  )
+}
+
+// Guía de controles: botón "?" junto a la brújula; se muestra sola la primera vez
+const HELP = [
+  ['Mover el mapa', 'Arrastrar con el mouse (en Mirar) · W A S D · flechas'],
+  ['Girar', 'Clic derecho y arrastrar · Shift + arrastrar · Q / E'],
+  ['Inclinar', 'Clic derecho arriba/abajo · R / F'],
+  ['Acercar / alejar', 'Rueda del mouse (va hacia donde apuntás) · + / −'],
+  ['Ir a un lugar', 'Doble clic sobre la ciudad · buscador (/ o ⌘K)'],
+  ['Caminar por la calle', 'Botón 🚶 o zoom al máximo sobre una calle · arrastrar mira · W/S o flechas caminan · Shift corre · Esc o rueda atrás sale'],
+  ['Mirar al norte', 'Clic en la brújula'],
+  ['Herramientas', 'Teclas 1 … 0 abren las categorías · Esc vuelve a Mirar'],
+  ['Mientras editás', 'Barra espaciadora = mover el mapa sin soltar la herramienta'],
+  ['Calles', 'Shift sigue la calle desde la última esquina · doble clic o Esc termina'],
+  ['Deshacer / rehacer', '⌘Z · ⌘⇧Z'],
+]
+export function Help() {
+  const [open, setOpen] = useState(() => localStorage.getItem('ciudad3d.ayuda') !== 'vista')
+  const close = () => {
+    setOpen(false)
+    localStorage.setItem('ciudad3d.ayuda', 'vista')
+  }
+  return (
+    <>
+      <button
+        onClick={() => (open ? close() : setOpen(true))}
+        title="Controles"
+        className="pointer-events-auto absolute bottom-[9.5rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-lg font-bold text-white shadow-xl backdrop-blur hover:bg-black/75"
+      >
+        ?
+      </button>
+      {open && (
+        <div className="pointer-events-auto absolute bottom-[9.5rem] right-[4.25rem] z-20 w-[25rem] rounded-2xl bg-black/75 p-4 text-white shadow-2xl backdrop-blur">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="text-sm font-semibold">Cómo moverse</div>
+            <button onClick={close} className="rounded px-1.5 text-white/60 hover:text-white">✕</button>
+          </div>
+          <dl className="space-y-1.5 text-xs">
+            {HELP.map(([k, v]) => (
+              <div key={k} className="grid grid-cols-[7.5rem_1fr] gap-2">
+                <dt className="text-white/55">{k}</dt>
+                <dd className="text-white/90">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </>
   )
 }

@@ -15,7 +15,8 @@ import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
 import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
-import { Compass, Navigation } from './Navigation'
+import { Compass, Help, Navigation } from './Navigation'
+import { StreetView, WalkButton } from './StreetView'
 import {
   createCity,
   deleteCity,
@@ -68,6 +69,9 @@ export default function App() {
   const [hoverId, setHoverId] = useState(null)
   const [found, setFound] = useState([])
   const [fly, setFly] = useState(null)
+  const [walking, setWalking] = useState(false)
+  const startWalk = useCallback(() => setWalking(true), [])
+  const stopWalk = useCallback(() => setWalking(false), [])
   // La ciudad abierta: { id, doc } juntos para no guardar una en el lugar de otra
   const [open, setOpen] = useState(null)
   const history = useRef({ past: [], future: [] })
@@ -163,7 +167,7 @@ export default function App() {
     [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames],
   )
 
-  const navigating = tool === 'mirar' || space
+  const navigating = tool === 'mirar' || space || walking
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
@@ -209,7 +213,8 @@ export default function App() {
         <Effects time={time} />
         <KeyboardPan />
         <CameraFly target={fly} />
-        <Navigation terrain={doc?.terrain} />
+        <Navigation terrain={doc?.terrain} walking={walking} onWalk={startWalk} />
+        <StreetView active={walking} roads={layout?.roads} onExit={stopWalk} />
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -224,7 +229,7 @@ export default function App() {
             setHoverId={setHoverId}
             onName={askName}
             onPick={setPicked}
-            onFly={(p) => setFly({ points: [p], zoom: 0.5 })}
+            onFly={(p) => !walking && setFly({ points: [p], zoom: 0.5 })}
           >
             <Terrain terrain={doc.terrain} rev={doc.terrainRev} />
             <Water terrain={doc.terrain} rev={doc.terrainRev} />
@@ -251,6 +256,8 @@ export default function App() {
       </Canvas>
 
       <Compass />
+      <Help />
+      <WalkButton walking={walking} onToggle={() => setWalking((w) => !w)} />
       {doc && (
         <SearchBox
           index={searchIdx}

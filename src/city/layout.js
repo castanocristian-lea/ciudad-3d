@@ -2107,11 +2107,11 @@ function faces(b) {
 }
 
 // Pone una caja pegada a una cara: t = corrimiento a lo largo, out = cuánto sale
-function onFace(L, b, f, t, y, w, out, h, color, gap = 0) {
+function onFace(L, b, f, t, y, w, out, h, color, gap = 0, list = L.boxes) {
   const tx = f.nz
   const tz = -f.nx
   const k = f.half + gap + out / 2
-  L.boxes.push({ x: b.x + f.nx * k + tx * t, y, z: b.z + f.nz * k + tz * t, w, d: out, h, ry: Math.atan2(f.nx, f.nz), color })
+  list.push({ x: b.x + f.nx * k + tx * t, y, z: b.z + f.nz * k + tz * t, w, d: out, h, ry: Math.atan2(f.nx, f.nz), color })
 }
 
 // ¿Ya tiene techo inclinado encima? (entonces no lleva cosas en la terraza)
@@ -2205,6 +2205,57 @@ function detailBlock(L, mark, center, block, rnd) {
 
       // Terraza: tanques de agua, aire acondicionado, salida de escalera, antenas
       if (era !== 'austro' && !roofed(L, mark[3], b)) roofTop(L, b, top, rnd, era)
+
+      // Arquitectura según la época: molduras, pilastras, miradores, buhardillas, paneles, aletas
+      const style = era === 'mezcla' ? pick(rnd, ['austro', 'austro', 'ochenta', 'actual']) : era
+      if (b.h > 6) {
+        const floors = []
+        for (let yy = b.y + 6.6; yy < top - 1.2; yy += 3.2) floors.push(yy)
+        if (style === 'austro' || style === 'original') {
+          // Planta baja almohadillada (con juntas) y una moldura en cada piso
+          L.boxes.push({ ...b, y: b.y, w: b.w + 0.25, d: b.d + 0.25, h: 3.3, color: shade(b.color, 0.9) })
+          for (let yy = b.y + 0.95; yy < b.y + 3.2; yy += 0.75) L.boxes.push({ ...b, y: yy, w: b.w + 0.29, d: b.d + 0.29, h: 0.06, color: shade(b.color, 0.7) })
+          for (const yy of floors) L.boxes.push({ ...b, y: yy - 0.14, w: b.w + 0.2, d: b.d + 0.2, h: 0.17, color: shade(b.color, 1.16) })
+        }
+        if (style === 'austro') {
+          // Pilastras entre pares de ventanas
+          const n = Math.max(1, Math.floor(front.width / 5.2))
+          for (let i = 0; i <= n; i++) onFace(L, b, front, -front.width / 2 + 0.35 + (i * (front.width - 0.7)) / n, b.y + 3.3, 0.5, 0.14, top - b.y - 4.5, shade(b.color, 1.07))
+          // Mirador saliente en el centro del frente
+          if (front.width > 9 && b.h > 12 && rnd() < 0.6) {
+            const ow = Math.min(4.4, front.width * 0.3)
+            const oy = b.y + 6.6
+            const oh = top - 1.8 - oy
+            onFace(L, b, front, 0, oy, ow, 1.1, oh, shade(b.color, 1.03), 0, L.towers)
+            onFace(L, b, front, 0, oy - 0.45, ow + 0.3, 1.3, 0.45, shade(b.color, 0.86))
+            onFace(L, b, front, 0, oy + oh, ow + 0.4, 1.35, 0.35, shade(b.color, 1.2))
+          }
+          // Buhardillas asomando del techo
+          if (roofed(L, mark[3], b)) {
+            const nd = Math.max(1, Math.floor(front.width / 5))
+            for (let i = 0; i < nd; i++) {
+              const t = -front.width / 2 + ((i + 0.5) * front.width) / nd
+              onFace(L, b, front, t, top + 0.15, 1.5, 1.3, 1.7, shade(b.color, 1.05), -1.7, L.houses)
+              onFace(L, b, front, t, top + 1.85, 1.9, 1.6, 1.0, '#7a3b2e', -1.85, L.roofs)
+            }
+          }
+        } else if (style === 'ochenta') {
+          // Paneles de hormigón: juntas por piso y cada 3,6 m, y caja de escalera saliente
+          for (const yy of floors) L.boxes.push({ ...b, y: yy - 0.05, w: b.w + 0.05, d: b.d + 0.05, h: 0.08, color: shade(b.color, 0.78) })
+          for (const f of [front, back].filter(Boolean)) {
+            const n = Math.floor(f.width / 3.6)
+            for (let i = 1; i < n; i++) onFace(L, b, f, -f.width / 2 + (i * f.width) / n, b.y + 3.3, 0.07, 0.03, top - b.y - 3.3, shade(b.color, 0.78))
+          }
+          if (front.width > 10) onFace(L, b, front, front.width * 0.28, b.y, 2.8, 0.7, b.h + 1.3, shade(b.color, 0.88))
+        } else if (style === 'actual') {
+          // Aletas verticales de aluminio y losa de coronamiento saliente
+          for (const f of [front, back].filter(Boolean)) {
+            const n = Math.max(2, Math.floor(f.width / 1.6))
+            for (let i = 0; i < n; i++) onFace(L, b, f, -f.width / 2 + ((i + 0.5) * f.width) / n, b.y + 0.6, 0.12, 0.55, b.h - 0.6, '#dfe3e6')
+          }
+          L.boxes.push({ ...b, y: top - 0.1, w: b.w + 1.3, d: b.d + 1.3, h: 0.35, color: '#e9ecee' })
+        }
+      }
 
       // Cornisa / remate en techos planos
       if (era !== 'ochenta') L.boxes.push({ ...b, y: top - 0.15, w: b.w + 0.5, d: b.d + 0.5, h: 0.45, color: shade(b.color, era === 'austro' ? 1.2 : 0.85) })

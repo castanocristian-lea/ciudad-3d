@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 } }
@@ -59,10 +60,41 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         diffuseColor.rgb *= 1.0 - bLine * 0.12;
         diffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb * 1.25 + 0.06, vec3(1.0)), bFrame * 0.8);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.92, 0.89), bSill * (1.0 - bWin) * 0.9);
-        vec3 bGlass = vec3(${g.r.toFixed(3)}, ${g.g.toFixed(3)}, ${g.b.toFixed(3)});
-        bGlass = mix(bGlass, vec3(0.55, 0.68, 0.8), step(0.72, bHash) * 0.45);
-        bGlass = mix(bGlass, vec3(0.86, 0.82, 0.74), step(bHash, 0.12) * 0.6);
-        bGlass *= mix(0.5, 1.0, smoothstep(0.0, 0.12, 0.78 - f.y));
+        // Ventana hundida con el interior del ambiente (paredes, piso y techo) según desde dónde se mire
+        vec3 bN3 = vec3(nxz.x, 0.0, nxz.y);
+        vec3 bT3 = vec3(tng.x, 0.0, tng.y);
+        vec3 bV = normalize(vWPos - cameraPosition);
+        vec3 rd = vec3(dot(bV, bT3), bV.y, max(0.06, -dot(bV, bN3)));
+        float bSW = ${spacing.toFixed(2)};
+        float bFH = ${floor.toFixed(2)};
+        float bRec = 0.28;
+        vec2 bFs = f + (rd.xy / rd.z * bRec) / vec2(bSW, bFH);
+        float bIn2 = step(0.2, bFs.x) * step(bFs.x, 0.8) * step(0.25, bFs.y) * step(bFs.y, 0.78);
+        float bWinG = bWin * bIn2;
+        float bReveal = bWin * (1.0 - bIn2);
+        vec3 pr = vec3((bFs.x - 0.5) * bSW, (bFs.y - 0.5) * bFH, 0.0);
+        float bD = bSW * 0.9;
+        vec3 rs = vec3(rd.x >= 0.0 ? 1.0 : -1.0, rd.y >= 0.0 ? 1.0 : -1.0, 1.0);
+        vec3 tt = (rs * vec3(bSW * 0.5, bFH * 0.5, bD) - pr) / max(abs(rd), vec3(1e-4)) ;
+        tt = abs(tt);
+        float bt = min(min(tt.x, tt.y), tt.z);
+        vec3 bHit = pr + rd * bt;
+        float bh2 = fract(bHash * 7.31);
+        vec3 bWall = mix(vec3(0.80, 0.74, 0.64), vec3(0.66, 0.71, 0.74), step(0.5, bh2));
+        bWall = mix(bWall, vec3(0.72, 0.62, 0.55), step(0.82, bh2));
+        vec3 room;
+        if (bt == tt.z) room = bWall * 0.9;
+        else if (bt == tt.x) room = bWall * 0.68;
+        else room = rd.y < 0.0 ? vec3(0.45, 0.33, 0.22) : vec3(0.9, 0.89, 0.86);
+        // Mueble contra la pared del fondo y sombra hacia adentro
+        room = mix(room, room * 0.45, step(bt, tt.z) * step(tt.z, bt + 0.001) * step(bHit.y, -bFH * 0.18) * step(abs(bHit.x), bSW * 0.3));
+        room *= 1.0 - clamp(bHit.z / bD, 0.0, 1.0) * 0.5;
+        float bCurt = step(bHash, 0.18);
+        room = mix(room, vec3(0.86, 0.82, 0.72), bCurt * (1.0 - smoothstep(0.0, 0.25, abs(bFs.x - 0.5) - 0.12)));
+        vec3 bRefl = vec3(0.55, 0.66, 0.78);
+        float bFres = 0.12 + pow(1.0 - rd.z, 3.0) * 0.6;
+        vec3 bGlass = mix(room * 0.42, bRefl, bFres);
+        bGlass = mix(bGlass, vec3(${g.r.toFixed(3)}, ${g.g.toFixed(3)}, ${g.b.toFixed(3)}), 0.25);
         // Desgaste: manchas suaves, base más oscura y chorreado bajo las ventanas
         vec2 bq = vec2(dot(vWPos.xz, tng), vWPos.y);
         float bn = fract(sin(dot(floor(bq * 0.35), vec2(41.3, 289.1))) * 9631.7);
@@ -71,24 +103,25 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         diffuseColor.rgb *= mix(0.82, 1.0, smoothstep(0.0, 2.5, vWPos.y - floor(vWPos.y / 400.0) * 400.0 - 0.2));
         float bStreak = side * step(0.3, f.x) * step(f.x, 0.7) * step(f.y, 0.2) * (1.0 - bWin) * step(${minY.toFixed(2)}, vWPos.y);
         diffuseColor.rgb *= 1.0 - bStreak * 0.07;
-        diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWin * 0.9);`,
+        diffuseColor.rgb *= 1.0 - bReveal * 0.42;
+        diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWinG * 0.95);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.06 + bHash * 0.1, bWin);`,
+        roughnessFactor = mix(roughnessFactor, 0.05 + bHash * 0.08, bWinG);`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
         // Vidrio: refleja el cielo y lo que hay alrededor
-        metalnessFactor = mix(metalnessFactor, 0.75, bWin);`,
+        metalnessFactor = mix(metalnessFactor, 0.2, bWinG);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         float bOn = step(1.0 - ${lit.toFixed(2)}, bHash);
-        totalEmissiveRadiance += bWin * bOn * uNight * vec3(1.0, 0.78, 0.45) * 1.6;`,
+        totalEmissiveRadiance += bWinG * bOn * uNight * (room * vec3(1.15, 0.9, 0.62) + vec3(0.25, 0.17, 0.08)) * 1.7;`,
       )
   }
   mat.customProgramCacheKey = () => `win-${spacing}-${floor}-${minY}-${lit}`
@@ -344,6 +377,8 @@ function hipRoof(r = 0.24) {
 }
 
 export const geometries = {
+  // Edificios con aristas apenas redondeadas: agarran la luz y no se ven como cajas
+  building: new RoundedBoxGeometry(1, 1, 1, 2, 0.025).translate(0, 0.5, 0),
   lampPole,
   lampLantern,
   hipRoof: hipRoof(),
