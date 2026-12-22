@@ -59,7 +59,7 @@ export function Signals({ signals }) {
 }
 
 // ---------- Tránsito ----------
-const VMAX = { autopista: 24, autovia: 19, avenida: 13, bulevar: 13 }
+const VMAX = { autopista: 33, autovia: 25, avenida: 17, bulevar: 16 }
 const LANE = {
   autopista: (r) => 0.9 + 0.8 + ((r.half - 1.7) / 3) * 1.5,
   autovia: (r) => 2.2 + 0.8 + ((r.half - 3) / 2) * 0.5,
@@ -190,7 +190,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         dir: c.side,
         off: c.off,
         v: 0,
-        vmax: (VMAX[net.R[c.ri].r.kind] || 9) * (0.85 + ((i * 37) % 10) / 33),
+        vmax: (VMAX[net.R[c.ri].r.kind] || 12) * (0.85 + ((i * 37) % 10) / 33),
         seed: i * 7919,
         x: c.x,
         z: c.z,
@@ -289,15 +289,18 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           let block = Infinity
           const gx = Math.floor(s.x / 12)
           const gz = Math.floor(s.z / 12)
-          for (let dx = -1; dx <= 1; dx++)
-            for (let dz = -1; dz <= 1; dz++)
+          // Mira más lejos cuanto más rápido va (distancia de frenado)
+          const look = Math.max(14, 6 + (s.v * s.v) / 14)
+          const R2 = look > 20 ? 2 : 1
+          for (let dx = -R2; dx <= R2; dx++)
+            for (let dz = -R2; dz <= R2; dz++)
               for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
                 if (o2 === s) continue
                 const ox = o2.x - s.x
                 const oz = o2.z - s.z
                 const along = ox * fx + oz * fz
                 const lat = Math.abs(ox * fz - oz * fx)
-                if (along > 0 && along < 14 && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
+                if (along > 0 && along < look && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
               }
           if (block < Infinity) {
             s.blockT = (s.blockT || 0) + k
@@ -309,7 +312,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         const ahead = list[j + 1]
         if (ahead) {
           const gap = (ahead.d - s.d) * s.dir - ((CAR_KINDS[ahead.c.kind]?.L || 4.5) + (CAR_KINDS[s.c.kind]?.L || 4.5)) / 2 - 3
-          want = Math.min(want, Math.max(0, gap) * 0.9)
+          want = Math.min(want, Math.sqrt(2 * 6 * Math.max(0, gap)) * 0.8, Math.max(0, gap) * 0.9 + ahead.v)
         }
         // El auto que se está manejando
         if (P) {
@@ -319,7 +322,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const fz = Math.cos(s.ry)
           const along = dx * fx + dz * fz
           const side = Math.abs(dx * fz - dz * fx)
-          if (along > 0 && along < 20 && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
+          if (along > 0 && along < Math.max(20, 10 + (s.v * s.v) / 12) && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
         }
         // Paradas cortas: de vez en cuando uno frena unos segundos (bajar a alguien, buscar lugar)
         if (!VMAX[x.r.kind] && !s.em) {
@@ -345,7 +348,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           s.passed = -1
           s.waitT = 0
           s.offT = laneOff(nx.r)
-          s.vmax = (VMAX[nx.r.kind] || 9) * (0.85 + (s.seed % 10) / 33)
+          s.vmax = (VMAX[nx.r.kind] || 12) * (0.85 + (s.seed % 10) / 33)
         }
       }
     }

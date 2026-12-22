@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { CAR_KINDS, EMERGENCY, carGeos, materials } from './city/materials'
-import { audio as getAudio, makeSiren } from './city/sound'
+import { audio as getAudio, makeEngine, makeSiren } from './city/sound'
 import { NAV } from './Navigation'
 import { live } from './city/Traffic'
 import { cityUniforms } from './city/materials'
@@ -10,6 +10,10 @@ import { cityUniforms } from './city/materials'
 // Manejar un auto por la ciudad, desde adentro (o desde atrás con C).
 // W/↑ acelera · S/↓ frena y da marcha atrás · A/D o ←/→ dobla · Espacio freno de mano · C cambia la cámara · Esc sale.
 // Solo por calles: si se sale del asfalto, choca y frena.
+// Velocidad máxima (m/s) y aceleración en primera (m/s²) por vehículo; marchas: hasta qué velocidad llega cada una
+const TOP = { sedan: 52, hatch: 47, suv: 48, van: 40, mini: 42, policia: 58, ambulancia: 44, camion: 31, bomberos: 33, moto: 62 }
+const ACC = { sedan: 4.6, hatch: 4.2, suv: 4.2, van: 3.2, mini: 3.8, policia: 5.4, ambulancia: 3.4, camion: 2.1, bomberos: 2.3, moto: 6.5 }
+const GEARS = [0.17, 0.32, 0.5, 0.68, 0.85, 1.01]
 const SEAT = { bomberos: [0.6, 2.4, 3.3], sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
 
 // Bocina: dos tonos mientras se mantiene la tecla
@@ -114,9 +118,30 @@ function hitsGrid(g, x, y, z, yaw) {
   return false
 }
 
+// Índice por celdas de 20 m para buscar la calle más cercana rápido (a mucha velocidad se consulta varias veces por cuadro)
+function indexSegs(segs) {
+  const C = 20
+  const cells = new Map()
+  for (const s of segs) {
+    const r = s.half + 2
+    const x0 = Math.floor((Math.min(s.a.x, s.b.x) - r) / C)
+    const x1 = Math.floor((Math.max(s.a.x, s.b.x) + r) / C)
+    const z0 = Math.floor((Math.min(s.a.z, s.b.z) - r) / C)
+    const z1 = Math.floor((Math.max(s.a.z, s.b.z) + r) / C)
+    for (let i = x0; i <= x1; i++)
+      for (let j = z0; j <= z1; j++) {
+        const k = i + ',' + j
+        if (!cells.has(k)) cells.set(k, [])
+        cells.get(k).push(s)
+      }
+  }
+  segs.cells = cells
+  return segs
+}
 function nearestRoad(segs, x, z) {
   let best = null
-  for (const s of segs) {
+  const near = segs.cells?.get(Math.floor(x / 20) + ',' + Math.floor(z / 20))
+  for (const s of near || segs) {
     const dx = s.b.x - s.a.x
     const dz = s.b.z - s.a.z
     const l2 = dx * dx + dz * dz || 1
@@ -138,6 +163,8 @@ export function Drive({ car, roads, layout, onExit }) {
   const spaceAt = useRef(0)
   const [sirenOn, setSirenOn] = useState(false)
   const siren = useMemo(() => makeSiren(), [])
+  const engine = useMemo(() => makeEngine(car && ['camion', 'bomberos'].includes(car.kind)), [car])
+  useEffect(() => () => engine.stop(), [engine])
   useEffect(() => () => siren.set(0), [siren])
   useEffect(() => setSirenOn(false), [car])
   const revMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#3a3a3a', toneMapped: false }), [])
@@ -159,7 +186,7 @@ export function Drive({ car, roads, layout, onExit }) {
       if (r.rail) continue
       for (let i = 0; i < r.pts.length - 1; i++) out.push({ a: r.pts[i], b: r.pts[i + 1], half: r.half || 6 })
     }
-    return out
+    return indexSegs(out)
   }, [roads])
   const grid = useMemo(() => buildGrid(layout, car?.src || car), [layout, car])
   const spot = useRef()
@@ -276,19 +303,36 @@ export function Drive({ car, roads, layout, onExit }) {
     const brake = K.has('KeyS') || K.has('ArrowDown')
     const left = K.has('KeyA') || K.has('ArrowLeft')
     const right = K.has('KeyD') || K.has('ArrowRight')
-    const vmax = 19 * NAV.speed
-    if (gas) s.v += (s.v < 0 ? 14 : 6.5) * k
-    else if (brake) s.v -= (s.v > 0 ? 14 : 4) * k
-    else s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 2.2 * k)
-    if (K.has('ShiftLeft') || K.has('ShiftRight')) s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 20 * k)
-    s.v = Math.max(-6, Math.min(vmax, s.v))
-    // Dobla más despacio a mucha velocidad
+    const vmax = (TOP[car.kind] || 50) * Math.max(0.6, NAV.speed)
+    // Aceleración real: fuerte al arrancar, cada vez menos cerca de la máxima (resistencia del aire); frenos ~1 g
+    const r = Math.max(0, s.v) / vmax
+    if (gas) s.v += (s.v < 0 ? 10 : (ACC[car.kind] || 4.5) * Math.max(0, 1 - r * r) * (s.shift > 0 ? 0.25 : 1)) * k
+    else if (brake) s.v -= (s.v > 0 ? 9.5 : 3.5) * k
+    else s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), (0.7 + 0.0012 * s.v * s.v) * k)
+    if (K.has('ShiftLeft') || K.has('ShiftRight')) s.v -= Math.sign(s.v) * Math.min(Math.abs(s.v), 7 * k)
+    s.v = Math.max(-8, Math.min(vmax, s.v))
+    // Caja de cambios: al pasar de marcha se corta un instante la aceleración
+    let gear = 0
+    while (gear < GEARS.length - 1 && s.v > GEARS[gear] * vmax) gear++
+    if (s.gear !== undefined && gear > s.gear && gas) s.shift = 0.28
+    s.shift = Math.max(0, (s.shift || 0) - k)
+    s.gear = gear
+    const lo = gear ? GEARS[gear - 1] * vmax * 0.92 : 0
+    const hi = GEARS[gear] * vmax
+    s.rpm = s.v < 0 ? 900 + -s.v * 300 : 850 + Math.max(0, Math.min(1, (s.v - lo) / (hi - lo))) * (gear ? 4300 : 5200) + (gear ? 1500 : 0)
+    if (!gas && s.v < 0.5) s.rpm = 850
+    engine.set(s.rpm, gas ? 1 : 0.15, document.hidden ? 0 : 1)
+    // Doblar: a mucha velocidad el giro se abre (agarre de las ruedas ~0,9 g)
     const steer = (left ? 1 : 0) - (right ? 1 : 0)
-    s.yaw += steer * k * Math.min(1.8, Math.abs(s.v) * 0.35) * Math.sign(s.v || 1) * (1 - Math.min(0.5, Math.abs(s.v) / 50))
+    const av = Math.abs(s.v)
+    s.steer = (s.steer || 0) + (steer - (s.steer || 0)) * Math.min(1, k * (steer ? 5 : 8))
+    s.yaw += s.steer * k * Math.min(1.8, av * 0.35, 8.5 / Math.max(av, 1)) * Math.sign(s.v || 1)
     const fx = Math.sin(s.yaw)
     const fz = Math.cos(s.yaw)
-    const nx = s.x + fx * s.v * k
-    const nz = s.z + fz * s.v * k
+    // A mucha velocidad se mueve en pasos cortos para no atravesar postes ni autos
+    const n = Math.max(1, Math.ceil((av * k) / 0.6))
+    const nx = s.x + (fx * s.v * k) / n
+    const nz = s.z + (fz * s.v * k) / n
     // En la calle no se puede salir; si arranca afuera (estacionamiento), puede ir hasta la calle
     const cur = nearestRoad(segs, s.x, s.z)
     const offRoad = !cur || cur.score > 0
@@ -302,13 +346,18 @@ export function Drive({ car, roads, layout, onExit }) {
     const stuck = hitsGrid(grid, s.x, s.y, s.z, s.yaw)
     const away = stuck && (!s.hitDir || Math.sign(s.v) === -s.hitDir)
     const free = (x, z) => on(x, z) && (away || !hitsGrid(grid, x, s.y, z, s.yaw))
-    if (Math.abs(s.v) < 0.01) {
-    } else if (free(nx, nz)) (s.x = nx), (s.z = nz)
-    else if (free(nx, s.z)) (s.x = nx), (s.v *= 0.96)
-    else if (free(s.x, nz)) (s.z = nz), (s.v *= 0.96)
-    else {
-      s.hitDir = Math.sign(s.v)
-      s.v = 0
+    const sx = nx - s.x
+    const sz = nz - s.z
+    for (let i = 0; i < n && Math.abs(s.v) >= 0.01; i++) {
+      const ax = s.x + sx
+      const az = s.z + sz
+      if (free(ax, az)) (s.x = ax), (s.z = az)
+      else if (free(ax, s.z)) (s.x = ax), (s.v *= 0.9)
+      else if (free(s.x, az)) (s.z = az), (s.v *= 0.9)
+      else {
+        s.hitDir = Math.sign(s.v)
+        s.v = 0
+      }
     }
     if (!stuck && s.hitDir && Math.abs(s.v) > 0.5) s.hitDir = 0
     live.player = { x: s.x, z: s.z }
@@ -343,7 +392,9 @@ export function Drive({ car, roads, layout, onExit }) {
       const seat = new THREE.Vector3(...(SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
       camera.position.copy(seat)
       camera.rotation.order = 'YXZ'
-      camera.rotation.set((lookBack.current ? s.pitch : -s.pitch) - 0.04, s.yaw + Math.PI + look.current + (lookBack.current ? Math.PI : 0), 0)
+      // Vibración leve a mucha velocidad
+      const sh = Math.min(1, av / 50) * 0.0025
+      camera.rotation.set((lookBack.current ? s.pitch : -s.pitch) - 0.04 + (Math.random() - 0.5) * sh, s.yaw + Math.PI + look.current + (lookBack.current ? Math.PI : 0), (Math.random() - 0.5) * sh)
     } else {
       const far = view.current === 'lejos'
       const KD = CAR_KINDS[car.kind] || {}
@@ -351,7 +402,7 @@ export function Drive({ car, roads, layout, onExit }) {
       const dist = (far ? 22 : 9) * big
       const yaw = s.yaw + look.current + (lookBack.current ? Math.PI : 0)
       const want = new THREE.Vector3(s.x - Math.sin(yaw) * dist, s.y + (far ? 11 : 3.6) * Math.sqrt(big), s.z - Math.cos(yaw) * dist)
-      camera.position.lerp(want, Math.min(1, k * 6))
+      camera.position.lerp(want, Math.min(1, k * (6 + av * 0.25)))
       const lx = Math.sin(yaw) * 4
       const lz = Math.cos(yaw) * 4
       camera.lookAt(s.x + lx, s.y + 1.2, s.z + lz)
@@ -377,8 +428,16 @@ export function Drive({ car, roads, layout, onExit }) {
     }
     if (dashL.current) dashL.current.visible = ph && (blink.current?.side === 1 || blink.current?.side === 0)
     if (dashR.current) dashR.current.visible = ph && (blink.current?.side === -1 || blink.current?.side === 0)
+    // Más campo de visión cuanto más rápido (sensación de velocidad)
+    const fov = 70 + Math.min(16, av * 0.32)
+    if (Math.abs(camera.fov - fov) > 0.2) {
+      camera.fov += (fov - camera.fov) * Math.min(1, k * 3)
+      camera.updateProjectionMatrix()
+    }
     const el = document.getElementById('velocimetro')
     if (el) el.textContent = `${Math.round(Math.abs(s.v) * 3.6)} km/h`
+    const ge = document.getElementById('marcha')
+    if (ge) ge.textContent = s.v < -0.2 ? 'R' : s.v < 0.3 && !gas ? 'N' : `${gear + 1}ª · ${Math.round(s.rpm / 100) * 100} rpm`
   })
 
   if (!car) return null
@@ -455,7 +514,10 @@ export function DriveHud({ onExit }) {
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
       <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-black/65 px-5 py-2.5 text-white shadow-2xl backdrop-blur">
         <div id="guinoL" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>◀</div>
-        <div id="velocimetro" className="w-24 text-center text-2xl font-bold tabular-nums">0 km/h</div>
+        <div className="w-28 text-center">
+          <div id="velocimetro" className="text-2xl font-bold tabular-nums">0 km/h</div>
+          <div id="marcha" className="text-[11px] tabular-nums text-white/60">N</div>
+        </div>
         <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
           W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · V balizas · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
