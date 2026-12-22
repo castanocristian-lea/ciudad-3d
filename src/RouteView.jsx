@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { live } from './city/Traffic'
@@ -97,4 +97,65 @@ export function routeOrigin(walking) {
   if (live.player) return live.player
   if (walking && live.view) return { x: live.view.cx, z: live.view.cz }
   return live.view || { x: 0, z: 0 }
+}
+
+// Indicaciones de manejo en vivo: próxima maniobra y a cuántos metros; recalcula si te salís del camino
+export function DriveDirections({ route, onReroute, onClose }) {
+  const [info, setInfo] = useState(null)
+  const lastReroute = useRef(0)
+  useEffect(() => {
+    if (!route) return
+    let raf
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const P = live.player
+      if (!P) return
+      const pts = route.pts
+      let bi = 0
+      let bd = Infinity
+      for (let i = 0; i < pts.length; i++) {
+        const d = Math.hypot(pts[i].x - P.x, pts[i].z - P.z)
+        if (d < bd) (bd = d), (bi = i)
+      }
+      const now = performance.now()
+      if (bd > 30 && now - lastReroute.current > 2500) {
+        lastReroute.current = now
+        onReroute()
+        return
+      }
+      const along = (a, b) => {
+        let l = 0
+        for (let i = a; i < b; i++) l += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
+        return l
+      }
+      const left = along(bi, pts.length - 1) + bd
+      const next = route.steps.find((s, k) => k > 0 && s.i > bi)
+      if (left < 15) setInfo({ arrived: true })
+      else if (next) setInfo({ icon: next.icon, dist: along(bi, next.i), text: next.short, left })
+      else setInfo({ icon: '🏁', dist: left, text: `llegás a ${route.to}`, left })
+    }
+    tick()
+    return () => cancelAnimationFrame(raf)
+  }, [route, onReroute])
+  if (!route || !info) return null
+  const fmt2 = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.max(0, Math.round(m / 10) * 10)} m`)
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2">
+      <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-emerald-700/90 px-5 py-3 text-white shadow-2xl backdrop-blur">
+        {info.arrived ? (
+          <div className="text-lg font-bold">🏁 Llegaste a {route.to}</div>
+        ) : (
+          <>
+            <div className="text-4xl">{info.icon}</div>
+            <div>
+              <div className="text-2xl font-bold leading-tight">En {fmt2(info.dist)}</div>
+              <div className="text-sm">{info.text}</div>
+              <div className="text-[11px] text-white/70">Faltan {fmt2(info.left)} · {route.to}</div>
+            </div>
+          </>
+        )}
+        <button onClick={onClose} className="ml-2 rounded-full bg-white/20 px-2 py-0.5 text-sm hover:bg-white/30">✕</button>
+      </div>
+    </div>
+  )
 }

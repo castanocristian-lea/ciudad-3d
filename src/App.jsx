@@ -19,7 +19,7 @@ import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
-import { RouteLine, RoutePanel, routeOrigin } from './RouteView'
+import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
   createCity,
@@ -76,6 +76,15 @@ export default function App() {
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
   const [route, setRoute] = useState(null)
+  // Cómo llegar: desde el auto (si se maneja), la persona o el centro de la pantalla
+  const goTo = (r) => {
+    if (!r || r.none) return
+    const from = routeOrigin(walking)
+    const R = findRoute(doc, searchIdx.book, from, r)
+    if (!R) return
+    setRoute({ ...R, to: r.title, dest: { x: r.x, z: r.z, title: r.title } })
+    if (!driving && !walking) setFly({ points: [from, r] })
+  }
   const stopDrive = useCallback(() => setDriving(null), [])
   const [speed, setSpeedState] = useState(NAV.speed)
   const setSpeed = useCallback((v) => {
@@ -308,7 +317,7 @@ export default function App() {
       </Canvas>
 
       <Compass />
-      <RoutePanel route={route} onClose={() => setRoute(null)} onFly={(p) => !driving && !walking && setFly({ points: [p], zoom: 0.4 })} />
+      <RoutePanel route={driving ? null : route} onClose={() => setRoute(null)} onFly={(p) => !driving && !walking && setFly({ points: [p], zoom: 0.4 })} />
       <Help speed={speed} onSpeed={setSpeed} />
       {speedToast > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-sm font-semibold text-white shadow-xl backdrop-blur">
@@ -338,19 +347,14 @@ export default function App() {
         🚗
       </button>
       {driving && <DriveHud onExit={stopDrive} />}
+      {driving && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
       {doc && (
         <SearchBox
           index={searchIdx}
           onResults={setFound}
-          onGo={(r) => setFly({ points: [r] })}
-          onShowAll={(rs) => setFly({ points: rs })}
-          onRoute={(r) => {
-            const from = routeOrigin(walking)
-            const R = findRoute(doc, searchIdx.book, from, r)
-            if (!R) return
-            setRoute({ ...R, to: r.title })
-            if (!driving && !walking) setFly({ points: [from, r] })
-          }}
+          onGo={(r) => (driving ? goTo(r) : setFly({ points: [r] }))}
+          onShowAll={(rs) => (driving ? goTo(rs[0]) : setFly({ points: rs }))}
+          onRoute={goTo}
         />
       )}
 

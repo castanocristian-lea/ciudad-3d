@@ -82,7 +82,9 @@ export function findRoute(doc, book, from, to) {
     for (const k of todo) if (u === null || dist[k] < dist[u]) u = k
     todo.delete(u)
     for (const { n, e, fwd } of adj[u] || []) {
-      const nd = dist[u] + e.len
+      // Doblar cuesta un poco: prefiere seguir por la misma calle (menos zigzag)
+      const pe = prev[u]?.e || (u === s.e.a || u === s.e.b ? s.e : null)
+      const nd = dist[u] + e.len + (pe && pe.name !== e.name ? 35 : 0)
       if (dist[n] === undefined || nd < dist[n]) {
         dist[n] = nd
         prev[n] = { u, e, fwd }
@@ -124,7 +126,7 @@ export function findRoute(doc, book, from, to) {
   const dirOf = (a, b) => Math.atan2(b.x - a.x, b.z - a.z)
   const out = steps.map((st, i) => {
     const m = Math.round(st.len / 10) * 10 || Math.round(st.len)
-    if (i === 0) return { text: `Salí por ${st.name}`, len: m, at: st.pts[0] }
+    if (i === 0) return { icon: '⬆️', short: `seguí por ${st.name}`, text: `Salí por ${st.name}`, len: m, at: st.pts[0] }
     const prevSt = steps[i - 1]
     const p = prevSt.pts
     const a1 = dirOf(p[Math.max(0, p.length - 3)], p[p.length - 1])
@@ -132,10 +134,15 @@ export function findRoute(doc, book, from, to) {
     let turn = a2 - a1
     turn = Math.atan2(Math.sin(turn), Math.cos(turn))
     // Con x hacia la derecha mirando al norte: ángulo positivo = a la izquierda
+    const icon = Math.abs(turn) < 0.35 ? '⬆️' : Math.abs(turn) > 2.6 ? '↩️' : turn > 0 ? '⬅️' : '➡️'
     const word = Math.abs(turn) < 0.35 ? 'Seguí derecho' : Math.abs(turn) > 2.6 ? 'Pegá la vuelta' : turn > 0 ? 'Doblá a la izquierda' : 'Doblá a la derecha'
-    return { text: `${word} por ${st.name}`, sub: `En la esquina de ${prevSt.name} y ${st.name}`, len: m, at: st.pts[0] }
+    return { icon, short: `${word.toLowerCase()} por ${st.name}`, text: `${word} por ${st.name}`, sub: `En la esquina de ${prevSt.name} y ${st.name}`, len: m, at: st.pts[0] }
   })
-  const pts = steps.flatMap((s2, i) => (i ? s2.pts.slice(1) : s2.pts))
+  const pts = []
+  steps.forEach((s2, i) => {
+    out[i].i = Math.max(0, pts.length - (i ? 1 : 0))
+    pts.push(...(i ? s2.pts.slice(1) : s2.pts))
+  })
   const fromAddr = addressOf(book, from.x, from.z)
-  return { pts, steps: out, total: best.len, from: fromAddr?.text }
+  return { pts, steps: out, total: plen(pts), from: fromAddr?.text }
 }
