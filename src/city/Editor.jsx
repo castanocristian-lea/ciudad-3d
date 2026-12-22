@@ -116,37 +116,32 @@ function rectsOverlap(a, b) {
 const roadKeyOf = (e) => (e.object.userData.road ? e.object.geometry.userData.faceEdge?.[e.faceIndex] : null)
 
 // Camino por calles existentes entre dos esquinas (si es casi recto); null si no hay
-// ¿El tramo p→q va por encima de una calle existente (paralelo y pegado)?
-function alongRoad(doc, p, q) {
-  const dx = q.x - p.x
-  const dz = q.z - p.z
-  const L = Math.hypot(dx, dz)
-  if (L < 1) return true
+// Clic sobre una calle: devuelve la esquina más cercana de esa cuadra (para que la vía siga la calle)
+function streetCorner(doc, x, z) {
+  let best = null
   for (const e of deriveEdges(doc).values()) {
+    if (e.rail) continue
     const pts = sampleEdge(doc, e.a, e.b)
     for (let i = 0; i < pts.length - 1; i++) {
       const A = pts[i]
       const B = pts[i + 1]
       const ex = B.x - A.x
       const ez = B.z - A.z
-      const el = Math.hypot(ex, ez) || 1
-      if (Math.abs((dx * ex + dz * ez) / (L * el)) < 0.96) continue
-      let hits = 0
-      for (const t of [0.25, 0.5, 0.75]) {
-        const x = p.x + dx * t
-        const z = p.z + dz * t
-        const u = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / (el * el)))
-        if (Math.hypot(x - A.x - ex * u, z - A.z - ez * u) < doc.road * 0.6) hits++
-      }
-      if (hits >= 2) return true
+      const l2 = ex * ex + ez * ez || 1
+      const t = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / l2))
+      const d = Math.hypot(x - A.x - ex * t, z - A.z - ez * t)
+      if (d < doc.road * 0.5 + 3 && (!best || d < best.d)) best = { d, e }
     }
   }
-  return false
+  if (!best) return null
+  const { a, b } = best.e
+  const N = doc.nodes
+  return Math.hypot(N[a].x - x, N[a].z - z) <= Math.hypot(N[b].x - x, N[b].z - z) ? a : b
 }
 
 function streetPath(doc, p, q) {
-  const a = nearestNode(doc.nodes, p.x, p.z, 10)
-  const b = nearestNode(doc.nodes, q.x, q.z, 10)
+  const a = p.id && doc.nodes[p.id] ? p.id : nearestNode(doc.nodes, p.x, p.z, 10)
+  const b = q.id && doc.nodes[q.id] ? q.id : nearestNode(doc.nodes, q.x, q.z, 10)
   if (!a || !b || a === b) return null
   const adj = {}
   for (const e of deriveEdges(doc).values()) {
@@ -164,7 +159,7 @@ function streetPath(doc, p, q) {
     for (const k of todo) if (u === null || dist[k] < dist[u]) u = k
     todo.delete(u)
     if (u === b) break
-    if (dist[u] > d(a, b) * 1.3) continue
+    if (dist[u] > d(a, b) * 2.2 + 40) continue
     for (const [v, key] of adj[u] || []) {
       const nd = dist[u] + d(u, v)
       if (dist[v] === undefined || nd < dist[v]) {
@@ -174,7 +169,7 @@ function streetPath(doc, p, q) {
       }
     }
   }
-  if (dist[b] === undefined || dist[b] > d(a, b) * 1.15) return null
+  if (dist[b] === undefined || dist[b] > d(a, b) * 1.8 + 30) return null
   const keys = []
   for (let v = b; v !== a; v = prev[v][0]) keys.push(prev[v][1])
   return { keys, end: b }
@@ -442,8 +437,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
   // Vías y calles con exactamente el mismo sistema: cuadra por cuadra, Shift sigue desde la última esquina
+  const railTool = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle')) && !(tool === 'bajoNivel' || tool === 'elevado' || (options.level && options.level !== 'nivel'))
   const snapPoint = (p) => {
-    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8)
+    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) : null)
     return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
   }
 
@@ -494,13 +490,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const kind = tool === 'puente' ? 'puente' : variant || (tool === 'via' ? 'tranviaCalle' : 'calle')
       // Nivel: bajo tierra (trinchera), a nivel o elevada (viaducto); las rampas salen solas al conectar
       const lv = tool === 'bajoNivel' ? LEVEL_Y.bajo : tool === 'elevado' ? LEVEL_Y.alto : tool === 'puente' ? 0 : LEVEL_Y[options.level || 'nivel']
-      const tram = (kind === 'tranviaCalle' || kind === 'tranvia') && !lv
-      // Tranvía sobre calles que ya existen: se ponen rieles en esas calles (no una vía aparte)
-      const path = tram ? streetPath(docRef.current, chain, pt) : null
+      // Vías: si hay calle, siguen la calle (rieles en esas cuadras); si no, vía libre con la forma que se quiera
+      const railOnStreet = (kind === 'tranviaCalle' || kind === 'tranvia' || kind === 'tren') && !lv
+      const path = railOnStreet && chain.id && pt.id ? streetPath(docRef.current, chain, pt) : null
       if (path) {
         checkpoint()
         let nd = docRef.current
-        for (const k of path.keys) nd = setLane(nd, k, 'tranvia')
+        for (const k of path.keys) nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
         commit(nd)
         if (e.shiftKey) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
@@ -510,15 +506,6 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         return
       }
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : undefined
-      // Una vía no se dibuja encima de una calle que ya existe (no se superpone)
-      if ((rail || kind === 'tranviaCalle') && alongRoad(docRef.current, chain, pt)) {
-        if (e.shiftKey) setChain(pt)
-        else {
-          setChain(null)
-          setLineEnd(null)
-        }
-        return
-      }
       const road = kind === 'autopista' || kind === 'autovia' ? kind : undefined
       const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
       if (kind === 'tranviaCalle' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
@@ -703,7 +690,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     }
     if (parkRect && !parkRect.zone) out.push(parkRect)
     if (ghost) out.push(ghost)
-    if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
+    const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
+    if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
+    else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
     if (dragDoc) {
       const d = drag.current
@@ -720,7 +709,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc, dragDoc])
+  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc, dragDoc, railTool])
 
   return (
     <group

@@ -688,6 +688,15 @@ function addLane(L, pts, half, lane) {
     catenary(L, out, [half + 0.9], [-half / 2, half / 2], 35)
     return
   }
+  if (lane === 'tren') {
+    // Tren por la calle: balasto y dos vías, con durmientes
+    for (const sp of out)
+      for (const o of [-half / 2, half / 2]) {
+        strip(L, sp, o, 3.2, 0.05, 0.03, '#857b6f')
+        for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.16, 0.09, 0.08, '#c9ced3')
+      }
+    return
+  }
   const T = LANES[lane]
   if (!T) return
   for (const sp of out) {
