@@ -240,9 +240,10 @@ function withGround(mat, kind) {
                    diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;
                    // Grano de piedra, parches de bacheo, fisuras y manchas de aceite
                    // Grano de piedra solo de cerca (de lejos titilaría): se apaga según el tamaño del píxel
-                   float grain = gHash(floor(gq * 18.0));
-                   float gFar = smoothstep(0.02, 0.06, length(fwidth(gq)));
-                   diffuseColor.rgb *= 1.0 + (1.0 - gFar) * (step(0.82, grain) * 0.16 - step(grain, 0.06) * 0.1 - 0.07);
+                   // Ruido suave (no celdas cuadradas, que de cerca se veían como píxeles)
+                   float grain = gNoise(gq * 22.0) * 0.6 + gNoise(gq * 47.0 + 3.1) * 0.4;
+                   float gFar = smoothstep(0.012, 0.04, length(fwidth(gq)));
+                   diffuseColor.rgb *= 1.0 + (1.0 - gFar) * (smoothstep(0.62, 0.8, grain) * 0.13 - smoothstep(0.38, 0.22, grain) * 0.09);
                    vec2 pc = floor(gq / 7.0);
                    vec2 pf = fract(gq / 7.0);
                    float ph = gHash(pc + 3.1);
@@ -381,7 +382,7 @@ export const materials = {
   // Pintura de auto: base metalizada + barniz brillante que refleja el cielo
   carBody: new THREE.MeshPhysicalMaterial({ roughness: 0.42, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 0.7 }),
   // Vidrios: oscuros y muy lisos, reflejan el cielo y la ciudad
-  carGlass: new THREE.MeshPhysicalMaterial({ color: '#2c3a46', roughness: 0.03, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.4 }),
+  carGlass: new THREE.MeshPhysicalMaterial({ color: '#2c3a46', roughness: 0.03, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 2.4, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }),
   carDetail: carLightsAtNight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })),
   lampHead: new THREE.MeshStandardMaterial({ color: '#fff4d6', emissive: '#ffd98a', emissiveIntensity: 0 }),
   trunk: new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 }),
@@ -389,6 +390,8 @@ export const materials = {
   leaves: new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }),
   foliage: new THREE.MeshStandardMaterial({ roughness: 0.8, vertexColors: true, map: leafTex, alphaTest: 0.45, side: THREE.DoubleSide }),
   foliageDepth: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: 0.45 }),
+  // Copa invisible que solo proyecta sombra (las hojas sueltas hacen titilar la sombra)
+  shadowOnly: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
   fronds: new THREE.MeshStandardMaterial({ roughness: 0.75, vertexColors: true, map: frondTex, alphaTest: 0.4, side: THREE.DoubleSide }),
   frondsDepth: new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: frondTex, alphaTest: 0.4 }),
   water: new THREE.MeshStandardMaterial({ color: '#4f8fbf', roughness: 0.1, metalness: 0.2 }),
@@ -624,6 +627,36 @@ function motoGeometries() {
   return { body, detail }
 }
 
+// Corre cada lado de un polígono convexo en paralelo: d = metros hacia afuera (un número o uno por lado)
+function offsetPoly(pts, d) {
+  const D = Array.isArray(d) ? d : pts.map(() => d)
+  const n = pts.length
+  let area = 0
+  for (let i = 0; i < n; i++) area += pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1]
+  const sg = area > 0 ? 1 : -1
+  const nrm = (a, b) => {
+    const dx = b[0] - a[0]
+    const dy = b[1] - a[1]
+    const l = Math.hypot(dx, dy) || 1
+    return [(dy / l) * sg, (-dx / l) * sg]
+  }
+  // Cada vértice = cruce de los dos lados corridos
+  return pts.map((p, i) => {
+    const j = (i - 1 + n) % n
+    const a = pts[j]
+    const b = pts[(i + 1) % n]
+    const n1 = nrm(a, p)
+    const n2 = nrm(p, b)
+    const p1 = [p[0] + n1[0] * D[j], p[1] + n1[1] * D[j]]
+    const d1 = [p[0] - a[0], p[1] - a[1]]
+    const p2 = [p[0] + n2[0] * D[i], p[1] + n2[1] * D[i]]
+    const d2 = [b[0] - p[0], b[1] - p[1]]
+    const den = d1[0] * d2[1] - d1[1] * d2[0]
+    if (Math.abs(den) < 1e-6) return p1
+    const t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+    return [p1[0] + d1[0] * t, p1[1] + d1[1] * t]
+  })
+}
 function carGeometries(kind, lit) {
   const RED = lit ? '#ff0a12' : '#5e1418'
   const BLUE = lit ? '#0a3cff' : '#1b2a5e'
@@ -682,7 +715,9 @@ function carGeometries(kind, lit) {
   sculpt(body)
   // Vidrios: laterales, parabrisas y luneta (geometría aparte, con reflejo)
   const glassPts = [lerp2(P[K.A], P[K.B], 0.14), lerp2(P[K.A], P[K.B], 0.8), lerp2(P[K.D], P[K.C], 0.8), lerp2(P[K.D], P[K.C], 0.12)]
-  const glass = new THREE.ExtrudeGeometry(new THREE.Shape(glassPts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: K.W + 0.03, bevelEnabled: false })
+  // El bisel de la chapa la agranda 7 cm: el vidrio se corre 9 cm hacia afuera para asomar (parabrisas y luneta)
+  const gp = offsetPoly(glassPts, [0.09, -0.08, 0.09, 0])
+  const glass = new THREE.ExtrudeGeometry(new THREE.Shape(gp.map(([x, y]) => new THREE.Vector2(x, y))), { depth: K.W + 0.03, bevelEnabled: false })
   glass.translate(0, 0, -(K.W + 0.03) / 2)
   sculpt(glass)
   const parts = []
@@ -690,8 +725,11 @@ function carGeometries(kind, lit) {
   // Parantes y marco negro de las ventanas
   if (K.A !== K.D) {
     const mid = (P[K.B][0] + P[K.C][0]) / 2 - 0.15
-    parts.push(painted(new THREE.BoxGeometry(0.14, P[K.B][1] - P[K.A][1] - 0.02, K.W + 0.05).translate(mid, (P[K.A][1] + P[K.B][1]) / 2, 0), '#121417'))
-    parts.push(painted(new THREE.BoxGeometry(Math.abs(P[K.A][0] - P[K.D][0]) - 0.1, 0.05, K.W + 0.05).translate((P[K.A][0] + P[K.D][0]) / 2, belt + 0.02, 0), '#121417'))
+    // Solo en los costados (si cruzaran el auto, desde adentro serían paredes negras)
+    for (const sz of [-1, 1]) {
+      parts.push(painted(new THREE.BoxGeometry(0.14, P[K.B][1] - P[K.A][1] - 0.02, 0.06).translate(mid, (P[K.A][1] + P[K.B][1]) / 2, sz * (K.W / 2 + 0.0)), '#121417'))
+      parts.push(painted(new THREE.BoxGeometry(Math.abs(P[K.A][0] - P[K.D][0]) - 0.1, 0.05, 0.06).translate((P[K.A][0] + P[K.D][0]) / 2, belt + 0.02, sz * (K.W / 2 + 0.0)), '#121417'))
+    }
   }
   // Ruedas: cubierta, llanta con rayos y maza; adentro, el pasaruedas oscuro
   for (const sx of [-1, 1]) {
@@ -816,6 +854,8 @@ export const geometries = {
   crown: foliage(34, 5, { rx: 0.95, ry: 0.8, card: 0.9 }),
   crownRound: foliage(52, 11, { rx: 1.0, ry: 0.85, card: 0.8 }),
   cone: coneFoliage(90, 23),
+  crownShadow: new THREE.IcosahedronGeometry(0.85, 1),
+  coneShadow: new THREE.ConeGeometry(0.85, 1, 8).translate(0, 0.5, 0),
   coneSolid: conifer(),
   palm: palmFronds(),
 }

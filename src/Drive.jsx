@@ -386,7 +386,8 @@ export function Drive({ car, roads, layout, onExit }) {
     }
     if (!look.current || K.size) look.current *= 1 - Math.min(1, k * (K.size ? 3 : 0.4))
     // Mirando para atrás desde adentro no se ve la carrocería propia
-    if (shell.current) shell.current.visible = !(view.current === 'adentro' && (lookBack.current || CAR_KINDS[car.kind]?.moto))
+    // Desde adentro la carrocería se reemplaza por la cabina (vista de afuera desde adentro = piezas sueltas)
+    if (shell.current) shell.current.visible = view.current !== 'adentro' || (!!CAR_KINDS[car.kind]?.moto && !lookBack.current)
     if (cabin.current) cabin.current.visible = view.current === 'adentro' && !CAR_KINDS[car.kind]?.moto
     if (view.current === 'adentro') {
       const seat = new THREE.Vector3(...(SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
@@ -443,13 +444,10 @@ export function Drive({ car, roads, layout, onExit }) {
   if (!car) return null
   const g = carGeos[car.kind + (sirenOn ? 'E' : '')] || carGeos[car.kind] || carGeos.sedan
   const [sx, sy, sz] = SEAT[car.kind] || SEAT.sedan
-  const f = sy / 1.12
   const KD = CAR_KINDS[car.kind] || CAR_KINDS.sedan
   const W = KD.W || 1.8
-  const base = sz + 1.25 // donde empieza el parabrisas
   const half = (KD.L || 4.5) / 2
   const moto = !!KD.moto
-  const hood = Math.max(0.4, half - base - 0.05)
   return (
     <group ref={body}>
       <group ref={shell}>
@@ -488,24 +486,83 @@ export function Drive({ car, roads, layout, onExit }) {
         </group>
       ))}
       <spotLight ref={spot} position={[0, 0.8, half]} angle={0.55} penumbra={0.6} distance={60} decay={1.2} color="#fff1d0" intensity={0} castShadow={false} />
-      {/* Interior: capó, tablero, volante, parantes y techo (se ven desde el asiento) */}
+      {/* Interior armado con la silueta del auto: capó, tablero, parantes, techo, puertas y volante */}
       <group ref={cabin} visible={!moto}>
-        <mesh position={[0, 0.8 * f, base + hood / 2]} material={paint}>
-          <boxGeometry args={[W - 0.12, 0.05, hood]} />
-        </mesh>
-        <mesh position={[0, 0.8 * f, base - 0.1]} material={dash}>
-          <boxGeometry args={[W - 0.12, 0.16, 0.5]} />
-        </mesh>
-        {[[dashL, 1], [dashR, -1]].map(([ref, sd]) => (
-          <mesh key={sd} ref={ref} visible={false} position={[sx + sd * 0.12, 0.9 * f, sz + 0.78]} material={greenMat}>
-            <boxGeometry args={[0.07, 0.05, 0.02]} />
-          </mesh>
-        ))}
-        <mesh position={[sx, 0.86 * f, sz + 0.62]} rotation={[-0.45, 0, 0]} material={dash}>
-          <torusGeometry args={[0.18, 0.022, 8, 24]} />
-        </mesh>
+        {!moto && <Cockpit K={KD} sx={sx} sy={sy} sz={sz} paint={paint} dash={dash} refs={[dashL, dashR]} green={greenMat} />}
       </group>
     </group>
+  )
+}
+
+// Barra entre dos puntos (y, z) del perfil, a un costado x
+function Bar({ a, b, x, w = 0.09, t = 0.07, material }) {
+  const dz = b[0] - a[0]
+  const dy = b[1] - a[1]
+  return (
+    <mesh position={[x, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2]} rotation={[-Math.atan2(dy, dz), 0, 0]} material={material}>
+      <boxGeometry args={[w, t, Math.hypot(dz, dy)]} />
+    </mesh>
+  )
+}
+
+// Cabina vista desde el asiento: usa los puntos del perfil (A = base del parabrisas, B = arriba, C = fin del techo, D = base de la luneta)
+function Cockpit({ K, sx, sy, sz, paint, dash, refs, green }) {
+  const P = K.pts
+  const A = P[K.A]
+  const B = P[K.B]
+  const C = P[K.C]
+  const D = P[K.D]
+  const N = P[K.A - 1] // trompa (fin del capó)
+  const W = K.W
+  const xi = W / 2 - 0.1
+  const roof = useMemo(() => new THREE.MeshStandardMaterial({ color: '#b9b4ab', roughness: 0.95, emissive: '#5a5852', emissiveIntensity: 0.6 }), [])
+  const door = useMemo(() => new THREE.MeshStandardMaterial({ color: '#3a3c40', roughness: 0.85, emissive: '#1e1f22', emissiveIntensity: 0.8 }), [])
+  const belt = Math.min(A[1], D[1])
+  const len = A[0] - D[0]
+  const wz = sz + Math.min(0.55, (A[0] - sz) * 0.45)
+  return (
+    <>
+      {/* Capó (pintado), del parabrisas a la trompa */}
+      <Bar a={[A[0] - 0.02, A[1] - 0.04]} b={[N[0] - 0.05, N[1] - 0.02]} x={0} w={W - 0.16} t={0.04} material={paint} />
+      {/* Tablero */}
+      <mesh position={[0, A[1] - 0.1, A[0] - 0.32]} rotation={[0.18, 0, 0]} material={dash}>
+        <boxGeometry args={[W - 0.2, 0.06, 0.62]} />
+      </mesh>
+      <mesh position={[0, A[1] - 0.32, A[0] - 0.6]} material={door}>
+        <boxGeometry args={[W - 0.2, 0.36, 0.08]} />
+      </mesh>
+      {refs.map((ref, i) => (
+        <mesh key={i} ref={ref} visible={false} position={[sx + (i ? -0.12 : 0.12), A[1] - 0.06, A[0] - 0.45]} material={green}>
+          <boxGeometry args={[0.07, 0.02, 0.05]} />
+        </mesh>
+      ))}
+      {/* Parantes delanteros, travesaño del parabrisas, techo y parantes traseros */}
+      {[-1, 1].map((sd) => (
+        <group key={sd}>
+          <Bar a={A} b={B} x={sd * xi} material={dash} />
+          <Bar a={D} b={C} x={sd * xi} w={0.14} material={dash} />
+          <Bar a={[(B[0] + C[0]) / 2 + 0.05, B[1] - 0.06]} b={[(B[0] + C[0]) / 2 - 0.05, belt + 0.02]} x={sd * xi} w={0.12} material={dash} />
+          {/* Panel de la puerta (hasta la línea de cintura) */}
+          <mesh position={[sd * (W / 2 - 0.06), (belt + 0.45) / 2, D[0] + len / 2]} material={door}>
+            <boxGeometry args={[0.05, belt - 0.45, len]} />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, B[1] - 0.05, B[0] - 0.02]} material={dash}>
+        <boxGeometry args={[W - 0.12, 0.08, 0.1]} />
+      </mesh>
+      <mesh position={[0, B[1] - 0.06, (B[0] + C[0]) / 2]} material={roof}>
+        <boxGeometry args={[W - 0.14, 0.03, B[0] - C[0]]} />
+      </mesh>
+      {/* Espejo retrovisor */}
+      <mesh position={[0, B[1] - 0.16, B[0] - 0.12]} material={dash}>
+        <boxGeometry args={[0.26, 0.07, 0.03]} />
+      </mesh>
+      {/* Volante */}
+      <mesh position={[sx, sy - 0.3, wz]} rotation={[-0.45, 0, 0]} material={dash}>
+        <torusGeometry args={[0.17, 0.02, 8, 24]} />
+      </mesh>
+    </>
   )
 }
 

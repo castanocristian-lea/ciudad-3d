@@ -2834,6 +2834,8 @@ function roofTop(L, b, top, rnd, era) {
   }
 }
 
+// Grilla de ventanas de cada material (igual que en materials.js: separación de columnas y alto de piso)
+const WIN_GRID = { towers: [2.6, 3.2], shops: [3.2, 4.2], houses: [2.2, 2.8] }
 function detailBlock(L, mark, center, block, rnd) {
   const kinds = [['towers', mark[0]], ['shops', mark[1]], ['houses', mark[2]]]
   const ends = kinds.map(([k]) => L[k].length)
@@ -2887,9 +2889,21 @@ function detailBlock(L, mark, center, block, rnd) {
 
       // Arquitectura según la época: molduras, pilastras, miradores, buhardillas, paneles, aletas
       const style = era === 'mezcla' ? pick(rnd, ['austro', 'austro', 'ochenta', 'actual']) : era
+      // Grilla de ventanas del shader (columna SP, piso FL, en coordenadas del mundo): todo lo que se agrega
+      // en la fachada se alinea a ella para no cortar ventanas por la mitad
+      const [SP, FL] = WIN_GRID[k] || WIN_GRID.towers
+      const winT = (f, u) => -((b.x + f.nx * f.half) * f.nz - (b.z + f.nz * f.half) * f.nx) - u
+      const cols = (f, margin, every = 1) => {
+        const c0 = winT(f, 0)
+        const out = []
+        const m0 = Math.ceil((c0 - f.width / 2 + margin) / SP - 0.5)
+        const m1 = Math.floor((c0 + f.width / 2 - margin) / SP - 0.5)
+        for (let m = m0; m <= m1; m += every) out.push(c0 - (m + 0.5) * SP)
+        return out
+      }
       if (b.h > 6) {
         const floors = []
-        for (let yy = b.y + 6.6; yy < top - 1.2; yy += 3.2) floors.push(yy)
+        for (let yy = Math.ceil((b.y + 5.5) / FL) * FL; yy < top - 1.2; yy += FL) floors.push(yy)
         if (style === 'austro' || style === 'original') {
           // Planta baja almohadillada (con juntas) y una moldura en cada piso
           L.boxes.push({ ...b, y: b.y, w: b.w + 0.25, d: b.d + 0.25, h: 3.3, color: shade(b.color, 0.9) })
@@ -2897,9 +2911,12 @@ function detailBlock(L, mark, center, block, rnd) {
           for (const yy of floors) L.boxes.push({ ...b, y: yy - 0.14, w: b.w + 0.2, d: b.d + 0.2, h: 0.17, color: shade(b.color, 1.16) })
         }
         if (style === 'austro') {
-          // Pilastras entre pares de ventanas
-          const n = Math.max(1, Math.floor(front.width / 5.2))
-          for (let i = 0; i <= n; i++) onFace(L, b, front, -front.width / 2 + 0.35 + (i * (front.width - 0.7)) / n, b.y + 3.3, 0.5, 0.14, top - b.y - 4.5, shade(b.color, 1.07))
+          // Pilastras entre pares de ventanas (en el hueco entre dos ventanas) y en las esquinas
+          const c0 = winT(front, 0)
+          const m0 = Math.ceil((c0 - front.width / 2 + 0.8) / SP)
+          const m1 = Math.floor((c0 + front.width / 2 - 0.8) / SP)
+          for (let m = m0; m <= m1; m++) if ((m & 1) === 0) onFace(L, b, front, c0 - m * SP, b.y + 3.3, 0.45, 0.14, top - b.y - 4.5, shade(b.color, 1.07))
+          for (const sd of [-1, 1]) onFace(L, b, front, sd * (front.width / 2 - 0.3), b.y + 3.3, 0.6, 0.16, top - b.y - 4.5, shade(b.color, 1.07))
           // Mirador saliente en el centro del frente
           if (front.width > 9 && b.h > 12 && rnd() < 0.6) {
             const ow = Math.min(4.4, front.width * 0.3)
@@ -2922,8 +2939,8 @@ function detailBlock(L, mark, center, block, rnd) {
           // Paneles de hormigón: juntas por piso y cada 3,6 m, y caja de escalera saliente
           for (const yy of floors) L.boxes.push({ ...b, y: yy - 0.05, w: b.w + 0.05, d: b.d + 0.05, h: 0.08, color: shade(b.color, 0.78) })
           for (const f of [front, back].filter(Boolean)) {
-            const n = Math.floor(f.width / 3.6)
-            for (let i = 1; i < n; i++) onFace(L, b, f, -f.width / 2 + (i * f.width) / n, b.y + 3.3, 0.07, 0.03, top - b.y - 3.3, shade(b.color, 0.78))
+            const c0 = winT(f, 0)
+            for (let m = Math.ceil((c0 - f.width / 2 + 0.5) / SP); m <= Math.floor((c0 + f.width / 2 - 0.5) / SP); m++) onFace(L, b, f, c0 - m * SP, b.y + 3.3, 0.07, 0.03, top - b.y - 3.3, shade(b.color, 0.78))
           }
           if (front.width > 10) onFace(L, b, front, front.width * 0.28, b.y, 2.8, 0.7, b.h + 1.3, shade(b.color, 0.88))
         } else if (style === 'actual') {
@@ -2938,6 +2955,16 @@ function detailBlock(L, mark, center, block, rnd) {
 
       // Cornisa / remate en techos planos
       if (era !== 'ochenta') L.boxes.push({ ...b, y: top - 0.15, w: b.w + 0.5, d: b.d + 0.5, h: 0.45, color: shade(b.color, era === 'austro' ? 1.2 : 0.85) })
+      // Cornisa clásica escalonada: friso, dentículos y alero que sale
+      if ((style === 'austro' || style === 'original') && b.h > 6) {
+        const cc = shade(b.color, 1.18)
+        L.boxes.push({ ...b, y: top - 1.1, w: b.w + 0.3, d: b.d + 0.3, h: 0.5, color: shade(b.color, 1.08) })
+        for (const f of [front, back].filter(Boolean)) {
+          const n = Math.floor(f.width / 0.7)
+          if (b.h < 40) for (let i = 0; i < n && i < 24; i++) onFace(L, b, f, -f.width / 2 + (i + 0.5) * (f.width / n), top - 0.62, 0.22, 0.28, 0.2, cc)
+        }
+        L.boxes.push({ ...b, y: top + 0.3, w: b.w + 1.1, d: b.d + 1.1, h: 0.22, color: cc })
+      }
 
       // Toldos de locales en planta baja
       if (block.use === 'comercios' || (k === 'towers' && b.h > 8 && rnd() < 0.5)) {
@@ -2950,19 +2977,28 @@ function detailBlock(L, mark, center, block, rnd) {
         }
       }
 
-      // Balcones en edificios de departamentos
+      // Balcones en edificios de departamentos: uno por ventana (o cada dos), alineados a la grilla de ventanas
       if (k === 'towers' && b.h > 9 && b.h < 70 && block.use !== 'hospital' && block.use !== 'universidad' && block.use !== 'colegio' && rnd() < (era === 'actual' ? 0.8 : 0.6)) {
-        const rail = era === 'actual' ? '#9fc3d6' : era === 'austro' ? '#2d3035' : pick(rnd, RAILS)
-        const cont = era === 'actual' && rnd() < 0.5
+        const kind = style === 'actual' ? 'vidrio' : style === 'ochenta' ? 'hormigon' : 'hierro'
+        const every = rnd() < 0.5 ? 1 : 2
+        const slabC = shade(b.color, 0.92)
+        const rail = kind === 'vidrio' ? '#a9c7d6' : kind === 'hierro' ? '#25282c' : shade(b.color, 0.85)
+        let count = 0
         for (const f of [front, back].filter(Boolean)) {
-          const cols = Math.max(1, Math.floor(f.width / 5.5))
-          const bw = cont ? f.width - 1 : Math.min(3, f.width / cols - 1)
-          let count = 0
-          for (let y = b.y + 3.6; y < top - 2.5 && count < 60; y += 3.2) {
-            for (let i = 0; i < (cont ? 1 : cols); i++) {
-              const t = cont ? 0 : (i + 0.5) * (f.width / cols) - f.width / 2
-              onFace(L, b, f, t, y, bw, 1.2, 0.18, shade(b.color, 0.9))
-              onFace(L, b, f, t, y + 0.18, bw, 0.08, 0.95, rail, 1.12)
+          const ts = cols(f, 1.3, every)
+          for (let y = Math.ceil((b.y + 3.3) / FL) * FL; y < top - 2.8 && count < 70; y += FL) {
+            for (const t of ts) {
+              const bw = SP * 0.88
+              onFace(L, b, f, t, y - 0.16, bw, 1.15, 0.16, slabC)
+              if (kind === 'hormigon') {
+                // Antepecho macizo de hormigón
+                onFace(L, b, f, t, y, bw, 0.12, 0.9, rail, 1.03)
+                for (const sd of [-1, 1]) onFace(L, b, f, t + (sd * bw) / 2 - sd * 0.06, y, 0.12, 1.15, 0.9, rail)
+              } else {
+                // Baranda: pasamanos y un paño (hierro oscuro o vidrio claro); 3 piezas por balcón para no recargar
+                onFace(L, b, f, t, y + 0.98, bw, 0.06, 0.05, kind === 'vidrio' ? '#c9d1d6' : rail, 1.09)
+                onFace(L, b, f, t, y + 0.06, bw - 0.08, 0.025, kind === 'vidrio' ? 0.9 : 0.62, rail, 1.1)
+              }
               count++
             }
           }
