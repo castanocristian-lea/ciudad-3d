@@ -165,6 +165,8 @@ export function buildLayout(doc) {
     }
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8, (nodeR[e.a] || hw) + SIDEWALK_W, (nodeR[e.b] || hw) + SIDEWALK_W)
+    // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
+    else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)

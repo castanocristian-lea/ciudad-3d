@@ -201,17 +201,20 @@ function withGround(mat, kind) {
         '#include <color_fragment>',
         `#include <color_fragment>
         vec2 gq = vGPos.xz;
+        // Metros por píxel: cada detalle más chico que ~2 píxeles se apaga (si no, "chispea" al mover la cámara)
+        float gPx = length(fwidth(gq));
+        #define GF(f) (1.0 - smoothstep(0.2, 0.5, gPx * (f)))
         ${kind === 'terrain' ? CUT_TEST('vGPos') : ''}
         ${
           kind === 'grass'
-            ? `float gn = gNoise(gq * 0.08) * 0.6 + gNoise(gq * 0.5) * 0.3 + gNoise(gq * 3.0) * 0.1;
+            ? `float gn = gNoise(gq * 0.08) * 0.6 + mix(0.5, gNoise(gq * 0.5), GF(0.5)) * 0.3 + mix(0.5, gNoise(gq * 3.0), GF(3.0)) * 0.1;
                diffuseColor.rgb *= 0.72 + gn * 0.5;
-               diffuseColor.rgb *= 0.96 + step(0.5, fract(dot(gq, vec2(0.7071, 0.7071)) / 6.0)) * 0.06;
+               diffuseColor.rgb *= 0.99 + clamp(sin(dot(gq, vec2(0.7071, 0.7071)) * 1.047) / max(0.05, gPx * 1.047), -1.0, 1.0) * 0.03;
                diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.08, 0.78), smoothstep(0.62, 0.8, gNoise(gq * 0.03)) * 0.5);`
             : kind === 'tiles'
               ? `vec2 tf = fract(gq / 1.5);
-                 float tl = 1.0 - step(0.05, tf.x) * step(0.05, tf.y);
-                 float tn = gHash(floor(gq / 1.5));
+                 float tl = (1.0 - step(0.05, tf.x) * step(0.05, tf.y)) * GF(6.0);
+                 float tn = mix(0.5, gHash(floor(gq / 1.5)), GF(0.67));
                  diffuseColor.rgb *= (0.94 + tn * 0.1) * (1.0 - tl * 0.18);`
               : kind === 'cobble'
                 ? `// Adoquines de granito en abanico (como en Praga); de lejos se funden en un gris parejo
@@ -235,7 +238,7 @@ function withGround(mat, kind) {
                    diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, mix(sc, vec3(0.64, 0.62, 0.6), far), stone);
                    diffuseColor.rgb *= 0.9 + gNoise(gq * 0.15) * 0.2;`
               : kind === 'asphalt'
-                ? `float an = gNoise(gq * 0.6) * 0.5 + gNoise(gq * 4.0) * 0.5;
+                ? `float an = mix(0.5, gNoise(gq * 0.6), GF(0.6)) * 0.5 + mix(0.5, gNoise(gq * 4.0), GF(4.0)) * 0.5;
                    diffuseColor.rgb *= 0.88 + an * 0.22;
                    diffuseColor.rgb *= 1.0 - smoothstep(0.7, 0.85, gNoise(gq * 0.05 + 7.0)) * 0.12;
                    // Grano de piedra, parches de bacheo, fisuras y manchas de aceite
@@ -248,11 +251,11 @@ function withGround(mat, kind) {
                    vec2 pf = fract(gq / 7.0);
                    float ph = gHash(pc + 3.1);
                    float patchM = step(0.86, ph) * step(0.15, pf.x) * step(pf.x, 0.15 + 0.35 + gHash(pc) * 0.4) * step(0.2, pf.y) * step(pf.y, 0.6);
-                   diffuseColor.rgb *= 1.0 - patchM * 0.22;
+                   diffuseColor.rgb *= 1.0 - patchM * 0.22 * GF(0.6);
                    float cr = abs(gNoise(gq * 0.35 + 11.0) - 0.5);
-                   diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.012, cr)) * step(0.55, gNoise(gq * 0.04 + 2.0)) * 0.35;
-                   diffuseColor.rgb *= 1.0 - smoothstep(0.78, 0.9, gNoise(gq * 0.9 + 5.0)) * 0.12;`
-                : `float tn2 = gNoise(gq * 0.02) * 0.5 + gNoise(gq * 0.15) * 0.35 + gNoise(gq * 1.2) * 0.15;
+                   diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.012, cr)) * step(0.55, gNoise(gq * 0.04 + 2.0)) * 0.35 * GF(10.0);
+                   diffuseColor.rgb *= 1.0 - smoothstep(0.78, 0.9, gNoise(gq * 0.9 + 5.0)) * 0.12 * GF(1.5);`
+                : `float tn2 = gNoise(gq * 0.02) * 0.5 + mix(0.5, gNoise(gq * 0.15), GF(0.15)) * 0.35 + mix(0.5, gNoise(gq * 1.2), GF(1.2)) * 0.15;
                    diffuseColor.rgb *= 0.84 + tn2 * 0.32;
                    // Detalle por píxel: roca con estratos en lo empinado, nieve con borde irregular, arena con ondas
                    vec3 gN = normalize(vGNrm);
@@ -265,7 +268,7 @@ function withGround(mat, kind) {
                    float sn = smoothstep(50.0, 56.0, gy + (gNoise(gq * 0.04) - 0.5) * 14.0) * (1.0 - smoothstep(0.42, 0.62, gSl));
                    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98) * (0.95 + gNoise(gq * 2.0) * 0.06), sn);
                    float sandy = (1.0 - smoothstep(-0.25, -0.15, gy)) * step(-0.62, gy);
-                   diffuseColor.rgb *= 1.0 - sandy * (0.05 * sin(dot(gq, vec2(0.9, 0.45)) * 2.2 + gNoise(gq * 0.3) * 4.0));`
+                   diffuseColor.rgb *= 1.0 - sandy * GF(0.5) * (0.05 * sin(dot(gq, vec2(0.9, 0.45)) * 2.2 + gNoise(gq * 0.3) * 4.0));`
         }`,
       )
   }

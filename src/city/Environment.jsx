@@ -1,6 +1,6 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Environment as EnvMap, Lightformer, Stars } from '@react-three/drei'
+import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import { cityUniforms, materials, waterUniforms } from './materials'
 
@@ -22,10 +22,8 @@ const NUMS = ['sunI', 'hemi', 'env', 'night', 'lamps']
 const COLS = ['top', 'mid', 'hor', 'sun']
 
 // Cielo con degradé (más claro y cálido en el horizonte)
-function Sky({ radius = 30000, follow = true }) {
-  const mat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
+function makeSkyMat() {
+  return new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
         uniforms: {
@@ -61,17 +59,24 @@ function Sky({ radius = 30000, follow = true }) {
               c = mix(c, cc, cl * 0.9);
             }
             gl_FragColor = vec4(c, 1.0); }`,
-      }),
+      })
+}
+function skyUniforms(mat) {
+  mat.uniforms.uTop.value.copy(cur.top)
+  mat.uniforms.uMid.value.copy(cur.mid)
+  mat.uniforms.uHor.value.copy(cur.hor)
+  mat.uniforms.uSunDir.value.copy(cur.dir)
+  mat.uniforms.uSunCol.value.copy(cur.sun)
+  mat.uniforms.uNight.value = cur.night
+}
+
+function Sky({ radius = 30000, follow = true }) {
+  const mat = useMemo(makeSkyMat,
     [],
   )
   const ref = useRef()
   useFrame(({ camera }) => {
-    mat.uniforms.uTop.value.copy(cur.top)
-    mat.uniforms.uMid.value.copy(cur.mid)
-    mat.uniforms.uHor.value.copy(cur.hor)
-    mat.uniforms.uSunDir.value.copy(cur.dir)
-    mat.uniforms.uSunCol.value.copy(cur.sun)
-    mat.uniforms.uNight.value = cur.night
+    skyUniforms(mat)
     mat.uniforms.uTime.value += 0.016
     if (follow) ref.current?.position.copy(camera.position)
   })
@@ -80,6 +85,61 @@ function Sky({ radius = 30000, follow = true }) {
       <sphereGeometry args={[radius, 32, 16]} />
     </mesh>
   )
+}
+
+// Reflejos (scene.environment) = el cielo + suelo + brillo del sol, horneados con PMREM fuera del cuadro.
+// Antes era <Environment> de drei: su contador de cuadros se reiniciaba en cada render de React y lo
+// rehacía una y otra vez, y el cuadro en que lo rehacía salía NEGRO (la pantalla titilaba).
+function SkyReflections({ time }) {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  const env = useMemo(() => {
+    const sc = new THREE.Scene()
+    const skyMat = makeSkyMat()
+    sc.add(new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), skyMat))
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(390, 32), new THREE.MeshBasicMaterial({ color: '#3c4038' }))
+    ground.rotation.x = -Math.PI / 2
+    ground.position.y = -3
+    sc.add(ground)
+    const light = (geo, pos, scale) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ toneMapped: false, side: THREE.DoubleSide }))
+      m.position.set(...pos)
+      m.scale.set(...scale)
+      m.lookAt(0, 0, 0)
+      sc.add(m)
+      return m
+    }
+    const ring = light(new THREE.RingGeometry(0.5, 1, 64), [120, 110, 80], [10, 10, 10])
+    const rect = light(new THREE.PlaneGeometry(1, 1), [150, 30, 60], [120, 30, 1])
+    return { sc, skyMat, ground, ring, rect }
+  }, [])
+  const pmrem = useMemo(() => new THREE.PMREMGenerator(gl), [gl])
+  const rt = useRef(null)
+  useEffect(() => {
+    const night = time === 'noche'
+    const bake = () => {
+      skyUniforms(env.skyMat)
+      env.ground.material.color.set(night ? '#06080c' : '#3c4038')
+      env.ring.material.color.set('#ffffff').multiplyScalar(night ? 0.2 : 3)
+      env.rect.material.color.set('#fff0d8').multiplyScalar(night ? 0.1 : 0.8)
+      const next = pmrem.fromScene(env.sc, 0, 0.1, 1000)
+      scene.environment = next.texture
+      rt.current?.dispose()
+      rt.current = next
+    }
+    // El cielo pasa suave al nuevo momento (~3 s): se hornea unas pocas veces durante el cambio
+    const timers = [100, 700, 1500, 2500, 4000].map((ms) => setTimeout(bake, ms))
+    return () => timers.forEach(clearTimeout)
+  }, [time, env, pmrem, scene])
+  useEffect(
+    () => () => {
+      scene.environment = null
+      rt.current?.dispose()
+      pmrem.dispose()
+    },
+    [pmrem, scene],
+  )
+  return null
 }
 
 // Luces, cielo y reflejos. Pasa suave de día a noche; la sombra sigue a la cámara.
@@ -142,15 +202,7 @@ export default function Environment({ time = 'dia' }) {
       <directionalLight ref={sun} castShadow intensity={3.2} shadow-mapSize={[4096, 4096]} shadow-bias={-0.0003} />
       {/* Reflejos suaves en vidrios y agua, sin descargar nada */}
       {/* Reflejos = el cielo real (con nubes) + suelo oscuro + brillo del sol; se rehace al cambiar el momento del día */}
-      <EnvMap key={time} resolution={256} frames={90}>
-        <Sky radius={400} follow={false} />
-        <mesh rotation-x={-Math.PI / 2} position-y={-3}>
-          <circleGeometry args={[390, 32]} />
-          <meshBasicMaterial color={night ? '#06080c' : '#3c4038'} />
-        </mesh>
-        <Lightformer form="ring" intensity={night ? 0.2 : 3} color="#ffffff" scale={10} position={[120, 110, 80]} />
-        <Lightformer form="rect" intensity={night ? 0.1 : 0.8} color="#fff0d8" scale={[120, 30, 1]} position={[150, 30, 60]} rotation-y={-Math.PI / 2} />
-      </EnvMap>
+      <SkyReflections time={time} />
       {night && <Stars radius={8000} depth={300} count={6000} factor={30} fade speed={0.4} />}
     </>
   )
