@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { heightAt } from './city/model'
+import { live } from './city/Traffic'
 
 const held = new Set()
 // Velocidad de navegación compartida (la cambia la persona en la guía o con [ y ])
@@ -49,6 +50,7 @@ export function Navigation({ terrain, walking, onWalk }) {
     }
   }, [controls, walking, camera, gl, onWalk])
   useFrame((_, dt) => {
+    if (controls) live.view = { x: controls.target.x, z: controls.target.z, cx: camera.position.x, cz: camera.position.z }
     if (!controls || walking) return
     const t = controls.target
     const off = camera.position.clone().sub(t)

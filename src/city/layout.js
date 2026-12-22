@@ -886,8 +886,10 @@ function addCars(L, doc, prints = []) {
     for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + len(pts[i - 1], pts[i]))
     const total = acc[acc.length - 1]
     const rh = r.half || half
-    for (let d = rh + 8; d < total - rh - 8; d += range(rnd, 7, 16)) {
-      if (rnd() < 0.4) continue
+    // Autopistas y avenidas más cargadas; calles comunes, pocos autos
+    const busy = HW[r.kind] || AVE[r.kind] ? 0.4 : 0.72
+    for (let d = rh + 8; d < total - rh - 8; d += range(rnd, 9, 20)) {
+      if (rnd() < busy) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
       const a = pts[i - 1]
       const b = pts[i]

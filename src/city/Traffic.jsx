@@ -157,6 +157,17 @@ export function Traffic({ roads, cars, hide }) {
     for (const s of st) (lanes[`${s.ri}|${s.dir}`] ||= []).push(s)
     for (const list of Object.values(lanes)) list.sort((p, q) => (p.d - q.d) * p.dir)
     const P = live.player
+    // Quién está cruzando cada esquina ahora
+    const occ = {}
+    for (const s of st) {
+      const x = R[s.ri]
+      const toEnd = s.dir > 0 ? x.total - s.d : s.d
+      const fromStart = s.dir > 0 ? s.d : x.total - s.d
+      const nEnd = s.dir > 0 ? x.b : x.a
+      const nStart = s.dir > 0 ? x.a : x.b
+      if (toEnd < nodeR[nEnd] + 2) occ[nEnd] ||= s
+      if (fromStart < nodeR[nStart] + 2) occ[nStart] ||= s
+    }
     for (const list of Object.values(lanes)) {
       for (let j = 0; j < list.length; j++) {
         const s = list[j]
@@ -170,10 +181,15 @@ export function Traffic({ roads, cars, hide }) {
           const stop = remain - (nodeR[node] + 4)
           if (light !== 'g' && stop > -0.5 && !(light === 'y' && stop < 3)) want = Math.min(want, Math.max(0, stop) * 0.9)
         }
+        // Esquina sin semáforo: si otro la está cruzando, espera
+        if ((at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
+          const stop = remain - (nodeR[node] + 3)
+          if (stop > -1) want = Math.min(want, Math.max(0, stop) * 0.9)
+        }
         // Auto de adelante
         const ahead = list[j + 1]
         if (ahead) {
-          const gap = (ahead.d - s.d) * s.dir - 6
+          const gap = (ahead.d - s.d) * s.dir - 7.5
           want = Math.min(want, Math.max(0, gap) * 0.9)
         }
         // El auto que se está manejando
@@ -184,7 +200,7 @@ export function Traffic({ roads, cars, hide }) {
           const fz = Math.cos(s.ry)
           const along = dx * fx + dz * fz
           const side = Math.abs(dx * fz - dz * fx)
-          if (along > 0 && along < 14 && side < 2.6) want = Math.min(want, Math.max(0, along - 6) * 0.9)
+          if (along > 0 && along < 20 && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
         }
         // Paradas cortas: de vez en cuando uno frena unos segundos (bajar a alguien, buscar lugar)
         if (!VMAX[x.r.kind]) {
@@ -206,7 +222,7 @@ export function Traffic({ roads, cars, hide }) {
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))
           else (s.dir = -1), (s.d = Math.max(0, nx.total - over))
           s.ri = ni
-          s.off = laneOff(nx.r)
+          s.offT = laneOff(nx.r)
           s.vmax = (VMAX[nx.r.kind] || 9) * (0.85 + (s.seed % 10) / 33)
         }
       }
@@ -222,6 +238,7 @@ export function Traffic({ roads, cars, hide }) {
       const list = groups[kind]
       if (!m || !list.length) continue
       list.forEach((s, i) => {
+        if (s.offT !== undefined) s.off += (s.offT - s.off) * Math.min(1, k * 1.5)
         const x = R[s.ri]
         const acc = x.acc
         const pts = x.r.pts

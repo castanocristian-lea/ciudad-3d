@@ -18,6 +18,9 @@ import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
 import { Drive, DriveHud } from './Drive'
+import { live } from './city/Traffic'
+import { RouteLine, RoutePanel, routeOrigin } from './RouteView'
+import { findRoute } from './city/route'
 import {
   createCity,
   deleteCity,
@@ -72,6 +75,7 @@ export default function App() {
   const [fly, setFly] = useState(null)
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
+  const [route, setRoute] = useState(null)
   const stopDrive = useCallback(() => setDriving(null), [])
   const [speed, setSpeedState] = useState(NAV.speed)
   const setSpeed = useCallback((v) => {
@@ -254,6 +258,7 @@ export default function App() {
         <Effects time={time} />
         <KeyboardPan />
         <CameraFly target={fly} />
+        <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
         <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} />
         {driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
@@ -303,6 +308,7 @@ export default function App() {
       </Canvas>
 
       <Compass />
+      <RoutePanel route={route} onClose={() => setRoute(null)} onFly={(p) => !driving && !walking && setFly({ points: [p], zoom: 0.4 })} />
       <Help speed={speed} onSpeed={setSpeed} />
       {speedToast > 0 && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-sm font-semibold text-white shadow-xl backdrop-blur">
@@ -310,6 +316,27 @@ export default function App() {
         </div>
       )}
       <WalkButton walking={walking} onToggle={() => setWalking((w) => !w)} />
+      <button
+        onClick={() => {
+          if (driving) return setDriving(null)
+          const v = live.view
+          if (!v || !layout) return
+          const pool = [...layout.cars.filter((c) => c.parked || c.ri === undefined), ...live.cars.map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
+          let best = null
+          for (const c of pool) {
+            const d = Math.hypot(c.x - v.x, c.z - v.z)
+            if (!best || d < best.d) best = { d, c }
+          }
+          if (best) {
+            setWalking(false)
+            setDriving(best.c)
+          }
+        }}
+        title={driving ? 'Bajarse del auto (Esc)' : 'Manejar el auto más cercano al centro de la pantalla (o clic sobre un auto)'}
+        className={`pointer-events-auto absolute bottom-[15.5rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full text-xl shadow-xl backdrop-blur ${driving ? 'bg-sky-500 text-white' : 'bg-black/60 text-white hover:bg-black/75'}`}
+      >
+        🚗
+      </button>
       {driving && <DriveHud onExit={stopDrive} />}
       {doc && (
         <SearchBox
@@ -317,6 +344,13 @@ export default function App() {
           onResults={setFound}
           onGo={(r) => setFly({ points: [r] })}
           onShowAll={(rs) => setFly({ points: rs })}
+          onRoute={(r) => {
+            const from = routeOrigin(walking)
+            const R = findRoute(doc, searchIdx.book, from, r)
+            if (!R) return
+            setRoute({ ...R, to: r.title })
+            if (!driving && !walking) setFly({ points: [from, r] })
+          }}
         />
       )}
 

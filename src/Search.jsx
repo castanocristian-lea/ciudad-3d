@@ -157,7 +157,7 @@ export function runSearch(index, q) {
 }
 
 // Caja de búsqueda arriba al centro (atajo: / o ⌘K)
-export function SearchBox({ index, onResults, onGo, onShowAll }) {
+export function SearchBox({ index, onResults, onGo, onShowAll, onRoute }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const ref = useRef()
@@ -218,13 +218,26 @@ export function SearchBox({ index, onResults, onGo, onShowAll }) {
                 {results.length === 1 ? '1 lugar' : `${results.length} lugares`} · ver todos en el mapa (Enter)
               </button>
               {shown.map((r) => (
-                <button key={r.id} onClick={() => (r.none || onGo(r), setOpen(false))} className="flex w-full items-center gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-white/15">
+                <div key={r.id} role="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (r.none || onGo(r), setOpen(false))} className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-white/15">
                   <span className="text-lg">{r.icon}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{r.title}</span>
                     {r.sub && <span className="block truncate text-[11px] text-white/55">{r.sub}</span>}
                   </span>
-                </button>
+                  {!r.none && onRoute && (
+                    <button
+                      title="Cómo llegar desde donde estás"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onRoute(r)
+                        setOpen(false)
+                      }}
+                      className="shrink-0 rounded-full bg-sky-500/80 px-2.5 py-1 text-[11px] font-semibold hover:bg-sky-500"
+                    >
+                      🧭 Cómo llegar
+                    </button>
+                  )}
+                </div>
               ))}
               {results.length > shown.length && <div className="px-3 py-1 text-[11px] text-white/50">y {results.length - shown.length} más…</div>}
             </>
