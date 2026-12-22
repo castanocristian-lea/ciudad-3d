@@ -209,7 +209,7 @@ export function Drive({ car, roads, layout, onExit }) {
     const up = () => (drag = null)
     const kd = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
-      if (e.key === 'Escape') return onExit()
+      if (e.key === 'Escape' || e.code === 'KeyB') return onExit()
       // C: adentro → atrás cerca → atrás lejos (desde arriba); R: mirar para atrás (otra vez R vuelve)
       if (e.code === 'KeyC') view.current = { adentro: 'atras', atras: 'lejos', lejos: 'adentro' }[view.current] || 'adentro'
       if (e.code === 'KeyR' && !e.repeat) lookBack.current = !lookBack.current
@@ -459,7 +459,7 @@ export function DriveHud({ onExit }) {
         <div id="guinoR" className="text-3xl font-black text-emerald-400" style={{ opacity: 0.15 }}>▶</div>
         <div className="text-xs leading-5 text-white/70">
           W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · V balizas · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
-          <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · Esc bajarse
+          <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · B o Esc bajarse
         </div>
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
       </div>
