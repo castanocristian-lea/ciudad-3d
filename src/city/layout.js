@@ -1108,6 +1108,83 @@ function bank(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 
+// Persona parada (figura simple de cajas). o: piel, pelo, top, abajo, zapatos y extras de estilo
+function person(L, T, lx, lz, y, face, o) {
+  const P = (dx, dz, w, d, by, h, c) => {
+    const c0 = Math.cos(face)
+    const s0 = Math.sin(face)
+    L.boxes.push({ ...T.box(lx + dx * c0 + dz * s0, lz - dx * s0 + dz * c0, w, d, y + by, h, c), ry: T.ry + face })
+  }
+  const H = o.tall || 1
+  const leg = 0.82 * H
+  // Piernas (o botas altas) y zapatos
+  for (const sx of [-0.1, 0.1]) {
+    P(sx, 0, 0.13, 0.15, 0.06, leg - 0.06, o.legs)
+    if (o.boots) P(sx, 0, 0.15, 0.17, 0.06, o.boots, o.shoes)
+    P(sx, 0.03, 0.14, 0.24, 0, 0.08, o.shoes)
+  }
+  if (o.skirt) P(0, 0, 0.4, 0.27, leg - o.skirt, o.skirt + 0.04, o.bottom)
+  else P(0, 0, 0.36, 0.22, leg - 0.12, 0.16, o.bottom)
+  // Torso, brazos y manos
+  const tor = 0.56 * H
+  P(0, 0, 0.38, 0.22, leg, tor, o.top)
+  for (const sx of [-1, 1]) {
+    P(sx * 0.25, 0, 0.1, 0.12, leg + 0.04, tor - 0.06, o.sleeves || o.top)
+    P(sx * 0.25, 0, 0.09, 0.1, leg - 0.04, 0.09, o.skin)
+  }
+  if (o.jacket) for (const sx of [-1, 1]) P(sx * 0.12, 0.02, 0.16, 0.24, leg, tor, o.jacket)
+  // Cabeza, pelo y extras
+  const hy = leg + tor + 0.05
+  P(0, 0, 0.2, 0.22, hy - 0.05, 0.08, o.skin)
+  P(0, 0, 0.22, 0.24, hy, 0.25, o.skin)
+  if (o.hair === 'largo') P(0, -0.04, 0.26, 0.2, hy - 0.12, 0.38, o.hairC)
+  else if (o.hair === 'cresta') P(0, 0, 0.06, 0.26, hy + 0.2, 0.16, o.hairC)
+  else if (o.hair !== 'rapado') P(0, -0.01, 0.24, 0.26, hy + 0.17, 0.1, o.hairC)
+  if (o.glasses) P(0, 0.12, 0.2, 0.02, hy + 0.12, 0.05, '#0b0b0b')
+  if (o.bag) P(0.3, 0, 0.08, 0.2, leg - 0.1, 0.18, o.bag)
+  if (o.beer) P(-0.27, 0.06, 0.07, 0.07, leg - 0.02, 0.18, '#c98a1b')
+}
+const pickO = (rnd, a) => a[Math.floor(rnd() * a.length)]
+// Gente en la vereda de cada discoteca, según el estilo
+function discoCrowd(rnd, L, T, w, d, y, kind) {
+  const skins = ['#f1c7a5', '#d9a47c', '#a8714d', '#7a4a2e', '#f6d7bf']
+  if (kind === 'latino') {
+    // En la esquina: ropa ajustada y brillante, botas altas, cartera
+    const col = ['#ff2fa8', '#e10050', '#ffd400', '#00c2ff', '#9b30ff', '#ff6a00']
+    for (let i = 0; i < 4; i++) {
+      const c = pickO(rnd, col)
+      person(L, T, w / 2 + 1.2 + (i % 2) * 0.9, d / 2 + 1.2 + Math.floor(i / 2) * 1.1, y, 0.4 + rnd() * 1.5, {
+        skin: pickO(rnd, skins), hair: 'largo', hairC: pickO(rnd, ['#1a1110', '#4a2c17', '#d9b25a', '#8a1c1c']),
+        top: c, legs: pickO(rnd, ['#e9b99a', '#1b1b1b', '#c9895f']), bottom: c, skirt: 0.24, shoes: '#111111', boots: rnd() < 0.6 ? 0.55 : 0,
+        bag: pickO(rnd, ['#f2f2f2', '#c0a060', '#111111']), sleeves: rnd() < 0.5 ? pickO(rnd, skins) : null, tall: 0.96 + rnd() * 0.08,
+      })
+    }
+  } else if (kind === 'techno') {
+    // Fila estilo Berlín: todo negro, rapados o pelo decolorado, anteojos negros
+    for (let i = 0; i < 7; i++) {
+      const girl = rnd() < 0.5
+      person(L, T, 2.4 + i * 0.75, d / 2 + 2.4 + (rnd() - 0.5) * 0.3, y, Math.PI / 2 + (rnd() - 0.5) * 0.8, {
+        skin: pickO(rnd, skins), hair: rnd() < 0.35 ? 'rapado' : girl && rnd() < 0.5 ? 'largo' : 'corto',
+        hairC: pickO(rnd, ['#0d0d0d', '#e8e2c8', '#ff4fd8', '#d6d6d6', '#0d0d0d']),
+        top: pickO(rnd, ['#0b0b0b', '#141414', '#1d1d1d']), legs: '#0b0b0b', bottom: '#0b0b0b', shoes: '#0b0b0b',
+        boots: rnd() < 0.5 ? 0.35 : 0, skirt: girl && rnd() < 0.4 ? 0.3 : 0, glasses: rnd() < 0.5, jacket: rnd() < 0.3 ? '#202020' : null,
+        tall: 0.95 + rnd() * 0.12,
+      })
+    }
+  } else {
+    // Rockeros: campera de cuero, jean, botas, pelo largo o cresta, cerveza en la mano
+    for (let i = 0; i < 6; i++) {
+      person(L, T, -w / 2 + 1.5 + i * 0.9, d / 2 + 1.6 + (i % 2) * 0.8, y, rnd() * Math.PI * 2, {
+        skin: pickO(rnd, skins), hair: rnd() < 0.2 ? 'cresta' : rnd() < 0.65 ? 'largo' : 'corto',
+        hairC: pickO(rnd, ['#0d0d0d', '#3b2414', '#d9b25a', '#b71c1c']),
+        top: pickO(rnd, ['#141414', '#5a1010', '#2b2b2b', '#e9e9e9']), jacket: rnd() < 0.7 ? '#1a1a1a' : null,
+        legs: pickO(rnd, ['#2c4a78', '#1f2f45', '#111111']), bottom: '#2c4a78', shoes: '#1a1a1a', boots: 0.3,
+        beer: rnd() < 0.6, glasses: rnd() < 0.2, tall: 0.97 + rnd() * 0.1,
+      })
+    }
+  }
+}
+
 // Discotecas: latina (colores y palmeras), techno (caja negra con luces LED), rock (ladrillo y cartel con rayo)
 const DISCO = {
   latino: { text: 'LA RUMBA', facade: '#3a1030', neon: ['#ff2fa8', '#ffb300', '#00e5ff'], fg: '#ffde59', bg: '#ff2fa8' },
@@ -1145,6 +1222,7 @@ function disco(rnd, p, L, id) {
     L.boxes.push(T.box(0, d / 2 - 1.5, 0.35, 0.3, y + h + 2.2, 3.2, '#3e2723'))
     L.boxes.push(T.box(0, d / 2 - 1.5, 0.6, 0.32, y + h + 5.3, 0.6, '#212121'))
   }
+  discoCrowd(rnd, L, T, w, d, y, kind)
   L.music.push({ ...T.W(0, 0), y: y + 2, kind })
   addPlaceMeta(L, id, p, T, w, d, h)
 }
