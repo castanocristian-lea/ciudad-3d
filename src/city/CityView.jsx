@@ -219,7 +219,8 @@ export function Terrain({ terrain, rev }) {
     // Si solo cambió la zona del pincel (mismo terreno ya dibujado), se actualizan esas filas
     const D = terrainDirty
     let r0 = 0, r1 = SEG, c0 = 0, c1 = SEG
-    if (drawn.current === terrain && D.t === terrain) {
+    // (también si el terreno es una copia nueva: la copia es igual a lo dibujado salvo la zona marcada)
+    if (drawn.current && D.t === terrain) {
       r0 = Math.max(0, D.r0 - 1)
       r1 = Math.min(SEG, D.r1 + 1)
       c0 = Math.max(0, D.c0 - 1)

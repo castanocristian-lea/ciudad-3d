@@ -432,7 +432,7 @@ export const TOOLS = [
   { id: 'agua', icon: '💧', label: 'Agua', variantKey: 'agua', hint: 'Elegí lago, laguna, río o mar y pintá (el mar es hondo y azul oscuro; para un río, pincel chico y arrastrá). Con Shift (⇧) lo volvés a tierra' },
   { id: 'playa', icon: '🏖️', label: 'Playa', hint: 'Pintá a la orilla del agua: queda arena con bajada suave. Con Shift (⇧) vuelve a pasto' },
   { id: 'montana', icon: '⛰️', label: 'Montaña', variantKey: 'montana', hint: 'Pintá para levantar montañas (rocosa = crestas y quebradas, con nieve arriba). Con Shift (⇧) las bajás' },
-  { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Clic en una manzana para subirla. Con Shift (⇧) la bajás' },
+  { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Arrastrá un rectángulo para levantar o hundir el terreno con todo lo que tenga encima; clic en una manzana = solo esa. Shift (⇧) invierte' },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una calle, una manzana, un lugar o una estación para ponerle nombre. Las calles ya tienen nombre automático (Praga y Buenos Aires): si lo borrás, vuelve el automático.' },
   { id: 'borrar', icon: '🗑', label: 'Borrar', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },

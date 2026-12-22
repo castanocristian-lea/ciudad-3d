@@ -183,7 +183,21 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                 </div>
               )}
               {(tool === 'agua' || tool === 'montana' || tool === 'playa') && <Slider label="Tamaño" value={options.brushSize} min={10} max={3000} log onChange={set('brushSize')} />}
-              {tool === 'altura' && <Slider label="Cuánto" value={options.step} min={1} max={10} onChange={set('step')} />}
+              {tool === 'altura' && (
+                <div>
+                  <Chips
+                    items={[
+                      { id: 'levantar', label: '⬆️ Levantar' },
+                      { id: 'hundir', label: '⬇️ Hundir' },
+                    ]}
+                    value={options.liftMode || 'levantar'}
+                    onPick={set('liftMode')}
+                    color={options.liftMode === 'hundir' ? 'bg-rose-500' : 'bg-sky-500'}
+                  />
+                  <div className="mt-1 text-[11px] text-white/45">Arrastrá un rectángulo: sube o baja el terreno con todo lo que tenga encima (manzanas, calles, jardines, árboles). Clic en una manzana = solo esa. Shift invierte.</div>
+                </div>
+              )}
+              {tool === 'altura' && <Slider label="Cuánto (m)" value={options.step} min={1} max={30} onChange={set('step')} />}
             </div>
             {tool === 'cambiar' && extra}
           </div>

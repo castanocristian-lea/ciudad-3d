@@ -6,6 +6,7 @@ import { live } from './Traffic'
 import { geometries, materials } from './materials'
 import {
   addLot,
+  raiseArea,
   addPlace,
   addStreet,
   brush,
@@ -275,6 +276,18 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const plan = planGrid(docRef.current, d.start, d.end, options.blockSize)
         checkpoint()
         setDoc(createGrid(docRef.current, plan))
+      }
+      if (d?.type === 'lift') {
+        const down = (options.liftMode === 'hundir') !== !!d.invert
+        const dy = (down ? -1 : 1) * (options.step || 2)
+        const small = !d.end || (Math.abs(d.end.x - d.start.x) < 6 && Math.abs(d.end.z - d.start.z) < 6)
+        if (small && d.blockId) {
+          checkpoint()
+          setDoc(raiseBlock(docRef.current, d.blockId, dy))
+        } else if (!small) {
+          checkpoint()
+          setDoc(raiseArea(docRef.current, { x0: Math.min(d.start.x, d.end.x), x1: Math.max(d.start.x, d.end.x), z0: Math.min(d.start.z, d.end.z), z1: Math.max(d.start.z, d.end.z) }, dy))
+        }
       }
       if (d?.type === 'park') {
         // Un clic sin arrastrar planta uno de tamaño mediano
@@ -682,6 +695,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       checkpoint()
       drag.current = { type: 'erase' }
       applyErase(e)
+    } else if (tool === 'altura') {
+      // Altura: arrastrá un rectángulo (sobre lo que sea) para levantarlo o hundirlo; clic en una manzana = solo esa
+      const p = u.blockId ? { x: e.point.x, z: e.point.z } : rayTerrain(docRef.current.terrain, e.ray)
+      if (p) drag.current = { type: 'lift', start: p, blockId: u.blockId, invert: e.shiftKey }
     } else if (blockTools) {
       if (!u.blockId) {
         // Parque sobre el pasto: se arrastra el tamaño como una plaza libre (no hace falta manzana)
@@ -743,7 +760,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (p) setLineEnd(placeDef?.line ? p : snapPoint(p))
     }
     if (!d) return
-    if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
+    if (d.type === 'lift') {
+      const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+      if (!p) return
+      d.end = p
+      const x = (d.start.x + p.x) / 2
+      const z = (d.start.z + p.z) / 2
+      setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: 3 })
+    } else if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (!p) return
       d.end = p

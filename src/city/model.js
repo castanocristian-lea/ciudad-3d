@@ -5,7 +5,7 @@
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
 import { AUTOPISTAS, CITY_NAMES } from './streetNames'
-import { CELL, DEFAULT_ROAD, PLACES, SEG, WORLD } from './constants'
+import { CELL, DEFAULT_ROAD, PLACES, SEG, WATER_Y, WORLD } from './constants'
 
 export function emptyDoc() {
   return {
@@ -584,6 +584,49 @@ export function raiseBlock(doc, id, dy) {
   const nodes = { ...doc.nodes }
   for (const n of b.n) nodes[n] = { ...nodes[n], y: clamp(nodes[n].y + dy, -20, 120) }
   return { ...doc, nodes }
+}
+
+// Levanta (dy > 0) o hunde (dy < 0) un rectángulo del terreno con una rampa suave alrededor,
+// y con él todo lo que está encima: esquinas (manzanas, calles, lotes) y lugares (jardines, plazas, monumentos…).
+// Hundiendo, lo que estaba en seco no baja del nivel del agua (para eso está la herramienta Agua).
+export function raiseArea(doc, r, dy) {
+  const M = 24
+  const w = (x, z) => {
+    const e = Math.hypot(Math.max(r.x0 - x, x - r.x1, 0), Math.max(r.z0 - z, z - r.z1, 0))
+    if (e >= M) return 0
+    const u = 1 - e / M
+    return u * u * (3 - 2 * u)
+  }
+  const FLOOR = WATER_Y + 0.25
+  const lim = (old, nv) => (dy < 0 && old >= FLOOR ? Math.max(FLOOR, nv) : clamp(nv, -40, 260))
+  const t = doc.terrain.slice()
+  const c0 = clamp(Math.floor((r.x0 - M + WORLD / 2) / CELL), 0, SEG)
+  const c1 = clamp(Math.ceil((r.x1 + M + WORLD / 2) / CELL), 0, SEG)
+  const r0 = clamp(Math.floor((r.z0 - M + WORLD / 2) / CELL), 0, SEG)
+  const r1 = clamp(Math.ceil((r.z1 + M + WORLD / 2) / CELL), 0, SEG)
+  for (let rr = r0; rr <= r1; rr++) {
+    for (let c = c0; c <= c1; c++) {
+      const k = w(-WORLD / 2 + c * CELL, -WORLD / 2 + rr * CELL)
+      if (!k) continue
+      const i = rr * (SEG + 1) + c
+      t[i] = lim(t[i], t[i] + dy * k)
+    }
+  }
+  const nodes = { ...doc.nodes }
+  for (const [id, n] of Object.entries(nodes)) {
+    const k = w(n.x, n.z)
+    if (k) nodes[id] = { ...n, y: lim(n.y, n.y + dy * k) }
+  }
+  const places = { ...(doc.places || {}) }
+  for (const [id, p] of Object.entries(places)) {
+    const k = w(p.x, p.z)
+    if (k) places[id] = { ...p, y: lim(p.y, p.y + dy * k) }
+  }
+  // Zona tocada: el terreno 3D actualiza solo esas filas (si había otra pendiente sobre el mismo terreno, se suman)
+  const D = terrainDirty
+  if (D.t === doc.terrain) Object.assign(D, { t, c0: Math.min(D.c0, c0), c1: Math.max(D.c1, c1), r0: Math.min(D.r0, r0), r1: Math.max(D.r1, r1) })
+  else Object.assign(D, { t, c0, c1, r0, r1 })
+  return { ...doc, terrain: t, terrainRev: (doc.terrainRev || 0) + 1, nodes, places }
 }
 
 export function deleteBlock(doc, id) {
