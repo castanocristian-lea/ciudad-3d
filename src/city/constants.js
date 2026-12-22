@@ -324,7 +324,7 @@ export const lotSize = (use, scale) => {
 }
 
 // Ancho de cada muralla (vista previa y huella)
-export const WALL_W = { medieval: 3, austro: 6, paris: 0.7, ochenta: 0.6, noventa: 0.6, dosmil: 0.4, actual: 0.6 }
+export const WALL_W = { medieval: 3, austro: 6, paris: 1.8, ochenta: 0.6, noventa: 0.6, dosmil: 0.4, actual: 0.6 }
 
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)

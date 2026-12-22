@@ -1449,7 +1449,7 @@ function cityWall(p, L, id, terrain) {
     pts = [T.W(0, -(p.d || 2) / 2), T.W(0, (p.d || 2) / 2)]
   }
   const ground = (x, z) => Math.max(WATER_Y + 0.2, heightAt(terrain, x, z))
-  const TOWER = { medieval: 34, austro: 55, paris: 12, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }[v] || 0
+  const TOWER = { medieval: 34, austro: 55, paris: 9, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }[v] || 0
   let run = 0
   let nextPost = 0
   const posts = []
@@ -1509,17 +1509,33 @@ function wallPiece(L, T, v, y0, top, len) {
     B(0.6, 4.8, top + 7.5, 0.4, '#d8cdb4')
     B(0.2, 3.8, top + 7.9, 1.1, '#5f8f43')
   } else if (v === 'paris') {
-    // Reja de hierro con lanzas doradas sobre zócalo de piedra
-    B(0, 0.7, y0, H + 0.9, '#d9d0bc')
-    B(0, 0.8, top + 0.9, 0.12, '#cfc5ae')
-    const n = Math.max(1, Math.round(len / 0.5))
+    // Reja monumental de palacio: zócalo de piedra almohadillado, barrotes de 4,5 m con lanzas doradas,
+    // friso dorado con rosetas, barrotes cortos intermedios y travesaños dobles
+    const IRON = '#1d2125'
+    const GOLD = '#d1a83a'
+    B(0, 1.5, y0, H + 0.35, '#c8bea8')
+    B(0, 1.2, top + 0.35, 1.0, '#ddd4bf')
+    for (let k = 0; k < Math.max(1, Math.round(len / 1.5)); k++) L.boxes.push({ ...T.box(0, -len / 2 + ((k + 0.5) * len) / Math.max(1, Math.round(len / 1.5)), 1.24, 1.3, top + 0.45, 0.8, '#e6ddc9'), keep: true })
+    B(0, 1.35, top + 1.35, 0.18, '#cfc5ae')
+    const b0 = top + 1.53
+    const n = Math.max(1, Math.round(len / 0.32))
     for (let k = 0; k < n; k++) {
       const z = -len / 2 + ((k + 0.5) * len) / n
-      L.boxes.push({ ...T.box(0, z, 0.05, 0.05, top + 1.02, 2.1, '#22262a'), keep: true })
-      L.boxes.push({ ...T.box(0, z, 0.08, 0.08, top + 3.12, 0.14, '#c9a33a'), keep: true })
+      const tall = k % 2 === 0
+      L.boxes.push({ ...T.box(0, z, 0.07, 0.07, b0, tall ? 4.5 : 0.9, IRON), keep: true })
+      if (tall) {
+        L.boxes.push({ ...T.box(0, z, 0.12, 0.12, b0 + 4.5, 0.1, GOLD), keep: true })
+        L.boxes.push({ ...T.box(0, z, 0.07, 0.07, b0 + 4.6, 0.28, GOLD), keep: true })
+      } else L.boxes.push({ ...T.box(0, z, 0.1, 0.1, b0 + 0.9, 0.16, GOLD), keep: true })
     }
-    B(0, 0.06, top + 1.25, 0.06, '#22262a')
-    B(0, 0.06, top + 2.85, 0.06, '#22262a')
+    // Travesaños y friso con rosetas doradas
+    B(0, 0.1, b0 + 0.08, 0.09, IRON)
+    B(0, 0.1, b0 + 1.1, 0.09, IRON)
+    B(0, 0.1, b0 + 3.2, 0.09, IRON)
+    B(0, 0.1, b0 + 3.9, 0.09, IRON)
+    B(0, 0.04, b0 + 3.29, 0.61, '#2a2f34')
+    const m = Math.max(1, Math.round(len / 0.9))
+    for (let k = 0; k < m; k++) L.boxes.push({ ...T.box(0, -len / 2 + ((k + 0.5) * len) / m, 0.12, 0.34, b0 + 3.43, 0.34, GOLD), keep: true })
   } else if (v === 'ochenta') {
     // Paneles de hormigón con caño redondo arriba
     B(0, 0.35, y0, H + 3.4, '#bdb8ad')
@@ -1555,9 +1571,16 @@ function wallPost(L, v, q, g) {
     L.cyls.push({ x: o.x, z: o.z, y: g + 7.9, r: 1.1, h: 2.6, color: '#e6dcc4' })
     cylCone(L, o.x, o.z, g + 10.5, 1.3, 1.6, '#4c5a50', 5)
   } else if (v === 'paris') {
-    B(1, 1, g - 1, 4.4, '#d9d0bc')
-    B(1.2, 1.2, g + 3.4, 0.25, '#cfc5ae')
-    L.cyls.push({ x: q.x, z: q.z, y: g + 3.65, r: 0.35, h: 0.5, color: '#cfc5ae' })
+    // Pilar de piedra con base, fuste almohadillado, cornisa, jarrón y remate dorado
+    B(2.3, 2.3, g - 1, 2, '#c8bea8')
+    B(1.9, 1.9, g + 1, 5.2, '#ddd4bf')
+    for (let k = 0; k < 5; k++) B(2.0, 2.0, g + 1.4 + k * 1.0, 0.12, '#c9bfaa')
+    B(2.4, 2.4, g + 6.2, 0.35, '#cfc5ae')
+    B(2.1, 2.1, g + 6.55, 0.3, '#e2d9c5')
+    L.cyls.push({ x: q.x, z: q.z, y: g + 6.85, r: 0.35, h: 0.35, color: '#e2d9c5' })
+    L.cyls.push({ x: q.x, z: q.z, y: g + 7.2, r: 0.6, h: 0.55, color: '#e8e0cd' })
+    L.cyls.push({ x: q.x, z: q.z, y: g + 7.75, r: 0.75, h: 0.18, color: '#e8e0cd' })
+    cylCone(L, q.x, q.z, g + 7.93, 0.28, 1.1, '#d1a83a', 4)
   } else if (v === 'noventa') {
     B(0.5, 0.5, g - 1, 3.5, '#8a4332')
     B(0.62, 0.62, g + 2.5, 0.12, '#c9b9a0')
