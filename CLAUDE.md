@@ -5,7 +5,7 @@ Dev: `npm run dev -- --port 5180 --strictPort` → http://localhost:5180. Cheque
 Usuario habla español (rioplatense); textos de la UI en español. Diseño en conjunto: proponer, no imponer.
 
 ## Mapa de archivos (src/)
-- `App.jsx` — estado global: ciudades (lista + doc abierto), undo/redo (checkpoint), opciones (blockSize, brushSize, step, variants), diálogo de nombre, Canvas + OrbitControls (zoomToCursor, maxDistance 5000, far 40000).
+- `App.jsx` — estado global: ciudades (lista + doc abierto), undo/redo (checkpoint), opciones (blockSize, brushSize, step, variants), diálogo de nombre, Canvas + OrbitControls (zoomToCursor, maxDistance 20000, far 40000).
 - `EditPanel.jsx` — contenido de la herramienta Cambiar (cambiar uso/estilo de manzana, tipo/tamaño de local o estación, estilo de puente). Locales guardan sx,sz (punto de la calle), maxW/maxD (lo que entra en la manzana).
 - `CityPanel.jsx` — parte de arriba del panel izquierdo: nombre de ciudad, nueva ciudad, noche, "Mis ciudades". El contenedor del panel está en App.jsx.
 - `Toolbar.jsx` — menú ABAJO: barra de categorías (GROUPS, teclas 1…0, Esc = Mirar) → fila de herramientas → panel de opciones a la derecha (tipo, época, sliders, EditPanel). El panel izquierdo (App.jsx) solo tiene CityPanel.
