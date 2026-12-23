@@ -32,6 +32,11 @@ import {
   setUse,
   setLane,
   setPave,
+  lineLength,
+  lineProject,
+  lineSlice,
+  placeLinePts,
+  splitLine,
 } from './model'
 import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, lotSize, placeSize } from './constants'
 
@@ -300,6 +305,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [lineEnd, setLineEnd] = useState(null)
   const [ghost, setGhost] = useState(null)
   const [rowGhosts, setRowGhosts] = useState(null)
+  const [cutRange, setCutRange] = useState(null) // tramo de muralla/sendero/baranda marcado arrastrando { id, a, b }
   // Selección: lo recién puesto (o lo que se toca con la misma herramienta / Cambiar) → arrastrar mueve, G gira, Supr borra
   const [sel, setSel] = useState([])
   // Medir: puntos del recorrido y punto bajo el mouse
@@ -335,6 +341,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (d?.type === 'row') {
         setRowGhosts(null)
         d.finish(d.poses)
+      }
+      if (d?.type === 'cut') {
+        setCutRange(null)
+        d.finish(d)
       }
       if (d?.type === 'move' && d.moved && d.patches) {
         if (d.raf) cancelAnimationFrame(d.raf)
@@ -737,6 +747,55 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (d !== docRef.current) commit(d)
   }
 
+  // Tramos de líneas: arrastrar sobre una muralla/sendero/baranda marca un pedazo (Borrar lo saca, Cambiar lo deja aparte para editarlo)
+  const lineHit = (e) => {
+    const id = e.object.userData.placeId
+    const q = id && docRef.current.places?.[id]
+    if (!q || !PLACES[q.type]?.line) return null
+    const pts = placeLinePts(q)
+    return { id, q, pts, s: lineProject(pts, e.point.x, e.point.z) }
+  }
+  const startCut = (h, mode) => {
+    const d = { type: 'cut', id: h.id, pts: h.pts, a: h.s, b: h.s, mode }
+    d.finish = (dd) => {
+      const q = docRef.current.places?.[dd.id]
+      if (!q) return
+      let a = Math.min(dd.a, dd.b)
+      let b = Math.max(dd.a, dd.b)
+      const L = lineLength(dd.pts)
+      const click = b - a < 1.5
+      if (dd.mode === 'edit' && click) {
+        onPick({ kind: 'place', id: dd.id })
+        setSel([dd.id])
+        return
+      }
+      if (click) {
+        // Un clic borra un pedazo: en murallas con torres, de torre a torre; si no, 6 m
+        const T = q.type === 'muralla' ? WALL_TOWER[q.variant || 'medieval'] || 0 : 0
+        if (T >= 8) {
+          const g = (q.s0 || 0) + a
+          const k = Math.floor(g / T)
+          a = k * T - (q.s0 || 0)
+          b = a + T
+        } else {
+          a -= 3
+          b += 3
+        }
+        a = Math.max(0, a)
+        b = Math.min(L, b)
+      }
+      checkpoint()
+      const r = splitLine(docRef.current, dd.id, a, b, dd.mode === 'edit')
+      commit(r.doc)
+      if (dd.mode === 'edit' && r.mid) {
+        onPick({ kind: 'place', id: r.mid })
+        setSel([r.mid])
+      } else setSel([])
+    }
+    drag.current = d
+    setCutRange({ id: h.id, a: h.s, b: h.s })
+  }
+
   const applyErase = (e) => {
     const u = e.object.userData
     let d = docRef.current
@@ -1006,7 +1065,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (d !== docRef.current) commit(d)
     } else if (tool === 'cambiar') {
       const key = roadKeyOf(e)
-      if (u.placeId) {
+      const h = !e.shiftKey && lineHit(e)
+      if (h) startCut(h, 'edit')
+      else if (u.placeId) {
         onPick({ kind: 'place', id: u.placeId })
         // Arrastrar con el mouse = moverlo (sin ir al menú)
         const q = docRef.current.places?.[u.placeId]
@@ -1024,6 +1085,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       else if (key) onName('street', key)
       else if (u.blockId) onName('block', u.blockId)
     } else if (tool === 'borrar') {
+      const h = !e.shiftKey && lineHit(e)
+      if (h) return startCut(h, 'erase')
       checkpoint()
       drag.current = { type: 'erase' }
       applyErase(e)
@@ -1103,6 +1166,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (p) setLineEnd(placeDef?.line ? p : snapPoint(p))
     }
     if (!d) return
+    if (d.type === 'cut') {
+      const p = e.point || groundPoint(e)
+      if (!p) return
+      d.b = lineProject(d.pts, p.x, p.z)
+      setCutRange({ id: d.id, a: d.a, b: d.b })
+      return
+    }
     if (d.type === 'row') {
       const p = groundPoint(e)
       if (!p) return
@@ -1254,9 +1324,27 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
     }
     if (parkRect && !parkRect.zone) out.push(parkRect)
+    const lineStrip = (q, pts) => {
+      const w = (q.w || 0.5) + 0.8
+      const h = q.type === 'muralla' ? 10 : 1.6
+      return stripBoxes(pts.map((c) => ({ ...c, y: Math.max(0, heightAt(doc.terrain, c.x, c.z)) - 0.1 })), w).map((b) => ({ ...b, h }))
+    }
+    if (cutRange) {
+      const q = doc.places?.[cutRange.id]
+      if (q) {
+        const pts = placeLinePts(q)
+        const a = Math.min(cutRange.a, cutRange.b)
+        const b = Math.max(cutRange.a, cutRange.b)
+        out.push(...lineStrip(q, lineSlice(pts, a, Math.max(b, a + 0.6))))
+      }
+    }
     for (const id of sel) {
       const q = doc.places?.[id]
       if (!q) continue
+      if (PLACES[q.type]?.line) {
+        out.push(...lineStrip(q, placeLinePts(q)))
+        continue
+      }
       const sz = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
       out.push({ x: q.x, y: q.y, z: q.z, w: sz.w + 0.6, d: sz.d + 0.6, h: Math.min(sz.h || 3, 6), ry: q.ry || 0 })
     }
@@ -1282,7 +1370,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, rowGhosts, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
+  }, [rect, parkRect, ghost, rowGhosts, cutRange, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
 
   return (
     <group

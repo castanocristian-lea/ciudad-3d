@@ -675,3 +675,100 @@ export function deleteBlock(doc, id) {
   delete next.blocks[id]
   return prune(next)
 }
+
+// ---------- Tramos de líneas (murallas, senderos, barandas) ----------
+// Puntos de una línea (con pts o, si es recta vieja, desde x,z,ry,d)
+export function placeLinePts(q) {
+  if (q.pts?.length > 1) return q.pts
+  const c = Math.cos(q.ry || 0)
+  const s = Math.sin(q.ry || 0)
+  const d = q.d || 2
+  return [{ x: q.x - (s * d) / 2, z: q.z - (c * d) / 2 }, { x: q.x + (s * d) / 2, z: q.z + (c * d) / 2 }]
+}
+
+export function lineLength(pts) {
+  let t = 0
+  for (let i = 1; i < pts.length; i++) t += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+  return t
+}
+
+// Distancia a lo largo de la línea del punto más cercano a (x,z)
+export function lineProject(pts, x, z) {
+  let run = 0
+  let best = { s: 0, d: Infinity }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const l = Math.hypot(dx, dz)
+    if (l < 1e-6) continue
+    const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (l * l)))
+    const d = Math.hypot(x - (A.x + dx * t), z - (A.z + dz * t))
+    if (d < best.d) best = { s: run + t * l, d }
+    run += l
+  }
+  return best.s
+}
+
+// El pedazo de la línea entre a y b (metros desde la punta)
+export function lineSlice(pts, a, b) {
+  const out = []
+  let run = 0
+  const at = (A, B, t) => ({ x: +(A.x + (B.x - A.x) * t).toFixed(2), z: +(A.z + (B.z - A.z) * t).toFixed(2) })
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const l = Math.hypot(B.x - A.x, B.z - A.z)
+    const r0 = run
+    run += l
+    if (l < 1e-6 || run < a || r0 > b) continue
+    if (!out.length) out.push(at(A, B, Math.max(0, (a - r0) / l)))
+    if (run <= b) out.push({ x: B.x, z: B.z })
+    else {
+      out.push(at(A, B, (b - r0) / l))
+      break
+    }
+  }
+  return out
+}
+
+// Corta la línea id en [a,b]: queda lo de antes y lo de después como líneas aparte; el medio se borra (keepMid = false)
+// o queda como otra línea (para cambiarle el tipo). s0 = dónde empezaba en la original (torres en el mismo lugar).
+export function splitLine(doc, id, a, b, keepMid = false) {
+  const q = doc.places?.[id]
+  if (!q) return { doc, mid: null }
+  const pts = placeLinePts(q)
+  const L = lineLength(pts)
+  a = Math.max(0, Math.min(a, b))
+  b = Math.min(L, Math.max(a, b))
+  const base = q.s0 || 0
+  // ja / jb: esa punta toca otro tramo (no se repite la torre ahí)
+  const make = (s, e, ja, jb) => {
+    const p = lineSlice(pts, s, e)
+    if (p.length < 2) return null
+    const xs = p.map((c) => c.x)
+    const zs = p.map((c) => c.z)
+    const A = p[0]
+    const B = p[p.length - 1]
+    return { ...q, pts: p, d: e - s, s0: base + s, ja, jb, x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2, ry: Math.atan2(B.x - A.x, B.z - A.z) }
+  }
+  const pieces = []
+  const hasMid = keepMid && b - a > 0.3
+  if (a > 0.8) pieces.push(['before', make(0, a, q.ja, hasMid)])
+  if (hasMid) pieces.push(['mid', make(a, b, a <= 0.8 ? q.ja : true, b >= L - 0.8 ? q.jb : true)])
+  if (L - b > 0.8) pieces.push(['after', make(b, L, hasMid, q.jb)])
+  const places = { ...doc.places }
+  delete places[id]
+  let next = doc.nextId
+  let mid = null
+  let usedId = false
+  for (const [k, p] of pieces) {
+    if (!p) continue
+    const pid = usedId ? `p${next++}` : id
+    usedId = true
+    places[pid] = p
+    if (k === 'mid') mid = pid
+  }
+  return { doc: { ...doc, nextId: next, places }, mid }
+}

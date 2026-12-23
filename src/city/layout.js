@@ -1769,7 +1769,11 @@ function cityWall(p, L, id, terrain, gates = []) {
   const ground = (x, z) => Math.max(WATER_Y + 0.2, heightAt(terrain, x, z))
   const TOWER = WALL_TOWER[v] || 0
   let run = 0
+  // Torre en la punta y después cada TOWER m contados desde la muralla original (s0: si es un tramo cortado, las torres no se corren)
+  const off = p.s0 || 0
+  const firstAfter = TOWER ? Math.ceil((off + TOWER * 0.35) / TOWER) * TOWER - off : 0
   let nextPost = 0
+  let postN = 0
   const posts = []
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
@@ -1794,13 +1798,13 @@ function cityWall(p, L, id, terrain, gates = []) {
       // Torres / pilares cada tanto a lo largo de toda la muralla
       while (TOWER && nextPost <= run + sl * (k + 1)) {
         const u = (nextPost - run) / len
-        posts.push({ x: A.x + (B.x - A.x) * u, z: A.z + (B.z - A.z) * u, ry })
-        nextPost += TOWER
+        if (!(postN === 0 && p.ja)) posts.push({ x: A.x + (B.x - A.x) * u, z: A.z + (B.z - A.z) * u, ry })
+        nextPost = postN++ === 0 && off ? firstAfter : nextPost + TOWER
       }
     }
     run += len
   }
-  if (TOWER) {
+  if (TOWER && !p.jb) {
     const last = pts[pts.length - 1]
     const prev = pts[pts.length - 2]
     const end = { x: last.x, z: last.z, ry: Math.atan2(last.x - prev.x, last.z - prev.z) }
