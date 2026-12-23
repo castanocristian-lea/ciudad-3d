@@ -790,6 +790,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       let d = docRef.current
       for (const [id, q] of Object.entries(d.places || {})) {
         if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
+        // Un árbol solo reemplaza a otro árbol (y nada reemplaza árboles salvo otro árbol encima)
+        if ((toolDef.place === 'arbol') !== (q.type === 'arbol')) continue
         const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }

@@ -233,7 +233,12 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
-    else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
+    else if (p.type === 'arbol') {
+      // Árbol suelto: tamaño y tono un poco distintos cada vez
+      const kind = p.variant || 'redondo'
+      L.trees.push({ x: p.x, y: p.y, z: p.z, s: range(rnd, 0.9, 1.15), color: pick(rnd, ['#4f7f38', '#5a8a3c', '#467535', '#63913f']), kind })
+      L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: 2.5, d: 2.5, h: 8, ry: 0 })
+    } else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
     else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, gateRects(places))
     else if (p.type === 'baranda') {
       GATE_RECTS = gateRects(places)
@@ -1085,7 +1090,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
+  if (p.type === 'arbol' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
