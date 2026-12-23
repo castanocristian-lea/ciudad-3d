@@ -71,7 +71,47 @@ export function buildWalkNet(doc, layout) {
       areas.push({ x: q.x, z: q.z, w: q.w, d: q.d, ry: q.ry || 0, y: paved ? (q.y || 0) + 0.3 : null })
     }
   }
-  return { lines, bands, areas, gy }
+  // Pisos empedrados (plazas Praga, patios): se camina por arriba
+  const floors = (layout.paved || []).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
+  // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
+  const block = new Map()
+  const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || [])]
+  for (const b of solid) {
+    if (!b || !(b.h > 0.6) || !(b.w > 0) || !(b.d > 0)) continue
+    const r = Math.hypot(b.w, b.d) / 2
+    if (r > 400) continue
+    for (let i = Math.floor((b.x - r) / 16); i <= Math.floor((b.x + r) / 16); i++)
+      for (let j = Math.floor((b.z - r) / 16); j <= Math.floor((b.z + r) / 16); j++) {
+        const k = i * 100003 + j
+        let c = block.get(k)
+        if (!c) block.set(k, (c = []))
+        c.push(b)
+      }
+  }
+  return { lines, bands, areas, floors, block, gy }
+}
+
+const inRect = (a, x, z, m = 0) => {
+  const dx = x - a.x
+  const dz = z - a.z
+  const c = Math.cos(a.ry || 0)
+  const s = Math.sin(a.ry || 0)
+  return Math.abs(dx * c - dz * s) < a.w / 2 + m && Math.abs(dx * s + dz * c) < a.d / 2 + m
+}
+
+// Caminando uno mismo: a todos lados en tierra firme (plazas, pasto, patios), menos atravesar paredes ni meterse al agua
+export function walkFree(net, x, z, fromY) {
+  if (!net) return null
+  let y = walkAt(net, x, z)
+  for (const f of net.floors || []) if (inRect(f, x, z) && (y == null || f.y > y) && f.y - (fromY ?? f.y) < 0.8) y = f.y
+  if (y == null) {
+    const g = net.gy(x, z)
+    if (g <= WATER_Y + 0.15) return null
+    y = g + 0.02
+  }
+  const c = net.block?.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16))
+  if (c) for (const b of c) if (b.y < y + 1.6 && b.y + b.h > y + 0.45 && inRect(b, x, z, 0.25)) return null
+  return y
 }
 
 // Dónde puede pisar una persona en (x,z): devuelve la altura del piso o null

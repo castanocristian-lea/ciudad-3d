@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { SIDEWALK_H } from './city/constants'
 import { NAV } from './Navigation'
-import { crowd, walkAt } from './city/People'
+import { crowd, walkAt, walkFree } from './city/People'
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -149,9 +149,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
     const N = netRef.current
     // Dónde se puede pisar: la red de caminar (veredas, plazas, puentes, senderos); si no hay, calles y veredas
     const ground = (x, z) => {
-      const y = walkAt(N, x, z)
-      if (y != null) return y
-      if (N) return null
+      if (N) return walkFree(N, x, z, f.y)
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
     }
