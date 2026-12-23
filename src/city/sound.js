@@ -104,3 +104,44 @@ export function makeEngine(big = false) {
     },
   }
 }
+
+// Campana del tranvía: "ding-ding" metálico (parciales inarmónicos que se apagan solos)
+export function tramBell(times = 2) {
+  const a = audio()
+  if (!a) return
+  const out = a.createGain()
+  out.gain.value = 0.5
+  out.connect(a.destination)
+  const base = 1180
+  const partials = [
+    [1, 0.5, 1.4],
+    [2.32, 0.28, 0.9],
+    [3.95, 0.16, 0.55],
+    [5.4, 0.08, 0.35],
+  ]
+  for (let k = 0; k < times; k++) {
+    const t0 = a.currentTime + k * 0.24
+    // Golpe del badajo
+    const click = a.createOscillator()
+    const cg = a.createGain()
+    click.type = 'square'
+    click.frequency.value = 3200
+    cg.gain.setValueAtTime(0.12, t0)
+    cg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.02)
+    click.connect(cg).connect(out)
+    click.start(t0)
+    click.stop(t0 + 0.03)
+    for (const [m, v, dec] of partials) {
+      const o = a.createOscillator()
+      const g = a.createGain()
+      o.type = 'sine'
+      o.frequency.value = base * m
+      g.gain.setValueAtTime(0.0001, t0)
+      g.gain.exponentialRampToValueAtTime(v, t0 + 0.004)
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dec)
+      o.connect(g).connect(out)
+      o.start(t0)
+      o.stop(t0 + dec + 0.05)
+    }
+  }
+}

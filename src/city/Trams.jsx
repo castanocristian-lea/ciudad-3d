@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { live } from './Traffic'
+import { tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
@@ -405,7 +406,8 @@ export function Trams({ tramNet, stops = [] }) {
 }
 
 // Manejar un tranvía: ↑/W acelera, ↓/S frena, Espacio = freno de emergencia, ←/→ eligen el desvío de la próxima esquina,
-// R cambia de cabina (vuelve por donde vino, en las terminales), C cámara adentro/afuera, Esc o B bajarse
+// R cambia de cabina (vuelve por donde vino, en las terminales), C cámara adentro/afuera, Esc o B bajarse,
+// Espacio = campana, Shift = freno de emergencia
 export function TramDrive({ tram, onExit }) {
   const { camera, controls } = useThree()
   const keys = useRef(new Set())
@@ -444,6 +446,11 @@ export function TramDrive({ tram, onExit }) {
     const down = (e) => {
       if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return
       if (e.key === 'Escape' || e.code === 'KeyB') return onExit()
+      // Espacio = campana (como la bocina del auto)
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault()
+        tramBell(2)
+      }
       if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'afuera' : 'adentro'
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') tramLive.ctl.pref = tramLive.ctl.pref === 1 ? 0 : 1
       if (e.code === 'ArrowRight' || e.code === 'KeyD') tramLive.ctl.pref = tramLive.ctl.pref === -1 ? 0 : -1
@@ -470,7 +477,7 @@ export function TramDrive({ tram, onExit }) {
     const K = keys.current
     const gas = K.has('ArrowUp') || K.has('KeyW')
     const brake = K.has('ArrowDown') || K.has('KeyS')
-    const emer = K.has('Space')
+    const emer = K.has('ShiftLeft') || K.has('ShiftRight')
     if (emer) tram.v = Math.max(0, tram.v - 5 * k)
     else if (brake) tram.v = Math.max(0, tram.v - 2.2 * k)
     else if (gas) tram.v = Math.min(16, tram.v + ACC * 1.3 * k)
@@ -537,9 +544,10 @@ export function TramHud({ onExit }) {
       </div>
       <div className="text-xs leading-5 text-white/80">
         <div>Próximo desvío: <b>{pref}</b> (←/→)</div>
-        <div className="text-white/55">↑ acelera · ↓ frena · Espacio emergencia · R cambia de cabina · C cámara</div>
+        <div className="text-white/55">↑ acelera · ↓ frena · Shift emergencia · Espacio campana · R cambia de cabina · C cámara</div>
         {c.stop && <div className="text-amber-300">{c.stop}</div>}
       </div>
+      <button onClick={() => tramBell(2)} title="Campana (Espacio)" className="rounded-full bg-white/15 px-2.5 py-1 text-lg hover:bg-white/25">🔔</button>
       <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
     </div>
   )
