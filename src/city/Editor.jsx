@@ -247,6 +247,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [chain, setChain] = useState(null) // inicio de la calle que se está dibujando
   const [lineEnd, setLineEnd] = useState(null)
   const [ghost, setGhost] = useState(null)
+  const [rowGhosts, setRowGhosts] = useState(null)
   // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
   const [dragDoc, setDragDoc] = useState(null)
   const dragDocRef = useRef(null)
@@ -272,6 +273,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const up = () => {
       const d = drag.current
       drag.current = null
+      if (d?.type === 'row') {
+        setRowGhosts(null)
+        d.finish(d.poses)
+      }
       if (d?.type === 'move' && d.moved && d.patch) {
         if (d.raf) cancelAnimationFrame(d.raf)
         setDoc(updatePlace(docRef.current, d.id, d.patch))
@@ -338,6 +343,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setChain(null)
     setLineEnd(null)
     setGhost(null)
+    setRowGhosts(null)
     if (extendRef.current && extendRef.current.tool !== tool) extendRef.current = null
   }, [tool, setHoverId])
 
@@ -689,6 +695,62 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     commit({ ...d, terrainRev: d.terrainRev + 1 })
   }
 
+  // Poses de la fila desde la primera hasta el punto del mouse
+  const rowPoses = (d, b) => {
+    const a = d.start
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    const L = Math.hypot(dx, dz)
+    const size = placeSize(toolDef.place, variant)
+    const r0 = d.pose0.ry || 0
+    const ux = dx / (L || 1)
+    const uz = dz / (L || 1)
+    const w = d.pose0.w ?? size.w
+    const dd = d.pose0.d ?? size.d
+    const ext = w * Math.abs(Math.cos(r0) * ux - Math.sin(r0) * uz) + dd * Math.abs(Math.sin(r0) * ux + Math.cos(r0) * uz)
+    // Árboles: la copa es más ancha que el tronco
+    let step = Math.max(ext + Math.max(0.4, ext * 0.12), toolDef.place === 'arbol' ? 6 : 0)
+    if (snapStep) step = Math.max(snapStep, Math.ceil(step / snapStep - 1e-6) * snapStep)
+    if (L < Math.max(2, step * 0.6)) return [d.pose0]
+    const n = Math.min(60, Math.floor(L / step + 0.5) + 1)
+    const out = []
+    for (let k = 0; k < n; k++) {
+      const x = a.x + ux * step * k
+      const z = a.z + uz * step * k
+      const pt = { x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }
+      if (k === 0) out.push(d.pose0)
+      else if (size.spot) out.push({ ...d.pose0, x, z, y: pt.y })
+      else out.push(turned({ y: pt.y, ...placePose(pt, blockAt(pt), size) }))
+    }
+    return out
+  }
+
+  const placeMany = (poses) => {
+    checkpoint()
+    let d = docRef.current
+    let newId = null
+    for (const pose of poses) {
+      // Si cae encima de otro local, el nuevo lo reemplaza
+      for (const [id, q] of Object.entries(d.places || {})) {
+        if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
+        // Un árbol solo reemplaza a otro árbol (y nada reemplaza árboles salvo otro árbol encima)
+        // Árboles, carruajes y barcos no borran nada ni los borra otra cosa (solo uno igual encima)
+        const DECOR = ['arbol', 'carruaje', 'barco', 'puesto']
+        if ((DECOR.includes(toolDef.place) || DECOR.includes(q.type)) && toolDef.place !== q.type) continue
+        // Un portón se mete entre torres, murallas y calles: solo reemplaza a otro portón
+        if (toolDef.place === 'puerta' && q.type !== 'puerta') continue
+        const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
+        if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
+      }
+      newId = `p${d.nextId}`
+      d = addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) })
+    }
+    commit(d)
+    // Estaciones y comisarías: pedir el nombre enseguida (si se puso uno solo)
+    if (poses.length === 1 && ['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'aeropuerto'].includes(toolDef.place)) onName('place', newId)
+  }
+
+
   const onPointerDown = (e) => {
     if (!active || e.button !== 0) return
     e.stopPropagation()
@@ -789,24 +851,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (!p0) return
       const p = snapPt(p0)
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
-      checkpoint()
-      // Si cae encima de otro local, el nuevo lo reemplaza
-      let d = docRef.current
-      for (const [id, q] of Object.entries(d.places || {})) {
-        if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
-        // Un árbol solo reemplaza a otro árbol (y nada reemplaza árboles salvo otro árbol encima)
-        // Árboles, carruajes y barcos no borran nada ni los borra otra cosa (solo uno igual encima)
-        const DECOR = ['arbol', 'carruaje', 'barco', 'puesto']
-        if ((DECOR.includes(toolDef.place) || DECOR.includes(q.type)) && toolDef.place !== q.type) continue
-        // Un portón se mete entre torres, murallas y calles: solo reemplaza a otro portón
-        if (toolDef.place === 'puerta' && q.type !== 'puerta') continue
-        const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
-        if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
-      }
-      const newId = `p${d.nextId}`
-      commit(addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) }))
-      // Estaciones y comisarías: pedir el nombre enseguida
-      if (['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'aeropuerto'].includes(toolDef.place)) onName('place', newId)
+      // Se pone al soltar: arrastrando arma una fila de varios iguales, alineados y separados por su tamaño
+      drag.current = { type: 'row', start: p, pose0: pose, poses: [pose], finish: placeMany }
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return
@@ -906,6 +952,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (p) setLineEnd(placeDef?.line ? p : snapPoint(p))
     }
     if (!d) return
+    if (d.type === 'row') {
+      const p = groundPoint(e)
+      if (!p) return
+      d.poses = rowPoses(d, p)
+      setRowGhosts(d.poses.length > 1 ? d.poses : null)
+      if (d.poses.length > 1) setGhost(null)
+      return
+    }
     if (d.type === 'move') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (!p) return
@@ -1047,7 +1101,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
     }
     if (parkRect && !parkRect.zone) out.push(parkRect)
-    if (ghost) out.push(ghost)
+    if (rowGhosts) out.push(...rowGhosts)
+    else if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
     if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
     else if (chain && lineEnd && placeDef?.line) out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], tool === 'muralla' ? WALL_W[variant || 'medieval'] : tool === 'sendero' ? PATH_W[variant || 'austro'] : 0.5))
@@ -1068,7 +1123,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, chain, lineEnd, hoverId, doc, dragDoc, railTool])
+  }, [rect, parkRect, ghost, rowGhosts, chain, lineEnd, hoverId, doc, dragDoc, railTool])
 
   return (
     <group
