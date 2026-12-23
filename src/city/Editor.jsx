@@ -233,6 +233,12 @@ function streetPath(doc, p, q) {
 }
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
+const applyPatches = (doc, patches) => {
+  const places = { ...doc.places }
+  for (const [id, patch] of patches) if (places[id]) places[id] = { ...places[id], ...patch }
+  return { ...doc, places }
+}
+
 export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, extend, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
@@ -248,6 +254,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [lineEnd, setLineEnd] = useState(null)
   const [ghost, setGhost] = useState(null)
   const [rowGhosts, setRowGhosts] = useState(null)
+  // Selección: lo recién puesto (o lo que se toca con la misma herramienta / Cambiar) → arrastrar mueve, G gira, Supr borra
+  const [sel, setSel] = useState([])
+  const selRef = useRef(sel)
+  selRef.current = sel
   // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
   const [dragDoc, setDragDoc] = useState(null)
   const dragDocRef = useRef(null)
@@ -277,9 +287,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setRowGhosts(null)
         d.finish(d.poses)
       }
-      if (d?.type === 'move' && d.moved && d.patch) {
+      if (d?.type === 'move' && d.moved && d.patches) {
         if (d.raf) cancelAnimationFrame(d.raf)
-        setDoc(updatePlace(docRef.current, d.id, d.patch))
+        setDoc(applyPatches(docRef.current, d.patches))
       }
       if ((d?.type === 'node' || d?.type === 'curve') && dragDocRef.current) {
         setDoc(dragDocRef.current)
@@ -344,6 +354,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setLineEnd(null)
     setGhost(null)
     setRowGhosts(null)
+    setSel([])
     if (extendRef.current && extendRef.current.tool !== tool) extendRef.current = null
   }, [tool, setHoverId])
 
@@ -695,6 +706,54 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     commit({ ...d, terrainRev: d.terrainRev + 1 })
   }
 
+  const startMove = (ids, p) => {
+    const P = docRef.current.places || {}
+    const items = ids.filter((id) => P[id]).map((id) => ({ id, orig: P[id] }))
+    if (items.length && p) drag.current = { type: 'move', items, start: p, moved: false }
+  }
+
+  // Girar la selección alrededor de su centro (a grados) o borrarla
+  useEffect(() => {
+    const key = (e) => {
+      const ids = selRef.current
+      if (!ids.length) return
+      const t = e.target
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) && t.type !== 'range') return
+      const P = docRef.current.places || {}
+      const items = ids.filter((id) => P[id])
+      if (!items.length) return setSel([])
+      if (e.code === 'KeyG' && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        const a = ((e.altKey ? 15 : 45) * (e.shiftKey ? -1 : 1) * Math.PI) / 180
+        const cx = items.reduce((s0, id) => s0 + P[id].x, 0) / items.length
+        const cz = items.reduce((s0, id) => s0 + P[id].z, 0) / items.length
+        const rot = (x, z) => {
+          const dx = x - cx
+          const dz = z - cz
+          return { x: +(cx + dx * Math.cos(a) + dz * Math.sin(a)).toFixed(2), z: +(cz - dx * Math.sin(a) + dz * Math.cos(a)).toFixed(2) }
+        }
+        checkpoint()
+        setDoc(applyPatches(docRef.current, items.map((id) => {
+          const q = P[id]
+          return [id, { ...rot(q.x, q.z), ry: (q.ry || 0) + a, ...(q.pts ? { pts: q.pts.map((c) => rot(c.x, c.z)) } : {}) }]
+        })))
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        checkpoint()
+        let d = docRef.current
+        for (const id of items) d = deletePlace(d, id)
+        setDoc(d)
+        setSel([])
+      } else if (e.key === 'Escape') {
+        setSel([])
+      }
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [setDoc, checkpoint])
+
   // Poses de la fila desde la primera hasta el punto del mouse
   const rowPoses = (d, b) => {
     const a = d.start
@@ -729,6 +788,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     checkpoint()
     let d = docRef.current
     let newId = null
+    const ids = []
     for (const pose of poses) {
       // Si cae encima de otro local, el nuevo lo reemplaza
       for (const [id, q] of Object.entries(d.places || {})) {
@@ -743,9 +803,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
       newId = `p${d.nextId}`
+      ids.push(newId)
       d = addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) })
     }
     commit(d)
+    setSel(ids)
     // Estaciones y comisarías: pedir el nombre enseguida (si se puso uno solo)
     if (poses.length === 1 && ['tren', 'subte', 'colectivo', 'tranvia', 'comisaria', 'bomberos', 'obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'aeropuerto'].includes(toolDef.place)) onName('place', newId)
   }
@@ -849,6 +911,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (placeDef) {
       const p0 = groundPoint(e)
       if (!p0) return
+      // Tocar uno del mismo tipo (o algo ya seleccionado) = seleccionarlo y poder arrastrarlo
+      const hit = u.placeId && docRef.current.places?.[u.placeId]
+      if (hit && (hit.type === toolDef.place || selRef.current.includes(u.placeId))) {
+        const ids = selRef.current.includes(u.placeId) ? selRef.current : [u.placeId]
+        setSel(ids)
+        startMove(ids, rayTerrain(docRef.current.terrain, e.ray) || p0)
+        return
+      }
       const p = snapPt(p0)
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       // Se pone al soltar: arrastrando arma una fila de varios iguales, alineados y separados por su tamaño
@@ -867,7 +937,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         // Arrastrar con el mouse = moverlo (sin ir al menú)
         const q = docRef.current.places?.[u.placeId]
         const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
-        if (q && p) drag.current = { type: 'move', id: u.placeId, start: p, orig: q, moved: false }
+        if (q && p) {
+          setSel([u.placeId])
+          startMove([u.placeId], p)
+        }
       }
       else if (key) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
@@ -970,21 +1043,23 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         d.moved = true
       }
-      const q = d.orig
+      // El primero manda (cuadrícula); los demás se corren lo mismo
+      const q0 = d.items[0].orig
       const step = snapStep || 0
-      const nx = step ? Math.round((q.x + dx) / step) * step : q.x + dx
-      const nz = step ? Math.round((q.z + dz) / step) * step : q.z + dz
-      const ox = nx - q.x
-      const oz = nz - q.z
-      const line = PLACES[q.type]?.line
-      const gy = Math.max(0, heightAt(docRef.current.terrain, nx, nz))
-      const patch = { x: nx, z: nz, ...(q.pts ? { pts: q.pts.map((c) => ({ x: +(c.x + ox).toFixed(2), z: +(c.z + oz).toFixed(2) })) } : {}), ...(line ? {} : { y: Math.max(gy, q.y - heightAt(docRef.current.terrain, q.x, q.z) + gy) }) }
+      const ox = (step ? Math.round((q0.x + dx) / step) * step : q0.x + dx) - q0.x
+      const oz = (step ? Math.round((q0.z + dz) / step) * step : q0.z + dz) - q0.z
+      d.patches = d.items.map(({ id, orig: q }) => {
+        const nx = q.x + ox
+        const nz = q.z + oz
+        const line = PLACES[q.type]?.line
+        const gy = Math.max(0, heightAt(docRef.current.terrain, nx, nz))
+        return [id, { x: nx, z: nz, ...(q.pts ? { pts: q.pts.map((c) => ({ x: +(c.x + ox).toFixed(2), z: +(c.z + oz).toFixed(2) })) } : {}), ...(line ? {} : { y: Math.max(gy, q.y - heightAt(docRef.current.terrain, q.x, q.z) + gy) }) }]
+      })
       // Liviano: se actualiza como mucho una vez por cuadro
-      d.patch = patch
       if (!d.raf)
         d.raf = requestAnimationFrame(() => {
           d.raf = 0
-          if (drag.current === d) setDoc(updatePlace(docRef.current, d.id, d.patch))
+          if (drag.current === d) setDoc(applyPatches(docRef.current, d.patches))
         })
       return
     }
@@ -1101,6 +1176,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
     }
     if (parkRect && !parkRect.zone) out.push(parkRect)
+    for (const id of sel) {
+      const q = doc.places?.[id]
+      if (!q) continue
+      const sz = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
+      out.push({ x: q.x, y: q.y, z: q.z, w: sz.w + 0.6, d: sz.d + 0.6, h: Math.min(sz.h || 3, 6), ry: q.ry || 0 })
+    }
     if (rowGhosts) out.push(...rowGhosts)
     else if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
@@ -1123,7 +1204,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, rowGhosts, chain, lineEnd, hoverId, doc, dragDoc, railTool])
+  }, [rect, parkRect, ghost, rowGhosts, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
 
   return (
     <group
