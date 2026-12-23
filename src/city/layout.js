@@ -1099,7 +1099,7 @@ function addStreetLamps(lamps, pts, off, skip0 = 0, skip1 = 0) {
 
 // ---------- Lugares sueltos ----------
 // Marco local del lugar: x a lo ancho del frente, z hacia la calle (+z = frente)
-function placeFrame(p) {
+export function placeFrame(p) {
   const c = Math.cos(p.ry)
   const s = Math.sin(p.ry)
   const W = (lx, lz) => ({ x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c })

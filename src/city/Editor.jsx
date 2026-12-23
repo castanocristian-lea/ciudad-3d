@@ -4,6 +4,7 @@ import { Html, Line } from '@react-three/drei'
 import * as THREE from 'three'
 import { Instanced } from './CityView'
 import { live } from './Traffic'
+import { personAt } from './People'
 import { geometries, materials } from './materials'
 import {
   addLot,
@@ -284,7 +285,7 @@ const applyPatches = (doc, patches) => {
   return { ...doc, places }
 }
 
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, extend, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, onPerson, extend, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -1288,8 +1289,15 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onClick={(e) => {
+        if (!navigating || e.delta > 5) return
+        // Mirar: clic sobre una persona = ser esa persona (gana la que está más cerca que el auto)
+        const pp = onPerson && personAt(e.ray, e.distance ?? Infinity)
+        if (pp) {
+          clearTimeout(driveTimer.current)
+          return onPerson(pp.p)
+        }
         // Mirar: clic sobre un auto = manejarlo
-        if (!navigating || !onDrive || !cars || e.delta > 5) return
+        if (!onDrive || !cars) return
         const c = carAt(e)
         // Espera un instante: si es un doble clic, lo resuelve onDoubleClick
         if (c) {

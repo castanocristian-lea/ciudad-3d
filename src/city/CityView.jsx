@@ -901,9 +901,9 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   const discsPaved = useMemo(() => layout.discs.filter((d) => d.pave), [layout.discs])
   return (
     <group>
-      {layout.hits.map((h) => (
+      {layout.hits.map((h, i) => (
         <mesh
-          key={h.id}
+          key={`${h.id}-${i}`}
           position={[h.x, h.y + h.h / 2, h.z]}
           rotation-y={h.ry}
           material={h.id === hoverId ? materials.placeHover : materials.catcher}

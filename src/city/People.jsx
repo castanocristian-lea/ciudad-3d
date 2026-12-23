@@ -1,0 +1,423 @@
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import * as THREE from 'three'
+import { PATH_W, SIDEWALK_H, WATER_Y } from './constants'
+import { heightAt } from './model'
+import { placeFrame } from './layout'
+import { mulberry32 } from './random'
+import { live } from './Traffic'
+
+// ---------- Gente caminando ----------
+// Red para caminar: veredas (a los dos lados de cada calle), puentes (peatonales por el medio), senderos y plazas.
+// crowd.people = la gente (posición actual); crowd.me = la persona que maneja el usuario (si tiene una elegida).
+export const crowd = { people: [], me: null, hidden: null }
+
+const SW = 3 // ancho de vereda transitable
+
+function offsetLine(pts, off, dy) {
+  const out = []
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)]
+    const b = pts[Math.min(pts.length - 1, i + 1)]
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    const l = Math.hypot(dx, dz) || 1
+    out.push({ x: pts[i].x - (dz / l) * off, y: (pts[i].y ?? 0) + dy, z: pts[i].z + (dx / l) * off })
+  }
+  return out
+}
+
+export function buildWalkNet(doc, layout) {
+  const lines = [] // recorridos de la gente: { pts:[{x,y,z}], kind }
+  const bands = [] // dónde se puede pisar: { a, b, half, kind }
+  const areas = [] // plazas: { x, z, w, d, ry, y }
+  const terr = doc.terrain
+  const gy = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terr, x, z))
+  for (const r of layout.roads || []) {
+    if (r.rail || r.pts.length < 2) continue
+    const half = r.half || 6
+    for (let i = 0; i < r.pts.length - 1; i++) bands.push({ a: r.pts[i], b: r.pts[i + 1], half, sw: r.bridge ? 0.3 : SW, bridge: r.bridge })
+    if (r.kind === 'autopista' || r.kind === 'autovia') continue
+    if (r.kind === 'peatonal') lines.push({ pts: r.pts.map((p) => ({ x: p.x, y: p.y + 0.05, z: p.z })), kind: 'puente' })
+    else if (r.bridge) for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half - 1), 0.05), kind: 'puente' })
+    else for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
+  }
+  for (const q of Object.values(doc.places || {})) {
+    if (q.type === 'sendero') {
+      let pts = q.pts?.length > 1 ? q.pts : null
+      if (!pts) {
+        const T = placeFrame(q)
+        pts = [T.W(0, -(q.d || 2) / 2), T.W(0, (q.d || 2) / 2)]
+      }
+      // Cada ~4 m un punto, apoyado en el terreno
+      const dense = []
+      for (let i = 0; i < pts.length - 1; i++) {
+        const A = pts[i]
+        const B = pts[i + 1]
+        const n = Math.max(1, Math.ceil(Math.hypot(B.x - A.x, B.z - A.z) / 4))
+        for (let k = 0; k < n; k++) {
+          const x = A.x + ((B.x - A.x) * k) / n
+          const z = A.z + ((B.z - A.z) * k) / n
+          dense.push({ x, z, y: gy(x, z) + 0.08 })
+        }
+      }
+      const E = pts[pts.length - 1]
+      dense.push({ x: E.x, z: E.z, y: gy(E.x, E.z) + 0.08 })
+      const hw = (PATH_W[q.variant || 'austro'] || 3) / 2
+      lines.push({ pts: dense, kind: 'sendero' })
+      for (let i = 0; i < dense.length - 1; i++) bands.push({ a: dense[i], b: dense[i + 1], half: hw, sw: 0.2, path: true })
+    } else if (q.type === 'parque' && q.w && q.d) {
+      const paved = q.variant === 'praga' || q.variant === 'pragaAmueblada'
+      areas.push({ x: q.x, z: q.z, w: q.w, d: q.d, ry: q.ry || 0, y: paved ? (q.y || 0) + 0.3 : null })
+    }
+  }
+  return { lines, bands, areas, gy }
+}
+
+// Dónde puede pisar una persona en (x,z): devuelve la altura del piso o null
+export function walkAt(net, x, z) {
+  if (!net) return null
+  let best = null
+  for (const s of net.bands) {
+    const dx = s.b.x - s.a.x
+    const dz = s.b.z - s.a.z
+    const l2 = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((x - s.a.x) * dx + (z - s.a.z) * dz) / l2))
+    const d = Math.hypot(x - (s.a.x + dx * t), z - (s.a.z + dz * t))
+    if (d > s.half + s.sw - 0.3) continue
+    const y = s.a.y + (s.b.y - s.a.y) * t + (!s.path && !s.bridge && d > s.half ? SIDEWALK_H : 0)
+    // Si hay varias (puente sobre una calle), la más alta cercana: se queda en el puente
+    if (!best || y > best.y) best = { y }
+  }
+  for (const a of net.areas) {
+    const dx = x - a.x
+    const dz = z - a.z
+    const c = Math.cos(a.ry)
+    const s = Math.sin(a.ry)
+    if (Math.abs(dx * c - dz * s) < a.w / 2 - 0.3 && Math.abs(dx * s + dz * c) < a.d / 2 - 0.3) {
+      const y = a.y ?? net.gy(x, z) + 0.05
+      if (!best || y > best.y) best = { y }
+    }
+  }
+  return best ? best.y : null
+}
+
+const COATS = ['#2b2f3a', '#3b5a7a', '#8a4b6b', '#5e3a24', '#6b1420', '#2f4f3a', '#c9a24a', '#e8e2d6', '#1c1c1c', '#7a5a8a', '#b03a2e', '#4a6a8a']
+const PANTS = ['#1f2a33', '#2b2f3a', '#3a3a3a', '#5a4a3a', '#1c1c1c', '#2f3b55']
+const SKIN = ['#f1c9a5', '#e0b48f', '#c68a5e', '#8d5a3b', '#f6d5b8']
+
+// La persona más cercana al rayo del mouse (tolerante: caminan y son chicas). Devuelve { p, t } o null
+export function personAt(ray, maxT = Infinity) {
+  const o = ray.origin
+  const dv = ray.direction
+  let best = null
+  for (const p of crowd.people) {
+    if (p === crowd.hidden) continue
+    const vx = p.x - o.x
+    const vy = p.y + 1 - o.y
+    const vz = p.z - o.z
+    const t = vx * dv.x + vy * dv.y + vz * dv.z
+    if (t < 0 || t > maxT + 3) continue
+    const d = Math.hypot(vx - dv.x * t, vy - dv.y * t, vz - dv.z * t)
+    if (d < Math.max(1.6, t * 0.025) && (!best || t < best.t)) best = { p, t }
+  }
+  return best
+}
+
+// Punto de una línea a una distancia s desde el principio
+function along(line, s) {
+  const P = line.pts
+  let acc = 0
+  for (let i = 0; i < P.length - 1; i++) {
+    const l = line.seg[i]
+    if (acc + l >= s || i === P.length - 2) {
+      const t = l ? Math.max(0, Math.min(1, (s - acc) / l)) : 0
+      const A = P[i]
+      const B = P[i + 1]
+      return { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t, ry: Math.atan2(B.x - A.x, B.z - A.z) }
+    }
+    acc += l
+  }
+  return { ...P[0], ry: 0 }
+}
+
+// Punto más cercano de una línea: { s, d }
+function project(line, x, z) {
+  let best = { s: 0, d: Infinity }
+  let acc = 0
+  const P = line.pts
+  for (let i = 0; i < P.length - 1; i++) {
+    const A = P[i]
+    const B = P[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const l2 = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / l2))
+    const d = Math.hypot(x - (A.x + dx * t), z - (A.z + dz * t))
+    if (d < best.d) best = { s: acc + t * line.seg[i], d }
+    acc += line.seg[i]
+  }
+  return best
+}
+
+export function People({ net, enabled, onSelect, look }) {
+  const body = useRef()
+  const head = useRef()
+  const legs = useRef()
+  const pick = useRef()
+  const me = useRef()
+  const dummy = useMemo(() => new THREE.Object3D(), [])
+  const geos = useMemo(() => ({ body: new THREE.CapsuleGeometry(0.2, 0.55, 3, 8), head: new THREE.SphereGeometry(0.12, 10, 8), leg: new THREE.BoxGeometry(0.13, 0.82, 0.14), pick: new THREE.CylinderGeometry(0.75, 0.75, 2.4, 8) }), [])
+  const mat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.85 }), [])
+  const pickMat = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), [])
+
+  // Líneas con largos y la gente repartida (una cada ~16 m de vereda, ~10 m de sendero; plazas según superficie)
+  const sim = useMemo(() => {
+    if (!net) return null
+    const rnd = mulberry32(7)
+    const lines = net.lines
+      .map((l) => {
+        const seg = []
+        let len = 0
+        for (let i = 0; i < l.pts.length - 1; i++) {
+          const d = Math.hypot(l.pts[i + 1].x - l.pts[i].x, l.pts[i + 1].z - l.pts[i].z)
+          seg.push(d)
+          len += d
+        }
+        return { ...l, seg, len }
+      })
+      .filter((l) => l.len > 2)
+    const people = []
+    const MAX = 260
+    for (let li = 0; li < lines.length; li++) {
+      const l = lines[li]
+      const n = Math.floor(l.len / (l.kind === 'vereda' ? 16 : 10) + rnd())
+      for (let k = 0; k < n && people.length < MAX; k++) people.push({ mode: 'line', li, s: rnd() * l.len, dir: rnd() < 0.5 ? 1 : -1, v: 1.1 + rnd() * 0.6, ph: rnd() * 6 })
+    }
+    for (let ai = 0; ai < net.areas.length; ai++) {
+      const a = net.areas[ai]
+      const n = Math.min(40, Math.floor((a.w * a.d) / 400))
+      for (let k = 0; k < n && people.length < MAX + 80; k++) people.push({ mode: 'area', ai, lx: (rnd() - 0.5) * a.w * 0.9, lz: (rnd() - 0.5) * a.d * 0.9, tx: 0, tz: 0, v: 0.9 + rnd() * 0.5, ph: rnd() * 6, wait: rnd() * 4 })
+    }
+    for (const p of people) {
+      p.coat = COATS[Math.floor(rnd() * COATS.length)]
+      p.pants = PANTS[Math.floor(rnd() * PANTS.length)]
+      p.skin = SKIN[Math.floor(rnd() * SKIN.length)]
+      p.h = 0.92 + rnd() * 0.16
+      if (p.mode === 'area') {
+        p.tx = p.lx
+        p.tz = p.lz
+      }
+      p.x = p.y = p.z = p.ry = 0
+    }
+    // Esquinas: puntas de cada línea → líneas que pasan a ≤ 3,5 m
+    for (const l of lines) l.next = [[], []]
+    for (const l of lines) {
+      for (const end of [0, 1]) {
+        const E = end ? l.pts[l.pts.length - 1] : l.pts[0]
+        for (let j = 0; j < lines.length; j++) {
+          const o = lines[j]
+          if (o === l) continue
+          const q = project(o, E.x, E.z)
+          if (q.d < 3.5) l.next[end].push({ j, s: q.s })
+        }
+      }
+    }
+    return { lines, people, rnd }
+  }, [net])
+
+  useEffect(() => {
+    crowd.people = sim ? sim.people : []
+  }, [sim])
+
+  // Colores por instancia
+  useEffect(() => {
+    if (!sim || !body.current) return
+    const c = new THREE.Color()
+    sim.people.forEach((p, i) => {
+      body.current.setColorAt(i, c.set(p.coat))
+      head.current.setColorAt(i, c.set(p.skin))
+      legs.current.setColorAt(i * 2, c.set(p.pants))
+      legs.current.setColorAt(i * 2 + 1, c.set(p.pants))
+    })
+    body.current.instanceColor.needsUpdate = true
+    head.current.instanceColor.needsUpdate = true
+    legs.current.instanceColor.needsUpdate = true
+  }, [sim])
+
+  const pose = (p, x, y, z, ry, swing, i, bm, hm, lm) => {
+    const s = p.h || 1
+    dummy.rotation.set(0, ry, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.position.set(x, y + 0.82 * s + 0.47 * s, z)
+    dummy.scale.set(s, s, s)
+    dummy.updateMatrix()
+    bm.setMatrixAt(i, dummy.matrix)
+    dummy.position.set(x, y + 1.92 * s, z)
+    dummy.updateMatrix()
+    hm.setMatrixAt(i, dummy.matrix)
+    if (bm === body.current && pick.current) {
+      dummy.position.set(x, y + 1.2, z)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      pick.current.setMatrixAt(i, dummy.matrix)
+    }
+    for (const side of [-1, 1]) {
+      dummy.position.set(x, y + 0.82 * s, z)
+      dummy.rotation.set(0, ry, 0)
+      dummy.translateX(side * 0.1 * s)
+      dummy.rotateX(side * swing)
+      dummy.translateY(-0.41 * s)
+      dummy.updateMatrix()
+      lm.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+    }
+  }
+
+  useFrame((state, dt) => {
+    if (!sim || !body.current) return
+    const k = Math.min(dt, 0.05)
+    const t = state.clock.elapsedTime
+    const { lines, people, rnd } = sim
+    const bm = body.current
+    const hm = head.current
+    const lm = legs.current
+    for (let i = 0; i < people.length; i++) {
+      const p = people[i]
+      if (crowd.hidden === p) {
+        dummy.position.set(0, -500, 0)
+        dummy.scale.set(0.001, 0.001, 0.001)
+        dummy.updateMatrix()
+        bm.setMatrixAt(i, dummy.matrix)
+        hm.setMatrixAt(i, dummy.matrix)
+        lm.setMatrixAt(i * 2, dummy.matrix)
+        lm.setMatrixAt(i * 2 + 1, dummy.matrix)
+        pick.current?.setMatrixAt(i, dummy.matrix)
+        continue
+      }
+      if (p.mode === 'line') {
+        let l = lines[p.li]
+        p.s += p.dir * p.v * k
+        if (p.s < 0 || p.s > l.len) {
+          // Fin de la línea: sigue por otra que arranca ahí (o da la vuelta)
+          const end = p.s > l.len ? 1 : 0
+          const opts = l.next[end]
+          if (opts.length && rnd() < 0.85) {
+            const o = opts[Math.floor(rnd() * opts.length)]
+            const L2 = lines[o.j]
+            p.li = o.j
+            p.s = o.s
+            p.dir = o.s < 1 ? 1 : o.s > L2.len - 1 ? -1 : rnd() < 0.5 ? 1 : -1
+            l = L2
+          } else {
+            p.dir = -p.dir
+            p.s = Math.max(0, Math.min(l.len, p.s))
+          }
+        }
+        const q = along(l, p.s)
+        p.x = q.x
+        p.y = q.y
+        p.z = q.z
+        p.ry = q.ry + (p.dir < 0 ? Math.PI : 0)
+        pose(p, q.x, q.y, q.z, p.ry, Math.sin(t * 6 * p.v + p.ph) * 0.45, i, bm, hm, lm)
+      } else {
+        const a = net.areas[p.ai]
+        let swing = 0
+        if (p.wait > 0) p.wait -= k
+        else {
+          const dx = p.tx - p.lx
+          const dz = p.tz - p.lz
+          const d = Math.hypot(dx, dz)
+          if (d < 0.3) {
+            p.tx = (rnd() - 0.5) * a.w * 0.9
+            p.tz = (rnd() - 0.5) * a.d * 0.9
+            p.wait = rnd() < 0.3 ? 2 + rnd() * 6 : 0
+          } else {
+            const st = Math.min(d, p.v * k)
+            p.lx += (dx / d) * st
+            p.lz += (dz / d) * st
+            p.lry = Math.atan2(dx, dz)
+            swing = Math.sin(t * 6 * p.v + p.ph) * 0.45
+          }
+        }
+        const c = Math.cos(a.ry)
+        const s = Math.sin(a.ry)
+        const x = a.x + p.lx * c + p.lz * s
+        const z = a.z - p.lx * s + p.lz * c
+        const y = a.y ?? net.gy(x, z) + 0.05
+        p.x = x
+        p.y = y
+        p.z = z
+        p.ry = (p.lry || 0) + a.ry
+        pose(p, x, y, z, p.ry, swing, i, bm, hm, lm)
+      }
+    }
+    bm.instanceMatrix.needsUpdate = true
+    hm.instanceMatrix.needsUpdate = true
+    lm.instanceMatrix.needsUpdate = true
+    if (pick.current) {
+      pick.current.instanceMatrix.needsUpdate = true
+      // Se mueven: la esfera para el clic se recalcula (three la calcula una sola vez)
+      pick.current.boundingSphere = null
+      pick.current.boundingBox = null
+    }
+    // La persona del usuario
+    const M = crowd.me
+    if (me.current) {
+      // Manejando, la persona va adentro del auto
+      const show = !!(M && M.show && !live.player)
+      me.current.visible = show
+      if (show) {
+        const sw = M.moving ? Math.sin(t * (M.run ? 13 : 8)) * (M.run ? 0.7 : 0.5) : 0
+        pose(M.look, M.x, M.y, M.z, M.ry, sw, 0, me.current.children[0], me.current.children[1], me.current.children[2])
+        for (const c of me.current.children) c.instanceMatrix.needsUpdate = true
+      }
+    }
+  })
+
+  // Al soltar a la persona del usuario, vuelve a la gente donde quedó (en la línea más cercana)
+  useEffect(() => {
+    crowd.release = (x, z) => {
+      const p = crowd.hidden
+      crowd.hidden = null
+      if (!p || !sim) return
+      let best = null
+      sim.lines.forEach((l, li) => {
+        const q = project(l, x, z)
+        if (!best || q.d < best.d) best = { li, s: q.s, d: q.d }
+      })
+      if (best && p.mode === 'line') {
+        p.li = best.li
+        p.s = best.s
+      }
+    }
+  }, [sim])
+
+  if (!sim) return null
+  const n = sim.people.length
+  const myLook = look
+  return (
+    <group>
+      <instancedMesh ref={body} args={[geos.body, mat, n]} castShadow frustumCulled={false} raycast={() => null} />
+      <instancedMesh
+        ref={pick}
+        args={[geos.pick, pickMat, n]}
+        frustumCulled={false}
+        onPointerOver={() => enabled && (document.body.style.cursor = 'pointer')}
+        onPointerOut={() => (document.body.style.cursor = '')}
+      />
+      <instancedMesh ref={head} args={[geos.head, mat, n]} frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={legs} args={[geos.leg, mat, n * 2]} frustumCulled={false} raycast={() => null} />
+      <group ref={me} visible={false}>
+        <instancedMesh args={[geos.body, undefined, 1]} castShadow frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.coat || '#3b5a7a'} roughness={0.8} />
+        </instancedMesh>
+        <instancedMesh args={[geos.head, undefined, 1]} frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.skin || '#e0b48f'} roughness={0.8} />
+        </instancedMesh>
+        <instancedMesh args={[geos.leg, undefined, 2]} castShadow frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.pants || '#1f2a33'} roughness={0.8} />
+        </instancedMesh>
+      </group>
+    </group>
+  )
+}

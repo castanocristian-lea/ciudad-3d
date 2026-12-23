@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { SIDEWALK_H } from './city/constants'
 import { NAV } from './Navigation'
+import { crowd, walkAt } from './city/People'
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -27,12 +28,18 @@ function nearestOnRoads(segs, x, z) {
   return best
 }
 
-export function StreetView({ active, roads, onExit }) {
+// Con persona elegida (avatar): cámara en tercera persona detrás de ella, camina por veredas, plazas, puentes y senderos.
+export function StreetView({ active, roads, onExit, net, avatar, start }) {
   const { camera, gl, controls } = useThree()
   const keys = useRef(new Set())
   const look = useRef({ yaw: 0, pitch: 0 })
   const saved = useRef(null)
   const segs = useRef([])
+  const feet = useRef(null)
+  const netRef = useRef(net)
+  netRef.current = net
+  const avRef = useRef(avatar)
+  avRef.current = avatar
 
   useEffect(() => {
     const out = []
@@ -49,10 +56,19 @@ export function StreetView({ active, roads, onExit }) {
     saved.current = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov }
     controls.enabled = false
     const t = controls.target
-    const n = nearestOnRoads(segs.current, t.x, t.z)
     const dir = new THREE.Vector3().subVectors(t, camera.position).setY(0).normalize()
-    look.current = { yaw: Math.atan2(-dir.x, -dir.z), pitch: 0 }
-    if (n) camera.position.set(n.x, n.y + EYE + (n.d > n.half ? SIDEWALK_H : 0), n.z)
+    look.current = { yaw: Math.atan2(-dir.x, -dir.z), pitch: avRef.current ? -0.15 : 0 }
+    if (start) {
+      // Arranca donde está la persona (o donde se bajó del auto), mirando hacia donde iba
+      feet.current = { x: start.x, y: start.y ?? 0, z: start.z }
+      if (start.ry != null) look.current.yaw = start.ry + Math.PI
+      const y = walkAt(netRef.current, start.x, start.z)
+      if (y != null) feet.current.y = y
+    } else {
+      const n = nearestOnRoads(segs.current, t.x, t.z)
+      feet.current = n ? { x: n.x, y: n.y + (n.d > n.half ? SIDEWALK_H : 0), z: n.z } : { x: t.x, y: t.y, z: t.z }
+    }
+    camera.position.set(feet.current.x, feet.current.y + EYE, feet.current.z)
     camera.fov = 62
     camera.near = 0.3
     camera.far = 9000
@@ -60,7 +76,9 @@ export function StreetView({ active, roads, onExit }) {
     return () => {
       const s = saved.current
       // Al salir: vista de arriba mirando donde estaba la persona
-      const here = camera.position.clone()
+      const f = feet.current
+      const here = f ? new THREE.Vector3(f.x, f.y + EYE, f.z) : camera.position.clone()
+      if (crowd.me) crowd.me.moving = false
       const fwd = new THREE.Vector3(-Math.sin(look.current.yaw), 0, -Math.cos(look.current.yaw))
       controls.target.set(here.x + fwd.x * 10, here.y - EYE, here.z + fwd.z * 10)
       camera.position.set(here.x - fwd.x * 60, here.y + 55, here.z - fwd.z * 60)
@@ -70,7 +88,7 @@ export function StreetView({ active, roads, onExit }) {
       controls.enabled = true
       controls.update()
     }
-  }, [active, controls, camera])
+  }, [active, controls, camera, start])
 
   useEffect(() => {
     if (!active) return
@@ -124,23 +142,41 @@ export function StreetView({ active, roads, onExit }) {
     if (K.has('KeyA')) mv.sub(right)
     if (K.has('ArrowLeft') || K.has('KeyQ')) look.current.yaw += 1.6 * k * Math.sqrt(NAV.speed)
     if (K.has('ArrowRight') || K.has('KeyE')) look.current.yaw -= 1.6 * k * Math.sqrt(NAV.speed)
+    const f = feet.current
+    if (!f) return
+    const run = K.has('ShiftLeft') || K.has('ShiftRight')
+    const av = avRef.current
+    const N = netRef.current
+    // Dónde se puede pisar: la red de caminar (veredas, plazas, puentes, senderos); si no hay, calles y veredas
+    const ground = (x, z) => {
+      const y = walkAt(N, x, z)
+      if (y != null) return y
+      if (N) return null
+      const n = nearestOnRoads(segs.current, x, z)
+      return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
+    }
+    const moving = mv.lengthSq() > 0
+    if (moving) {
+      mv.normalize().multiplyScalar((av ? (run ? 6 : 2.2) : run ? 16 : 5.5) * k * NAV.speed)
+      // Si el paso cae fuera (manzana, pasto, agua), se desliza por el borde
+      if (ground(f.x + mv.x, f.z + mv.z) != null) (f.x += mv.x), (f.z += mv.z)
+      else if (ground(f.x + mv.x, f.z) != null) f.x += mv.x
+      else if (ground(f.x, f.z + mv.z) != null) f.z += mv.z
+    }
+    const gy = ground(f.x, f.z)
+    if (gy != null) f.y += (gy - f.y) * Math.min(1, k * 10)
+    if (av) {
+      // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante
+      crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, look: av, show: true }
+      const back = 4.2
+      const cp = new THREE.Vector3(f.x - fwd.x * back * Math.cos(pitch), f.y + 2.1 - Math.sin(pitch) * back, f.z - fwd.z * back * Math.cos(pitch))
+      camera.position.lerp(cp, Math.min(1, k * 12))
+      if (controls) controls.target.set(f.x + fwd.x * 20, f.y, f.z + fwd.z * 20)
+      camera.lookAt(f.x + fwd.x * 2, f.y + 1.5 + Math.sin(pitch) * 2, f.z + fwd.z * 2)
+      return
+    }
+    camera.position.set(f.x, f.y + EYE, f.z)
     const p = camera.position
-    if (mv.lengthSq()) {
-      mv.normalize().multiplyScalar((K.has('ShiftLeft') || K.has('ShiftRight') ? 16 : 5.5) * k * NAV.speed)
-      // Solo calles y veredas: si el paso entra en una manzana, se desliza por el borde
-      const ok = (x, z) => {
-        const n = nearestOnRoads(segs.current, x, z)
-        return n && n.score <= 0
-      }
-      if (ok(p.x + mv.x, p.z + mv.z)) p.x += mv.x, p.z += mv.z
-      else if (ok(p.x + mv.x, p.z)) p.x += mv.x
-      else if (ok(p.x, p.z + mv.z)) p.z += mv.z
-    }
-    const n = nearestOnRoads(segs.current, p.x, p.z)
-    if (n) {
-      const gy = n.y + EYE + (n.d > n.half ? SIDEWALK_H : 0)
-      p.y += (gy - p.y) * Math.min(1, k * 8)
-    }
     // La sombra del sol sigue a quien camina
     if (controls) controls.target.set(p.x + fwd.x * 20, p.y - EYE, p.z + fwd.z * 20)
     camera.rotation.order = 'YXZ'
@@ -150,14 +186,25 @@ export function StreetView({ active, roads, onExit }) {
 }
 
 // Botón para entrar y salir del modo caminar
-export function WalkButton({ walking, onToggle }) {
+export function WalkButton({ walking, onToggle, avatar, onRelease }) {
   return (
+    <>
+    {avatar && (
+      <button
+        onClick={onRelease}
+        title="Soltar a esta persona (vuelve a caminar sola)"
+        className="pointer-events-auto absolute bottom-[14.4rem] right-[0.55rem] z-20 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-[11px] font-bold leading-none text-white shadow-lg hover:bg-rose-500"
+      >
+        ✕
+      </button>
+    )}
     <button
       onClick={onToggle}
       title={walking ? 'Volver a la vista de arriba (Esc)' : 'Caminar por las calles (o hacé zoom al máximo sobre una calle)'}
       className={`pointer-events-auto absolute bottom-[12.5rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full text-xl shadow-xl backdrop-blur ${walking ? 'bg-sky-500 text-white' : 'bg-black/60 text-white hover:bg-black/75'}`}
     >
-      🚶
+      {avatar ? <span className="block h-5 w-5 rounded-full border-2 border-white" style={{ background: avatar.coat }} /> : '🚶'}
     </button>
+    </>
   )
 }

@@ -19,6 +19,7 @@ import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
+import { People, buildWalkNet, crowd } from './city/People'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -79,6 +80,11 @@ export default function App() {
   const [fly, setFly] = useState(null)
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
+  // Persona elegida: el usuario es esa persona (camina, maneja y al bajarse sigue con ella)
+  const [avatar, setAvatar] = useState(null)
+  const [walkStart, setWalkStart] = useState(null)
+  const avatarRef = useRef(avatar)
+  avatarRef.current = avatar
   const [route, setRoute] = useState(null)
   const [noRoute, setNoRoute] = useState(false)
   // Cómo llegar: desde el auto (si se maneja), la persona o el centro de la pantalla
@@ -93,7 +99,15 @@ export default function App() {
     setRoute({ ...R, to: r.title, dest: { x: r.x, z: r.z, title: r.title } })
     if (!driving && !walking) setFly({ points: [from, r] })
   }
-  const stopDrive = useCallback(() => setDriving(null), [])
+  const stopDrive = useCallback(() => {
+    // Con una persona elegida, al bajarse del auto sigue caminando con ella al lado del auto
+    const pl = live.player
+    setDriving(null)
+    if (avatarRef.current && pl) {
+      setWalkStart({ x: pl.x, z: pl.z, n: Date.now() })
+      setWalking(true)
+    }
+  }, [])
   const [speed, setSpeedState] = useState(NAV.speed)
   const setSpeed = useCallback((v) => {
     NAV.speed = v
@@ -118,7 +132,27 @@ export default function App() {
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [setSpeed])
-  const startWalk = useCallback(() => setWalking(true), [])
+  const startWalk = useCallback(() => {
+    const m = avatarRef.current && crowd.me
+    setWalkStart(m ? { x: m.x, z: m.z, ry: m.ry, n: Date.now() } : null)
+    setWalking(true)
+  }, [])
+  const pickPerson = useCallback((p) => {
+    if (crowd.hidden && crowd.release && crowd.me) crowd.release(crowd.me.x, crowd.me.z)
+    crowd.hidden = p
+    crowd.me = { x: p.x, y: p.y, z: p.z, ry: p.ry, look: p, show: true }
+    setAvatar({ coat: p.coat, pants: p.pants, skin: p.skin, h: p.h })
+    setDriving(null)
+    setWalkStart({ x: p.x, z: p.z, ry: p.ry, n: Date.now() })
+    setWalking(true)
+  }, [])
+  const releasePerson = useCallback(() => {
+    const m = crowd.me
+    if (m && crowd.release) crowd.release(m.x, m.z)
+    crowd.me = null
+    setAvatar(null)
+    setWalking(false)
+  }, [])
   const stopWalk = useCallback(() => setWalking(false), [])
   // La ciudad abierta: { id, doc } juntos para no guardar una en el lugar de otra
   const [open, setOpen] = useState(null)
@@ -239,6 +273,7 @@ export default function App() {
   )
 
   const navigating = tool === 'mirar' || space || walking || !!driving
+  const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
@@ -286,7 +321,7 @@ export default function App() {
         <CameraFly target={fly} />
         <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
-        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} />
+        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} />
         {driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
@@ -305,6 +340,7 @@ export default function App() {
             extend={extend}
             onFly={(p) => !walking && !driving && setFly({ points: [p], zoom: 0.5 })}
             cars={layout?.cars}
+            onPerson={pickPerson}
             onDrive={(c) => {
               setWalking(false)
               setDriving(c)
@@ -314,6 +350,7 @@ export default function App() {
             {/* Agua y bosques de montaña se rehacen al terminar de pintar (no en cada paso del pincel) */}
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
+            <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
@@ -348,7 +385,7 @@ export default function App() {
           Velocidad {speed}×
         </div>
       )}
-      <WalkButton walking={walking} onToggle={() => setWalking((w) => !w)} />
+      <WalkButton walking={walking} onToggle={() => (walking ? setWalking(false) : startWalk())} avatar={avatar} onRelease={releasePerson} />
       <button
         onClick={() => {
           if (driving) return setDriving(null)
