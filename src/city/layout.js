@@ -1532,6 +1532,11 @@ function joinsFor(doc, id) {
     }
     const hwR = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : doc.road / 2)
     for (const e of deriveEdges(doc).values()) lines.push({ id: 'road', road: true, pts: sampleEdge(doc, e.a, e.b), hw: hwR(doc.streets?.[e.key] || {}) + 2 })
+    extendPaths(lines)
+    // Plazas empedradas: un sendero que entra no pone cordones ni postes encima
+    for (const [pid, q] of Object.entries(doc.places || {})) {
+      if (q.type === 'parque' && (q.variant === 'praga' || q.variant === 'pragaAmueblada')) lines.push({ id: pid, plaza: true, x: q.x, z: q.z, w: q.w, d: q.d, ry: q.ry || 0, pts: [] })
+    }
     Object.defineProperty(doc, '__joins', { value: lines, enumerable: false, configurable: true })
   }
   const all = doc.__joins
@@ -1551,14 +1556,98 @@ const segDist = (x, z, pts) => {
   return m
 }
 
+const segNearest = (x, z, pts) => {
+  let m = Infinity
+  let best = pts[0]
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+    const q = { x: A.x + dx * t, z: A.z + dz * t }
+    const d = Math.hypot(q.x - x, q.z - z)
+    if (d < m) {
+      m = d
+      best = q
+    }
+  }
+  return best
+}
+// Dentro de la franja de un sendero (sin redondear las puntas): proyección dentro del tramo y a menos de hw + m del eje
+const inStrip = (x, z, o, m) => {
+  const P = o.pts
+  for (let i = 0; i < P.length - 1; i++) {
+    const A = P[i]
+    const B = P[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const L2 = dx * dx + dz * dz || 1
+    const t = ((x - A.x) * dx + (z - A.z) * dz) / L2
+    if (t < -0.001 || t > 1.001) continue
+    if (Math.abs((x - A.x) * dz - (z - A.z) * dx) / Math.sqrt(L2) < o.hw + m) return true
+  }
+  return false
+}
+// Estira las puntas de cada sendero que toca otro: en una esquina (L o seguido) hasta el borde de afuera del otro; en una T hasta su eje.
+// Se calcula con las puntas originales de todos y se aplica junto, así los dos lados ven la misma forma.
+function extendPaths(lines) {
+  const ext = []
+  for (let a = 0; a < lines.length; a++) {
+    const o = lines[a]
+    if (o.road || o.pts.length < 2) continue
+    for (const end of [0, 1]) {
+      const P = o.pts
+      const E = end ? P[P.length - 1] : P[0]
+      const N = end ? P[P.length - 2] : P[1]
+      const l = Math.hypot(E.x - N.x, E.z - N.z) || 1
+      let e = 0
+      for (let b = 0; b < lines.length; b++) {
+        if (b === a) continue
+        const q = lines[b]
+        const dist = segDist(E.x, E.z, q.pts)
+        if (q.road) {
+          if (dist < q.hw + 3 && dist > q.hw - 1) e = Math.max(e, dist - (q.hw - 1))
+          continue
+        }
+        if (dist > q.hw + o.hw + 1.5) continue
+        const qa = q.pts[0]
+        const qb = q.pts[q.pts.length - 1]
+        const nearEnd = Math.min(Math.hypot(qa.x - E.x, qa.z - E.z), Math.hypot(qb.x - E.x, qb.z - E.z)) < q.hw + o.hw + 1.5
+        // Cuánto pasó ya la punta el eje del otro (medido a lo largo de este sendero)
+        const Q = segNearest(E.x, E.z, q.pts)
+        const past = ((E.x - Q.x) * (E.x - N.x) + (E.z - Q.z) * (E.z - N.z)) / l
+        // Esquina: hasta el borde de afuera del otro (codo en escuadra); T: hasta pasar el eje
+        e = Math.max(e, (nearEnd ? q.hw : q.hw * 0.4) - past)
+      }
+      if (e > 0.05) ext.push({ o, end, x: ((E.x - N.x) / l) * e, z: ((E.z - N.z) / l) * e })
+    }
+  }
+  for (const o of lines) if (!o.road) o.pts = o.pts.map((c) => ({ x: c.x, z: c.z }))
+  for (const { o, end, x, z } of ext) {
+    const E = end ? o.pts[o.pts.length - 1] : o.pts[0]
+    E.x += x
+    E.z += z
+  }
+}
+
 function footPath(p, L, id, terrain, joins) {
-  // inside(x,z,soloAntes): el punto cae dentro de otro sendero o de una calle → ahí se unen (sin cordones)
+  // inside(x,z,soloAntes): el punto cae sobre el piso de otro sendero (franja) o de una calle → ahí se unen (sin cordones)
   const inside = (x, z, before) => {
     if (!joins) return false
     for (let j = 0; j < joins.all.length; j++) {
       const o = joins.all[j]
       if (j === joins.idx || (before && !o.road && j > joins.idx)) continue
-      if (segDist(x, z, o.pts) < o.hw + (before ? -0.1 : 0.45)) return true
+      if (o.plaza) {
+        if (before) continue
+        const dx = x - o.x
+        const dz = z - o.z
+        const c = Math.cos(o.ry)
+        const sn = Math.sin(o.ry)
+        if (Math.abs(dx * c - dz * sn) < o.w / 2 && Math.abs(dx * sn + dz * c) < o.d / 2) return true
+        continue
+      }
+      if (o.road ? segDist(x, z, o.pts) < o.hw + (before ? -0.1 : 0.45) : inStrip(x, z, o, before ? -0.1 : -0.02)) return true
     }
     return false
   }
@@ -1571,47 +1660,8 @@ function footPath(p, L, id, terrain, joins) {
   }
   const rnd = mulberry32(p.seed || 1)
   const ground = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terrain, x, z))
-  // Puntas que tocan (o casi) otro sendero o una calle: se estiran hasta meterse en él, así se unen sin cordones ni huecos
-  const corners = []
-  if (joins && pts.length > 1) {
-    pts = pts.map((c) => ({ x: c.x, z: c.z }))
-    for (const end of [0, 1]) {
-      const E = end ? pts[pts.length - 1] : pts[0]
-      const N = end ? pts[pts.length - 2] : pts[1]
-      const l = Math.hypot(E.x - N.x, E.z - N.z) || 1
-      const ux = (E.x - N.x) / l
-      const uz = (E.z - N.z) / l
-      let ext = 0
-      for (let j = 0; j < joins.all.length; j++) {
-        if (j === joins.idx) continue
-        const o = joins.all[j]
-        const dist = segDist(E.x, E.z, o.pts)
-        if (o.road) {
-          if (dist < o.hw + 3 && dist > o.hw - 1) ext = Math.max(ext, dist - (o.hw - 1))
-        } else if (dist < o.hw + 2.5) {
-          ext = Math.max(ext, Math.min(dist + 0.2, o.hw + 2.5))
-          // Esquina: dos senderos que terminan en el mismo lugar → se rellena la cuña
-          const oa = o.pts[0]
-          const ob = o.pts[o.pts.length - 1]
-          if (j < joins.idx && Math.min(Math.hypot(oa.x - E.x, oa.z - E.z), Math.hypot(ob.x - E.x, ob.z - E.z)) < W / 2 + o.hw + 1) corners.push({ x: E.x, z: E.z })
-        }
-      }
-      if (ext > 0.05) {
-        E.x += ux * ext
-        E.z += uz * ext
-      }
-    }
-  }
-  for (const c of corners) {
-    const g = ground(c.x, c.z) - 0.02
-    for (let k = 0; k < 4; k++) {
-      const T = placeFrame({ x: c.x, z: c.z, ry: (k * Math.PI) / 8 })
-      const side = W * 0.94
-      if (v === 'austro') L.paved.push({ ...T.box(0, 0, side, side, g - 0.6, 0.68), keep: true })
-      else if (v === 'dosmil') L.boxes.push({ ...T.box(0, 0, side, side, g + 0.42, 0.08, '#8e6948'), keep: true })
-      else L.boxes.push({ ...T.box(0, 0, side, side, g - 0.6, 0.67, { medieval: '#8a7a5e', paris: '#d8ccb0', ochenta: '#b7b2a8', noventa: '#a4553f' }[v] || '#d6d3cc'), keep: true })
-    }
-  }
+  // Puntas ya estiradas en joinsFor (extendPaths): se usa esa misma forma
+  if (joins && joins.idx >= 0) pts = joins.all[joins.idx].pts
   let run = 0
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
@@ -1651,6 +1701,7 @@ function footPath(p, L, id, terrain, joins) {
         for (const sd of [-1, 1]) box(sd * (W / 2 + 0.15), 0.3, g - 0.6, 0.78, '#7d7f80')
         if (every(14)) for (const sd of [-1, 1]) {
           const q = T.W(sd * (W / 2 + 0.6), 0)
+          if (inside(q.x, q.z, false)) continue
           L.cyls.push({ x: q.x, z: q.z, y: g, r: 0.14, h: 0.9, color: '#2f3b33' })
           L.cyls.push({ x: q.x, z: q.z, y: g + 0.9, r: 0.18, h: 0.1, color: '#c9a33a' })
         }
