@@ -4511,6 +4511,11 @@ const ERA_KEYS = Object.keys(ERA)
 function applyFloors(L, mark, block) {
   const n = block.floors
   const H = block.use === 'casas' ? n * 3 + 0.4 : block.use === 'comercios' ? 1.2 + n * 3.4 : 1 + n * 3.2
+  rescaleStacks(L, mark, (hs, maxH) => (hs >= maxH * 0.6 ? H / hs : H / maxH))
+}
+
+// Estira o achica cada edificio ENTERO (base + escalones apilados + lo que tiene pegado) con el factor que diga fOf(altura, la más alta)
+function rescaleStacks(L, mark, fOf) {
   const inside = (b, o, pad) => {
     const c = Math.cos(b.ry || 0)
     const sn = Math.sin(b.ry || 0)
@@ -4548,7 +4553,7 @@ function applyFloors(L, mark, block) {
   const list = [...stacks.values()]
   for (const st of list) {
     const hs = st.top - st.base.y
-    st.f = hs >= maxH * 0.6 ? H / hs : H / maxH
+    st.f = fOf(hs, maxH)
     st.oldTop = st.top
     st.newTop = st.base.y + hs * st.f
   }
@@ -4576,6 +4581,11 @@ function applyEra(L, mark, block, rnd) {
   if (!E) return
   const era = eraBase(real)
   const [iT, iS, iH, iR] = mark
+  // Más alto que lo de la época: se achica el edificio entero (si se recorta pieza por pieza, los escalones de arriba quedan flotando)
+  if (!block.floors) {
+    const r2 = mulberry32(block.seed + 29) // aparte: así no cambian los colores ni detalles de los barrios que ya están
+    rescaleStacks(L, mark, (hs) => (hs > E.maxH ? (E.maxH * range(r2, 0.75, 1)) / hs : 1))
+  }
   // Techos: se rehacen según la época
   L.roofs.length = iR
   for (const [k, i0] of [['towers', iT], ['shops', iS], ['houses', iH]]) {
@@ -4583,7 +4593,6 @@ function applyEra(L, mark, block, rnd) {
       const it = L[k][j]
       if (it.w < 2.5 || it.d < 2.5) continue
       it.color = pick(rnd, E.colors)
-      if (it.h > E.maxH && !block.floors) it.h = E.maxH * range(rnd, 0.75, 1)
       const top = it.y + it.h
       if (real === 'medieval') {
         // Entramado de madera: vigas oscuras por piso y en las esquinas, piso de arriba saliente y techo muy empinado
