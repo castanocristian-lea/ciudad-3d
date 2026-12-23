@@ -182,6 +182,21 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
 }
 
 // Textura procedural según la posición en el mundo (pasto, vereda, asfalto, tierra)
+// Pasto de verdad (colores en espacio lineal): manchones verdes, secos y oscuros, matas de cerca; mask = cuánto es pasto
+const GRASS_GLSL = (mask) => `{
+  float gm = ${mask};
+  float m1 = gNoise(gq * 0.0045);
+  float m2 = gNoise(gq * 0.021 + 5.0);
+  float m3 = mix(0.5, gNoise(gq * 0.12 + 9.0), GF(0.12));
+  vec3 gc = mix(vec3(0.062, 0.13, 0.028), vec3(0.11, 0.19, 0.045), m1);
+  gc = mix(gc, vec3(0.2, 0.19, 0.08), smoothstep(0.58, 0.85, m2) * 0.55);
+  gc = mix(gc, vec3(0.045, 0.095, 0.024), smoothstep(0.62, 0.9, 1.0 - m2) * 0.45);
+  gc *= 0.86 + m3 * 0.28;
+  float bl = gNoise(gq * 3.2) * 0.5 + gNoise(gq * 8.5 + 2.0) * 0.5;
+  gc *= mix(1.0, 0.78 + bl * 0.44, GF(8.5));
+  float gk = clamp(dot(diffuseColor.rgb, vec3(0.3333)) / 0.18, 0.6, 1.35);
+  diffuseColor.rgb = mix(diffuseColor.rgb, gc * gk, gm);
+}`
 function withGround(mat, kind) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCut = cutUniforms.uCut
@@ -205,7 +220,7 @@ function withGround(mat, kind) {
         varying vec3 vGPos;
         varying vec3 vGNrm;
         ${CUT_GLSL}
-        float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float gHash(vec2 p){ p = mod(p, 1021.0); return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(gHash(i), gHash(i+vec2(1,0)), f.x), mix(gHash(i+vec2(0,1)), gHash(i+vec2(1,1)), f.x), f.y); }`,
       )
@@ -220,7 +235,8 @@ function withGround(mat, kind) {
         ${
           kind === 'grass'
             ? `float gn = gNoise(gq * 0.08) * 0.6 + mix(0.5, gNoise(gq * 0.5), GF(0.5)) * 0.3 + mix(0.5, gNoise(gq * 3.0), GF(3.0)) * 0.1;
-               diffuseColor.rgb *= 0.72 + gn * 0.5;
+               ${GRASS_GLSL('0.85')}
+               diffuseColor.rgb *= 0.85 + gn * 0.3;
                diffuseColor.rgb *= 0.99 + clamp(sin(dot(gq, vec2(0.7071, 0.7071)) * 1.047) / max(0.05, gPx * 1.047), -1.0, 1.0) * 0.03;
                diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.08, 0.78), smoothstep(0.62, 0.8, gNoise(gq * 0.03)) * 0.5);`
             : kind === 'tiles'
@@ -278,6 +294,7 @@ function withGround(mat, kind) {
                    diffuseColor.rgb *= 1.0 - smoothstep(0.78, 0.9, gNoise(gq * 0.9 + 5.0)) * 0.12 * GF(1.5);`
                 : `float tn2 = gNoise(gq * 0.02) * 0.5 + mix(0.5, gNoise(gq * 0.15), GF(0.15)) * 0.35 + mix(0.5, gNoise(gq * 1.2), GF(1.2)) * 0.15;
                    diffuseColor.rgb *= 0.84 + tn2 * 0.32;
+                   ${GRASS_GLSL('smoothstep(0.012, 0.05, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 0.9')}
                    // Detalle por píxel: roca con estratos en lo empinado, nieve con borde irregular, arena con ondas
                    vec3 gN = normalize(vGNrm);
                    float gSl = 1.0 - abs(gN.y);
@@ -378,6 +395,122 @@ const frondTex = canvasTex(256, (g, S) => {
     }
   }
 })
+
+// ---------- Superficies con detalle (cajas, cilindros y techos) ----------
+// Piedra con sillares (si el color es piedra/revoque y la pieza es grande), variación de tono, suciedad al pie
+// de las paredes y chorreaduras; techos con tejas/pizarra en hiladas. Todo se apaga de lejos (sin chispeo).
+function surfaceMat(mat, kind) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSWP;\nvarying vec3 vSSize;\nvarying float vSLY;\nvarying vec3 vSNrm;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 sp = vec4(transformed, 1.0);
+        vSSize = vec3(1.0);
+        vec3 sn0 = objectNormal;
+        #ifdef USE_INSTANCING
+          sp = instanceMatrix * sp;
+          sn0 = mat3(instanceMatrix) * sn0;
+          vSSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+        #endif
+        vSWP = (modelMatrix * sp).xyz;
+        vSNrm = normalize(mat3(modelMatrix) * sn0);
+        vSLY = position.y;`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSWP;
+        varying vec3 vSSize;
+        varying float vSLY;
+        varying vec3 vSNrm;
+        float sHash(vec2 p){ p = mod(p, 1021.0); return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float sNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(sHash(i), sHash(i+vec2(1,0)), f.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), f.x), f.y); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 sN = normalize(vSNrm);
+        float sPx = length(fwidth(vSWP));
+        #define SF(f) (1.0 - smoothstep(0.2, 0.5, sPx * (f)))
+        vec3 sC = sqrt(max(diffuseColor.rgb, vec3(0.0)));
+        float sMx = max(sC.r, max(sC.g, sC.b));
+        float sMn = min(sC.r, min(sC.g, sC.b));
+        float sSat = (sMx - sMn) / max(sMx, 1e-3);
+        float sLum = dot(sC, vec3(0.299, 0.587, 0.114));
+        float sVert = 1.0 - abs(sN.y);
+        vec2 sT = normalize(vec2(-sN.z, sN.x) + 1e-5);
+        float sAlong = dot(vSWP.xz, sT);
+        // Tono que varía de a poco (nada es de un color parejo en la vida real)
+        float sN1 = sNoise(vSWP.xz * 0.09 + vSWP.y * 0.06) * 0.7 + sNoise(vSWP.xz * 0.6 + vSWP.y * 0.5) * 0.3;
+        diffuseColor.rgb *= 0.92 + sN1 * 0.16;
+        ${
+          kind === 'roof'
+            ? `// Tejas / pizarra en hiladas a lo largo de la pendiente
+               float sFlat = smoothstep(0.93, 0.98, abs(sN.y));
+               float rowC = vSWP.y / (0.3 * max(0.2, length(sN.xz)));
+               float rr = floor(rowC);
+               float rf = fract(rowC);
+               float tx = sAlong / 0.27 + mod(rr, 2.0) * 0.5;
+               float ti = floor(tx);
+               float tf = fract(tx);
+               vec2 tfw = fwidth(vec2(tx, rowC));
+               float tFar = max(smoothstep(0.18, 0.45, max(tfw.x, tfw.y)), sFlat);
+               float shade = 0.74 + 0.3 * smoothstep(0.0, 0.3, rf) - 0.06 * rf;
+               float clay = smoothstep(0.18, 0.3, sSat) * step(sC.g, sC.r);
+               float barrel = mix(1.0, 0.86 + 0.18 * sin(tf * 3.14159), clay);
+               float tv = 0.85 + sHash(vec2(ti, rr)) * 0.28;
+               float vj = mix(1.0, smoothstep(0.0, 0.07 + tfw.x, tf) * smoothstep(0.0, 0.07 + tfw.x, 1.0 - tf) * 0.3 + 0.7, 1.0 - clay * 0.6);
+               vec3 tile = diffuseColor.rgb * shade * tv * barrel * vj;
+               diffuseColor.rgb = mix(tile, diffuseColor.rgb * 0.93, tFar);
+               // Manchas de musgo/hollín y cobre con pátina despareja
+               float moss = smoothstep(0.62, 0.85, sNoise(vSWP.xz * 0.07 + 4.0));
+               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.82, 0.7), moss * 0.45);
+               float cu = step(sC.r, sC.g) * smoothstep(0.12, 0.25, sSat);
+               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mix(vec3(0.82, 0.9, 0.86), vec3(1.12, 1.08, 1.0), sNoise(vSWP.xz * 0.25 + vSWP.y)), cu * 0.6);`
+            : `// Sillares en lo que es piedra o revoque claro (piezas grandes: muros, torres, puentes)
+               float big = step(0.3, min(vSSize.x, vSSize.z)) * step(1.6, max(vSSize.x, max(vSSize.y, vSSize.z)));
+               float stoneM = big * (1.0 - smoothstep(0.3, 0.45, sSat)) * smoothstep(0.12, 0.26, sLum);
+               vec2 mq = abs(sN.y) > 0.6 ? vSWP.xz / vec2(1.2, 0.9) : vec2(sAlong / 0.95, vSWP.y / 0.44);
+               float mr = floor(mq.y);
+               mq.x += mod(mr, 2.0) * 0.5 + sHash(vec2(mr, 3.0)) * 0.25;
+               vec2 mf = fract(mq);
+               vec2 mi = floor(mq);
+               vec2 mfw = fwidth(mq);
+               float mFar = smoothstep(0.12, 0.35, max(mfw.x, mfw.y));
+               float jx = smoothstep(0.015, 0.045 + mfw.x, mf.x) * smoothstep(0.015, 0.045 + mfw.x, 1.0 - mf.x);
+               float jy = smoothstep(0.03, 0.08 + mfw.y, mf.y) * smoothstep(0.03, 0.08 + mfw.y, 1.0 - mf.y);
+               float bh = sHash(mi);
+               float edge = (1.0 - jx * jy);
+               vec3 mas = diffuseColor.rgb * (0.8 + bh * 0.32) * mix(vec3(1.0), vec3(1.05, 1.0, 0.92), sHash(mi + 5.0)) * (1.0 - edge * 0.45);
+               // Algún sillar más oscuro (piedra de otra cantera o más sucia)
+               mas *= 1.0 - step(0.9, sHash(mi + 11.0)) * 0.18;
+               // Cara de cada sillar un poco abombada (más clara al centro)
+               mas *= 0.95 + 0.07 * sin(mf.x * 3.14159) * sin(mf.y * 3.14159);
+               diffuseColor.rgb = mix(diffuseColor.rgb, mix(mas, diffuseColor.rgb * 0.97, mFar), stoneM);
+               // Suciedad al pie de las paredes (salpicaduras, humedad) y chorreaduras verticales
+               float hb = vSLY * vSSize.y;
+               float tall = step(1.2, vSSize.y);
+               diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 1.6, hb)) * tall * sVert * 0.26;
+               float streak = sNoise(vec2(sAlong * 1.8, vSWP.y * 0.06));
+               diffuseColor.rgb *= 1.0 - sVert * step(2.5, vSSize.y) * smoothstep(0.55, 0.9, streak) * 0.14 * SF(1.8);
+               // Bordes de arriba más claros (gastados por el sol y la lluvia)
+               diffuseColor.rgb *= 1.0 + (1.0 - sVert) * 0.04;`
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (sNoise(vSWP.xz * 0.4 + vSWP.y * 0.3) - 0.5) * 0.16, 0.05, 1.0);`,
+      )
+  }
+  mat.customProgramCacheKey = () => `surface-${kind}`
+  return mat
+}
+
 export const materials = {
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
@@ -392,8 +525,8 @@ export const materials = {
   catcher: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
   eraseZone: new THREE.MeshBasicMaterial({ color: '#ff4d4d', transparent: true, opacity: 0.22, depthWrite: false }),
   placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
-  plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
-  roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
+  plain: surfaceMat(new THREE.MeshStandardMaterial({ roughness: 0.9 }), 'plain'),
+  roof: surfaceMat(new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }), 'roof'),
   cobble: withGround(new THREE.MeshStandardMaterial({ color: '#4a4744', roughness: 0.78, side: THREE.DoubleSide }), 'cobble'),
   asphalt: withGround(new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }), 'asphalt'),
   sidewalk: withGround(new THREE.MeshStandardMaterial({ color: '#bcb8b0', roughness: 0.95 }), 'tiles'),
