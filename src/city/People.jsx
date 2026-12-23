@@ -204,10 +204,11 @@ export function People({ net, enabled, onSelect, look }) {
   const body = useRef()
   const head = useRef()
   const legs = useRef()
+  const arms = useRef()
   const pick = useRef()
   const me = useRef()
   const dummy = useMemo(() => new THREE.Object3D(), [])
-  const geos = useMemo(() => ({ body: new THREE.CapsuleGeometry(0.2, 0.55, 3, 8), head: new THREE.SphereGeometry(0.12, 10, 8), leg: new THREE.BoxGeometry(0.13, 0.82, 0.14), pick: new THREE.CylinderGeometry(0.75, 0.75, 2.4, 8) }), [])
+  const geos = useMemo(() => ({ body: new THREE.CapsuleGeometry(0.2, 0.55, 3, 8), head: new THREE.SphereGeometry(0.12, 10, 8), leg: new THREE.BoxGeometry(0.13, 0.82, 0.14), arm: new THREE.CapsuleGeometry(0.05, 0.56, 2, 6), pick: new THREE.CylinderGeometry(0.75, 0.75, 2.4, 8) }), [])
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.85 }), [])
   const pickMat = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), [])
 
@@ -279,13 +280,16 @@ export function People({ net, enabled, onSelect, look }) {
       head.current.setColorAt(i, c.set(p.skin))
       legs.current.setColorAt(i * 2, c.set(p.pants))
       legs.current.setColorAt(i * 2 + 1, c.set(p.pants))
+      arms.current.setColorAt(i * 2, c.set(p.coat))
+      arms.current.setColorAt(i * 2 + 1, c.set(p.coat))
     })
+    arms.current.instanceColor.needsUpdate = true
     body.current.instanceColor.needsUpdate = true
     head.current.instanceColor.needsUpdate = true
     legs.current.instanceColor.needsUpdate = true
   }, [sim])
 
-  const pose = (p, x, y, z, ry, swing, i, bm, hm, lm) => {
+  const pose = (p, x, y, z, ry, swing, i, bm, hm, lm, am = arms.current) => {
     const s = p.h || 1
     dummy.rotation.set(0, ry, 0)
     dummy.scale.set(1, 1, 1)
@@ -310,6 +314,17 @@ export function People({ net, enabled, onSelect, look }) {
       dummy.translateY(-0.41 * s)
       dummy.updateMatrix()
       lm.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      // Brazo del mismo lado: va al revés que la pierna, colgando del hombro y un poco abierto
+      if (am) {
+        dummy.position.set(x, y + 1.6 * s, z)
+        dummy.rotation.set(0, ry, 0)
+        dummy.translateX(side * 0.25 * s)
+        dummy.rotateX(-side * swing * 0.85)
+        dummy.rotateZ(side * 0.08)
+        dummy.translateY(-0.33 * s)
+        dummy.updateMatrix()
+        am.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      }
     }
   }
 
@@ -331,6 +346,8 @@ export function People({ net, enabled, onSelect, look }) {
         hm.setMatrixAt(i, dummy.matrix)
         lm.setMatrixAt(i * 2, dummy.matrix)
         lm.setMatrixAt(i * 2 + 1, dummy.matrix)
+        arms.current.setMatrixAt(i * 2, dummy.matrix)
+        arms.current.setMatrixAt(i * 2 + 1, dummy.matrix)
         pick.current?.setMatrixAt(i, dummy.matrix)
         continue
       }
@@ -394,6 +411,7 @@ export function People({ net, enabled, onSelect, look }) {
     bm.instanceMatrix.needsUpdate = true
     hm.instanceMatrix.needsUpdate = true
     lm.instanceMatrix.needsUpdate = true
+    arms.current.instanceMatrix.needsUpdate = true
     if (pick.current) {
       pick.current.instanceMatrix.needsUpdate = true
       // Se mueven: la esfera para el clic se recalcula (three la calcula una sola vez)
@@ -407,8 +425,11 @@ export function People({ net, enabled, onSelect, look }) {
       const show = !!(M && M.show && !live.player)
       me.current.visible = show
       if (show) {
-        const sw = M.moving ? Math.sin(t * (M.run ? 13 : 8)) * (M.run ? 0.7 : 0.5) : 0
-        pose(M.look, M.x, M.y, M.z, M.ry, sw, 0, me.current.children[0], me.current.children[1], me.current.children[2])
+        // El paso se acelera con la velocidad (pace) y la zancada se abre
+        const pc = M.pace || 1
+        me.t = (me.t || 0) + (M.moving ? Math.min(0.05, dt) * (M.run ? 13 : 8) * Math.sqrt(pc) : 0)
+        const sw = M.moving ? Math.sin(me.t) * Math.min(1.0, (M.run ? 0.7 : 0.5) + (pc - 1) * 0.12) : 0
+        pose(M.look, M.x, M.y, M.z, M.ry, sw, 0, me.current.children[0], me.current.children[1], me.current.children[2], me.current.children[3])
         for (const c of me.current.children) c.instanceMatrix.needsUpdate = true
       }
     }
@@ -447,6 +468,7 @@ export function People({ net, enabled, onSelect, look }) {
       />
       <instancedMesh ref={head} args={[geos.head, mat, n]} frustumCulled={false} raycast={() => null} />
       <instancedMesh ref={legs} args={[geos.leg, mat, n * 2]} frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={arms} args={[geos.arm, mat, n * 2]} castShadow frustumCulled={false} raycast={() => null} />
       <group ref={me} visible={false}>
         <instancedMesh args={[geos.body, undefined, 1]} castShadow frustumCulled={false} raycast={() => null}>
           <meshStandardMaterial color={myLook?.coat || '#3b5a7a'} roughness={0.8} />
@@ -456,6 +478,9 @@ export function People({ net, enabled, onSelect, look }) {
         </instancedMesh>
         <instancedMesh args={[geos.leg, undefined, 2]} castShadow frustumCulled={false} raycast={() => null}>
           <meshStandardMaterial color={myLook?.pants || '#1f2a33'} roughness={0.8} />
+        </instancedMesh>
+        <instancedMesh args={[geos.arm, undefined, 2]} castShadow frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.coat || '#3b5a7a'} roughness={0.8} />
         </instancedMesh>
       </group>
     </group>

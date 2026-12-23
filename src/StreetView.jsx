@@ -36,6 +36,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
   const saved = useRef(null)
   const segs = useRef([])
   const feet = useRef(null)
+  const walkT = useRef(0)
   const netRef = useRef(net)
   netRef.current = net
   const avRef = useRef(avatar)
@@ -154,8 +155,11 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
     }
     const moving = mv.lengthSq() > 0
+    // Cuanto más tiempo seguido camina, más rápido va (hasta 4 veces en ~8 s); al parar vuelve al paso normal
+    walkT.current = moving ? Math.min(8, walkT.current + k) : Math.max(0, walkT.current - k * 6)
+    const pace = 1 + (walkT.current / 8) ** 1.5 * 3
     if (moving) {
-      mv.normalize().multiplyScalar((av ? (run ? 6 : 2.2) : run ? 16 : 5.5) * k * NAV.speed)
+      mv.normalize().multiplyScalar((av ? (run ? 6 : 2.2) : run ? 16 : 5.5) * pace * k * NAV.speed)
       // Si el paso cae fuera (manzana, pasto, agua), se desliza por el borde
       if (ground(f.x + mv.x, f.z + mv.z) != null) (f.x += mv.x), (f.z += mv.z)
       else if (ground(f.x + mv.x, f.z) != null) f.x += mv.x
@@ -165,7 +169,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
     if (gy != null) f.y += (gy - f.y) * Math.min(1, k * 10)
     if (av) {
       // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante
-      crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, look: av, show: true }
+      crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, pace, look: av, show: true }
       const back = 4.2
       const cp = new THREE.Vector3(f.x - fwd.x * back * Math.cos(pitch), f.y + 2.1 - Math.sin(pitch) * back, f.z - fwd.z * back * Math.cos(pitch))
       camera.position.lerp(cp, Math.min(1, k * 12))
