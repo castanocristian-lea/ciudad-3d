@@ -31,7 +31,7 @@ import {
   setLane,
   setPave,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_W, PATH_W, lotSize, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, lotSize, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -451,28 +451,62 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
       // Lejos de una calle: queda donde se hace clic; junto a una muralla se alinea con ella (le abre paso)
       if (!best || bd > d.road * 1.5) {
+        // Entre dos torres sueltas cercanas: el portón va justo en el medio y se estira hasta tocarlas
+        if (toolDef.place === 'puerta') {
+          const towers = Object.values(d.places || {}).filter((q) => q.type === 'torre' && Math.hypot(q.x - pt.x, q.z - pt.z) < 60)
+          let pair = null
+          for (let i = 0; i < towers.length; i++)
+            for (let j = i + 1; j < towers.length; j++) {
+              const A = towers[i]
+              const B = towers[j]
+              const gap = Math.hypot(B.x - A.x, B.z - A.z)
+              const m = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }
+              const dm = Math.hypot(m.x - pt.x, m.z - pt.z)
+              if (gap > 6 && gap < 90 && dm < Math.max(8, gap / 2) && (!pair || dm < pair.dm)) pair = { A, B, gap, m, dm }
+            }
+          if (pair) {
+            const sa = placeSize('torre', pair.A.variant)
+            const sb = placeSize('torre', pair.B.variant)
+            const gw = Math.max(3, pair.gap - (Math.min(sa.w, sa.d) + Math.min(sb.w, sb.d)) / 2 + 1)
+            return { x: pair.m.x, z: pair.m.z, y: Math.max(pair.A.y, pair.B.y), ry: Math.atan2(pair.B.x - pair.A.x, pair.B.z - pair.A.z), w: size.w, d: gw, h: size.h, flank: true }
+          }
+        }
+        // Junto a una muralla, reja o baranda: se mete en ella (y si tiene torres, entre dos torres)
         let wall = null
         let wd = 10
         for (const q of Object.values(d.places || {})) {
-          if (q.type !== 'muralla') continue
-          const c = Math.cos(q.ry)
-          const s = Math.sin(q.ry)
-          const pts = q.pts?.length > 1 ? q.pts : [{ x: q.x - (s * q.d) / 2, z: q.z - (c * q.d) / 2 }, { x: q.x + (s * q.d) / 2, z: q.z + (c * q.d) / 2 }]
+          if (q.type !== 'muralla' && q.type !== 'baranda') continue
+          const pts = linePts(q)
+          const TW = q.type === 'muralla' ? WALL_TOWER[q.variant || 'medieval'] || 0 : 0
+          let run = 0
           for (let i = 0; i < pts.length - 1; i++) {
             const A = pts[i]
             const B = pts[i + 1]
             const dx = B.x - A.x
             const dz = B.z - A.z
             const l2 = dx * dx + dz * dz || 1
+            const len = Math.sqrt(l2)
             const t = Math.max(0, Math.min(1, ((pt.x - A.x) * dx + (pt.z - A.z) * dz) / l2))
             const dd = Math.hypot(pt.x - (A.x + dx * t), pt.z - (A.z + dz * t))
             if (dd < wd) {
               wd = dd
               wall = { x: A.x + dx * t, z: A.z + dz * t, ry: Math.atan2(dx, dz) }
+              // Torres de la muralla cada TW metros desde su punta: si entra entre dos, va al medio
+              if (TW && size.d <= TW + 4) {
+                const at = run + t * len
+                const k = Math.floor(at / TW)
+                const mid = (k + 0.5) * TW - run
+                if (mid > 0 && mid < len) {
+                  wall.x = A.x + (dx / len) * mid
+                  wall.z = A.z + (dz / len) * mid
+                  wall.between = TW
+                }
+              }
             }
+            run += len
           }
         }
-        if (wall) return { x: wall.x, z: wall.z, ry: wall.ry, w: size.w, d: size.d, h: size.h }
+        if (wall) return { x: wall.x, z: wall.z, ry: wall.ry, w: size.w, d: wall.between && size.d > 12 ? wall.between : size.d, h: size.h }
         return { x: pt.x, z: pt.z, ry: best ? Math.atan2(-best.dz, best.dx) : 0, w: size.w, d: size.d, h: size.h }
       }
       if (best) {

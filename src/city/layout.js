@@ -2,7 +2,7 @@
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, WALL_W, WATER_Y, eraBase } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -229,7 +229,12 @@ export function buildLayout(doc) {
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
-    else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, places.filter(([, q]) => q.type === 'puerta').map(([, q]) => ({ x: q.x, z: q.z, ry: q.ry, ...sizeOf(q) })))
+    else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, gateRects(places))
+    else if (p.type === 'baranda') {
+      GATE_RECTS = gateRects(places)
+      ROADWORKS.baranda(rnd, p, L, id)
+      GATE_RECTS = []
+    }
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
     else if (p.type === 'castillo') castle(rnd, p, L, id)
@@ -1622,6 +1627,11 @@ function cylCone(L, x, z, y, r, h, color, n = 8) {
 }
 
 // Línea de 2 puntos (o la curva de la calle en p.pts), cortada en tramos de ≤6 m que apoyan en el terreno
+let GATE_RECTS = []
+function gateRects(places) {
+  return places.filter(([, q]) => q.type === 'puerta').map(([, q]) => ({ x: q.x, z: q.z, ry: q.ry, ...sizeOf(q) }))
+}
+
 function cityWall(p, L, id, terrain, gates = []) {
   const v = p.variant || 'medieval'
   let pts = p.pts?.length > 1 ? p.pts : null
@@ -1630,7 +1640,7 @@ function cityWall(p, L, id, terrain, gates = []) {
     pts = [T.W(0, -(p.d || 2) / 2), T.W(0, (p.d || 2) / 2)]
   }
   const ground = (x, z) => Math.max(WATER_Y + 0.2, heightAt(terrain, x, z))
-  const TOWER = { medieval: 34, austro: 55, paris: 9, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }[v] || 0
+  const TOWER = WALL_TOWER[v] || 0
   let run = 0
   let nextPost = 0
   const posts = []
@@ -1670,7 +1680,8 @@ function cityWall(p, L, id, terrain, gates = []) {
     if (!posts.length || Math.hypot(posts[posts.length - 1].x - end.x, posts[posts.length - 1].z - end.z) > TOWER * 0.35) posts.push(end)
     else posts[posts.length - 1] = end
   }
-  for (const q of posts) wallPost(L, v, q, ground(q.x, q.z))
+  // Las torres/pilares que caen en un portón los reemplaza el portón (que trae los suyos)
+  for (const q of posts) if (!gates.some((G) => inRect({ ...G, w: G.w + 8, d: G.d + 3 }, q.x, q.z))) wallPost(L, v, q, ground(q.x, q.z))
 }
 
 function wallPiece(L, T, v, y0, top, len) {
@@ -1984,6 +1995,389 @@ function castle(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, 150, 124, 50)
 }
 
+// ---------- Portones (principal y secundario por época) ----------
+// Marco local: x = cruza la muralla (por donde se pasa), z = a lo largo de la muralla. p.d = ancho del portón; p.flank = entre dos torres sueltas (no pone las suyas)
+function gateKit(p, L) {
+  const T = placeFrame(p)
+  const y = p.y
+  const B = (lx, lz, w, d, by, h, color, ry = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, by, h, color), ry: p.ry + ry, keep: true })
+  const C = (lx, lz, by, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y: by, r, h, color })
+  const cone = (lx, lz, by, r, h, color, n) => {
+    const q = T.W(lx, lz)
+    cylCone(L, q.x, q.z, by, r, h, color, n)
+  }
+  // Arco (redondo u ojival) entre z0 y z1, a la altura by, con espesor de muro "depth" en x
+  const arch = (lx, span, by, rise, depth, color, pointed = false, thick = 0.7) => {
+    const n = 10
+    for (let k = 0; k < n; k++) {
+      const zm = -span / 2 + (span * (k + 0.5)) / n
+      const u = Math.abs(zm) / (span / 2)
+      const hh = pointed ? rise * (1 - u) ** 0.75 : rise * Math.sqrt(Math.max(0, 1 - u * u))
+      B(lx, zm, depth, span / n + 0.02, by + hh, thick + (rise - hh), color)
+    }
+  }
+  const merlons = (lx, lz, len, by, color, alongX = false, step = 1.6) => {
+    const n = Math.max(1, Math.floor(len / step))
+    for (let k = 0; k < n; k++) {
+      const o = -len / 2 + (k + 0.5) * (len / n)
+      if (alongX) B(lx + o, lz, (len / n) * 0.55, 0.7, by, 1.1, color)
+      else B(lx, lz + o, 0.7, (len / n) * 0.55, by, 1.1, color)
+    }
+  }
+  const ringMerlons = (lx, lz, r, by, color) => {
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2
+      B(lx + Math.cos(a) * r, lz + Math.sin(a) * r, 0.9, 0.9, by, 1.1, color, -a)
+    }
+  }
+  const flag = (lx, lz, by, color) => {
+    C(lx, lz, by, 0.07, 4, '#2b2b2b')
+    B(lx, lz + 0.9, 0.05, 1.7, by + 2.8, 1.1, color)
+  }
+  return { T, y, B, C, cone, arch, merlons, ringMerlons, flag }
+}
+
+const GATES = {
+  // Gran portal fortificado: dos torrones redondos con matacanes y techos cónicos, casa de guardia con rastrillo,
+  // galería de matacanes, escudo y estandartes; foso con puente levadizo y barbacana adelante
+  medievalPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B, C } = K
+    const ST = '#958f83'
+    const ST2 = '#857f73'
+    const SL = '#3e4a55'
+    const D = Math.max(22, p.d || 30)
+    const tz = D / 2 - 5
+    const R = 5.4
+    // Torrones
+    if (!p.flank)
+      for (const s of [-1, 1]) {
+        C(0, s * tz, y - 1, R + 0.6, 3, ST2) // zarpa
+        C(0, s * tz, y + 2, R, 22, ST)
+        for (let k = 0; k < 4; k++) C(0, s * tz, y + 5 + k * 4.5, R + 0.08, 0.25, ST2)
+        C(0, s * tz, y + 23.5, R + 0.9, 1.6, ST2) // matacanes
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2
+          B(Math.cos(a) * (R + 0.5), s * tz + Math.sin(a) * (R + 0.5), 0.5, 0.5, y + 22.3, 1.2, ST2, -a)
+        }
+        C(0, s * tz, y + 25.1, R + 0.9, 1.4, ST)
+        K.ringMerlons(0, s * tz, R + 0.5, y + 26.5, ST)
+        C(0, s * tz, y + 26.5, R - 0.4, 3, ST) // cuerpo alto
+        K.cone(0, s * tz, y + 29.5, R + 0.3, 12, SL, 14)
+        C(0, s * tz, y + 41.3, 0.3, 0.6, GOLD)
+        K.flag(0, s * tz, y + 41.8, s > 0 ? '#9e1b1b' : '#1d3f8f')
+        // Saeteras
+        for (const by of [6, 12, 18]) for (const a of [0.35, -0.35]) B(Math.cos(a) * R, s * tz + Math.sin(a) * R * 0.9, 0.3, 0.25, y + by, 1.6, '#221f1c', -a)
+      }
+    // Casa de guardia: dos machones + bloque sobre el pasaje (abierto), arco ojival a ambos lados
+    const PS = 6
+    const inner = p.flank ? D : D - 2 * (tz + R - 1)
+    const gw = Math.max(PS + 4, D - 2 * tz)
+    const pier = (gw - PS) / 2
+    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 9, pier + 0.1, y - 0.5, 20.5, ST)
+    B(0, 0, 9, PS, y + 9, 11, ST)
+    for (const lx of [-4.55, 4.55]) K.arch(lx, PS, y + 6, 3.2, 0.4, ST2, true, 0.6)
+    B(0, 0, 8.6, PS - 0.1, y + 0.02, 0.1, '#5a554c')
+    // Rastrillo (medio subido) en el frente
+    for (let k = 0; k <= 7; k++) B(4.1, -PS / 2 + 0.3 + k * ((PS - 0.6) / 7), 0.14, 0.14, y + 3.6, 5.4, '#2a2826')
+    for (let k = 0; k < 4; k++) B(4.1, 0, 0.12, PS - 0.4, y + 4 + k * 1.4, 0.12, '#2a2826')
+    for (let k = 0; k <= 7; k++) B(4.1, -PS / 2 + 0.3 + k * ((PS - 0.6) / 7), 0.2, 0.2, y + 3.2, 0.4, '#3a3734')
+    // Galería de matacanes al frente y almenas arriba
+    B(5.2, 0, 1.6, gw - 0.4, y + 16.5, 2.4, ST2)
+    for (let k = 0; k < Math.floor(gw / 1.4); k++) B(4.8, -gw / 2 + 0.7 + k * 1.4, 0.8, 0.4, y + 15.4, 1.1, ST2)
+    K.merlons(5.7, 0, gw - 0.6, y + 18.9, ST)
+    K.merlons(-4.3, 0, gw, y + 20, ST)
+    B(0, 0, 9, gw, y + 20, 0.4, ST2)
+    // Tejado a dos aguas sobre la casa de guardia
+    for (let k = 0; k < 6; k++) B(0, 0, 7.6 - k * 1.25, gw - 2.5, y + 20.4 + k * 0.9, 0.95, SL)
+    // Escudo, estandartes y ventanas
+    B(4.6, 0, 0.25, 2.6, y + 11.5, 3.0, GOLD)
+    B(4.75, 0, 0.1, 1.8, y + 12, 2.0, '#9e1b1b')
+    B(4.8, 0, 0.06, 0.4, y + 12.2, 1.6, GOLD)
+    for (const s of [-1, 1]) {
+      B(4.6, s * (PS / 2 + 1.1), 0.08, 1.3, y + 8.5, 6, s > 0 ? '#9e1b1b' : '#1d3f8f')
+      B(4.62, s * (PS / 2 + 1.1), 0.08, 0.3, y + 8.5, 6, GOLD)
+      K.arch(4.55, 1.2, y + 14.5, 0.6, 0.12, '#221f1c', true, 0.2)
+      B(4.55, s * 2.2, 0.12, 0.9, y + 13, 1.6, '#221f1c')
+    }
+    // Foso con agua, muros de contención y puente levadizo bajado
+    const MX0 = 6
+    const MX1 = 13
+    B((MX0 + MX1) / 2, 0, MX1 - MX0, D + 6, y - 1, 1.12, '#35627a')
+    for (const lx of [MX0, MX1]) B(lx, 0, 0.6, D + 6, y - 1, 1.45, ST2)
+    for (const s of [-1, 1]) B((MX0 + MX1) / 2, s * (D / 2 + 3), MX1 - MX0 + 0.6, 0.6, y - 1, 1.45, ST2)
+    B((MX0 + MX1) / 2, 0, MX1 - MX0 + 2, PS - 1, y + 0.3, 0.35, '#6b4a2e')
+    for (let k = 0; k < 9; k++) B(MX0 - 1 + k * 1.0, 0, 0.06, PS - 0.9, y + 0.65, 0.03, '#4f3620')
+    for (const s of [-1, 1]) {
+      // Cadenas del puente a la casa de guardia
+      for (let k = 0; k < 10; k++) B(MX1 - 0.5 - k * 0.85, s * (PS / 2 - 0.8), 0.12, 0.12, y + 0.4 + k * 1.15, 0.5, '#2a2826')
+    }
+    // Barbacana: dos torrecillas cuadradas y arco del otro lado del foso
+    const BX = MX1 + 3.5
+    for (const s of [-1, 1]) {
+      B(BX, s * 4.6, 5, 3.4, y - 0.5, 11, ST)
+      K.merlons(BX + 2.3, s * 4.6, 3.2, y + 10.5, ST)
+      K.merlons(BX - 2.3, s * 4.6, 3.2, y + 10.5, ST)
+      K.merlons(BX, s * 6.1, 4.6, y + 10.5, ST, true)
+      K.cone(BX, s * 4.6, y + 11.6, 1.2, 3, SL, 6)
+    }
+    B(BX, 0, 5, 5.8, y + 6.8, 3.7, ST)
+    K.arch(BX + 2.55, 5.8, y + 4.4, 2.4, 0.2, ST2, true, 0.5)
+    K.merlons(BX + 2.3, 0, 5.8, y + 10.5, ST)
+    // Muros que unen la casa de guardia con las torres (si hay torres propias)
+    if (!p.flank && inner > 0) for (const s of [-1, 1]) B(0, s * (gw / 2 + 0.5), 6, 1.2, y - 0.5, 15, ST)
+    // Faroles de antorcha a los lados del portal
+    for (const s of [-1, 1]) {
+      B(4.7, s * (PS / 2 + 0.4), 0.5, 0.2, y + 4.5, 0.15, '#2a2826')
+      C(5.0, s * (PS / 2 + 0.4), y + 4.65, 0.16, 0.4, '#ffb347')
+    }
+  },
+  // Poterna: torre cuadrada maciza con puertita ojival de madera y almenas
+  medievalSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const ST = '#958f83'
+    const D = Math.max(7, p.d || 10)
+    const PS = 2.6
+    const pier = (D - PS) / 2
+    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 8, pier, y - 0.5, 13, ST)
+    B(0, 0, 8, PS, y + 4.4, 8.1, ST)
+    for (const lx of [-4.05, 4.05]) K.arch(lx, PS, y + 3, 1.4, 0.2, '#857f73', true, 0.4)
+    B(2.5, 0, 0.18, PS - 0.2, y, 3.2, '#5b3a22')
+    for (let k = 0; k < 4; k++) B(2.62, 0, 0.06, PS - 0.2, y + 0.5 + k * 0.8, 0.08, '#2a2826')
+    K.merlons(3.7, 0, D, y + 12.5, ST)
+    K.merlons(-3.7, 0, D, y + 12.5, ST)
+    K.merlons(0, D / 2 - 0.35, 7, y + 12.5, ST, true)
+    K.merlons(0, -D / 2 + 0.35, 7, y + 12.5, ST, true)
+    B(4.05, 0, 0.12, 0.35, y + 8, 1.6, '#221f1c')
+    K.flag(0, 0, y + 12.5, '#9e1b1b')
+  },
+  // Portal barroco de fortaleza (tipo puerta de Leopoldo en Praga): almohadillado, pilastras pareadas, entablamento, frontón, trofeos
+  austroPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B, C } = K
+    const SA = '#d9cdb2'
+    const CR = '#ece3cc'
+    const SD = '#b9ab8f'
+    const D = Math.max(16, p.d || 24)
+    const PS = 6
+    const pier = (D - PS) / 2
+    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 9, pier, y - 0.3, 12.3, SA)
+    B(0, 0, 9, PS, y + 7.5, 4.5, SA)
+    for (const lx of [-4.55, 4.55]) K.arch(lx, PS, y + 5, 3, 0.2, SD, false, 0.7)
+    // Almohadillado (juntas horizontales)
+    for (let k = 0; k < 8; k++) B(4.52, 0, 0.1, D, y + 0.6 + k * 1.4, 0.12, SD)
+    // Pilastras pareadas y columnas adosadas
+    for (const s of [-1, 1])
+      for (const o of [PS / 2 + 1.2, PS / 2 + 3.2]) {
+        B(4.9, s * o, 0.8, 1.2, y, 0.8, SD)
+        C(4.9, s * o, y + 0.8, 0.5, 10, CR)
+        B(4.9, s * o, 1.2, 1.4, y + 10.8, 0.6, CR)
+      }
+    // Entablamento y friso
+    B(4.8, 0, 1.6, D + 1, y + 11.4, 1.2, CR)
+    B(4.9, 0, 1.8, D + 1.4, y + 12.6, 0.4, SD)
+    // Frontón triangular escalonado
+    for (let k = 0; k < 7; k++) B(4.7, 0, 1.2, (PS + 8) * (1 - k / 7), y + 13 + k * 0.6, 0.62, CR)
+    // Escudo con águila dorada y trofeos sobre el ático
+    B(5.4, 0, 0.3, 2.2, y + 13.4, 2.6, '#f2ead6')
+    B(5.6, 0, 0.12, 1.6, y + 13.7, 2.0, GOLD)
+    for (const s of [-1, 1]) {
+      B(4.6, s * (D / 2 - 1.5), 2, 2, y + 13, 1.6, CR)
+      C(4.6, s * (D / 2 - 1.5), y + 14.6, 0.6, 1.2, SD)
+      C(4.6, s * (D / 2 - 1.5), y + 15.8, 0.9, 0.5, GOLD)
+      K.cone(4.6, s * (D / 2 - 1.5), y + 16.3, 0.4, 1.4, GOLD, 6)
+    }
+    // Faroles a los lados del pasaje y piso empedrado
+    for (const s of [-1, 1]) L.lamps.push({ ...K.T.W(5.8, s * (PS / 2 + 4.6)), y })
+    L.paved.push({ ...K.T.box(0, 0, 9.2, PS, y - 0.6, 0.66), keep: true })
+    // Techo de cobre verde sobre el cuerpo
+    B(-0.5, 0, 8, D, y + 12, 0.6, '#6e9a87')
+  },
+  // Arco simple en muro de ladrillo con marco de piedra
+  austroSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(6, p.d || 8)
+    const PS = 3
+    const pier = (D - PS) / 2
+    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 5, pier, y - 0.3, 6.5, '#b0624a')
+    B(0, 0, 5, PS, y + 3.6, 2.6, '#b0624a')
+    for (const lx of [-2.55, 2.55]) K.arch(lx, PS, y + 2.6, 1.5, 0.2, '#e3d8bd', false, 0.4)
+    for (const s of [-1, 1]) B(2.6, s * (PS / 2 + 0.25), 0.25, 0.5, y, 2.7, '#e3d8bd')
+    B(0, 0, 5.4, D + 0.4, y + 6.2, 0.4, '#e3d8bd')
+    B(2.75, 0, 0.1, 0.7, y + 4.6, 0.9, GOLD)
+  },
+  // Reja de palacio dorada: grandes pilares con trofeos, dos hojas abiertas, corona sobre el arco de hierro
+  parisPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B, C } = K
+    const D = Math.max(10, p.d || 18)
+    const PZ = D / 2 - 1.3
+    const IRON = '#1e2422'
+    for (const s of [-1, 1]) {
+      B(0, s * PZ, 2.9, 2.9, y - 0.5, 1.8, '#c8bea8')
+      B(0, s * PZ, 2.5, 2.5, y + 1.3, 6.5, '#ddd4bf')
+      for (let k = 0; k < 6; k++) B(0, s * PZ, 2.6, 2.6, y + 1.7 + k * 1.05, 0.12, '#c9bfaa')
+      B(0, s * PZ, 3.1, 3.1, y + 7.8, 0.45, '#cfc5ae')
+      // Trofeo: pedestal + figura dorada
+      B(0, s * PZ, 1.8, 1.8, y + 8.25, 0.8, '#e2d9c5')
+      C(0, s * PZ, y + 9.05, 0.6, 1.4, GOLD)
+      C(0, s * PZ, y + 10.45, 0.35, 0.5, GOLD)
+      K.cone(0, s * PZ, y + 10.95, 0.3, 0.8, GOLD, 6)
+    }
+    // Hojas abiertas hacia adentro (giran sobre los pilares)
+    const leaf = (PZ - 1.4)
+    for (const s of [-1, 1]) {
+      const th = 1.25
+      const hz = s * (PZ - 1.3)
+      const n = Math.round(leaf / 0.22)
+      for (let k = 0; k <= n; k++) {
+        const t = (k / n) * leaf
+        const lx = -Math.sin(th) * t
+        const lz = hz - s * Math.cos(th) * t
+        const tall = k % 2 ? 4.2 : 4.8
+        B(lx, lz, 0.06, 0.06, y + 0.3, tall, IRON)
+        K.cone(lx, lz, y + 0.3 + tall, 0.07, 0.3, GOLD, 4)
+      }
+      for (const by of [0.5, 2.4, 4.0]) B(-Math.sin(th) * leaf / 2, hz - s * Math.cos(th) * leaf / 2, 0.08, leaf, by + y, 0.1, by === 2.4 ? GOLD : IRON, s * (Math.PI / 2 - th))
+    }
+    // Arco de hierro con volutas y corona dorada sobre el pasaje
+    K.arch(0, 2 * PZ - 2.4, y + 7.2, 1.6, 0.1, IRON, false, 0.18)
+    B(0, 0, 0.1, 2 * PZ - 2.4, y + 7.2, 0.18, GOLD)
+    C(0, 0, y + 8.8, 0.9, 0.5, GOLD)
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2
+      K.cone(Math.cos(a) * 0.7, Math.sin(a) * 0.7, y + 9.3, 0.15, 0.6, GOLD, 4)
+    }
+    C(0, 0, y + 9.6, 0.25, 0.25, GOLD)
+    // Faroles colgando de los pilares
+    for (const s of [-1, 1]) L.lamps.push({ ...K.T.W(1.8, s * (PZ + 2)), y })
+  },
+  parisSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(4, p.d || 6)
+    const PZ = D / 2 - 0.7
+    for (const s of [-1, 1]) {
+      B(0, s * PZ, 1.4, 1.4, y - 0.5, 5.3, '#ddd4bf')
+      B(0, s * PZ, 1.7, 1.7, y + 4.8, 0.3, '#cfc5ae')
+      L.cyls.push({ ...K.T.W(0, s * PZ), y: y + 5.1, r: 0.45, h: 0.5, color: '#e8e0cd' })
+      K.cone(0, s * PZ, y + 5.6, 0.2, 0.7, GOLD, 4)
+    }
+    const span = 2 * PZ - 1.4
+    const n = Math.round(span / 0.2)
+    for (let k = 0; k <= n; k++) {
+      const lz = -span / 2 + (k / n) * span
+      const tall = 3.2 + Math.cos((lz / span) * Math.PI) * 0.6
+      B(0, lz, 0.05, 0.05, y + 0.2, tall, '#1e2422')
+      K.cone(0, lz, y + 0.2 + tall, 0.06, 0.25, GOLD, 4)
+    }
+    for (const by of [0.4, 1.6, 2.8]) B(0, 0, 0.07, span, y + by, 0.08, by === 1.6 ? GOLD : '#1e2422')
+  },
+  // Pilares de hormigón, portón corredizo de chapa y caño, garita con barrera
+  ochentaPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(8, p.d || 14)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.5), 1, 1, y, 3.2, CONCRETE)
+    const gl = D / 2 - 1
+    B(0, -D / 2 + 1 + gl / 2, 0.15, gl, y + 0.2, 2.2, '#5e6a74')
+    for (let k = 0; k < 8; k++) B(0.1, -D / 2 + 1 + (k + 0.5) * (gl / 8), 0.05, 0.08, y + 0.2, 2.2, '#47515a')
+    B(0, D / 4, 0.15, gl, y + 0.2, 0.15, '#47515a')
+    // Garita
+    B(2.8, D / 2 + 1.6, 2.4, 2.4, y, 2.6, '#c9c2b2')
+    B(2.8, D / 2 + 1.6, 2.8, 2.8, y + 2.6, 0.25, '#8a857b')
+    B(4.02, D / 2 + 1.6, 0.05, 1.6, y + 1.1, 1, '#4a6a80')
+    // Barrera roja y blanca
+    B(1.5, D / 2 - 1.3, 0.4, 0.4, y, 1, '#e8e3d8')
+    for (let k = 0; k < 6; k++) B(1.5, D / 2 - 1.8 - k * 1.0, 0.12, 1.0, y + 0.9, 0.12, k % 2 ? '#ffffff' : '#c0392b')
+    L.signs.push({ ...K.T.W(0.6, D / 2 - 0.5), y: y + 2.4, ry: p.ry + Math.PI / 2, w: 0.9, h: 0.6, text: 'ENTRADA', bg: '#2f5a8a', fg: '#ffffff' })
+  },
+  ochentaSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(3, p.d || 4)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.3), 0.6, 0.6, y, 3, CONCRETE)
+    B(0, 0, 0.6, D, y + 2.6, 0.4, CONCRETE)
+    B(0, 0, 0.1, D - 1.4, y + 0.1, 2.3, '#6d7a84')
+    B(0.07, 0.4, 0.05, 0.1, y + 1.1, 0.05, '#c9d1d6')
+  },
+  // Pilares de ladrillo con farolitos y reja negra de dos hojas
+  noventaPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B, C } = K
+    const D = Math.max(6, p.d || 12)
+    for (const s of [-1, 1]) {
+      B(0, s * (D / 2 - 0.4), 0.8, 0.8, y, 2.6, '#8a4332')
+      B(0, s * (D / 2 - 0.4), 0.95, 0.95, y + 2.6, 0.15, '#c9b9a0')
+      C(0, s * (D / 2 - 0.4), y + 2.75, 0.2, 0.45, '#fff4d6')
+    }
+    const span = D - 1.6
+    const n = Math.round(span / 0.16)
+    for (let k = 0; k <= n; k++) B(0, -span / 2 + (k / n) * span, 0.04, 0.04, y + 0.1, 1.9, '#1c1c1c')
+    for (const by of [0.2, 1.9]) B(0, 0, 0.06, span, y + by, 0.06, '#1c1c1c')
+    B(0, 0, 0.08, 0.06, y + 0.1, 1.9, '#1c1c1c')
+  },
+  noventaSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(3, p.d || 4)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.4), 0.7, 0.8, y, 2.6, '#8a4332')
+    B(0, 0, 0.7, D, y + 2.3, 0.3, '#8a4332')
+    B(0, 0, 0.75, D + 0.1, y + 2.6, 0.1, '#c9b9a0')
+    B(0, 0, 0.05, D - 1.6, y + 0.1, 2.1, '#2c2f33')
+  },
+  // Pórtico de acero, garita vidriada y barrera automática
+  dosmilPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(8, p.d || 14)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.3), 0.5, 0.5, y, 5, '#5c6670')
+    B(0, 0, 1.2, D, y + 5, 0.6, '#5c6670')
+    L.signs.push({ ...K.T.W(0.62, 0), y: y + 5.3, ry: p.ry + Math.PI / 2, w: Math.min(D * 0.6, 8), h: 0.45, text: (p.name || 'ACCESO').toUpperCase(), bg: '#1f2a33', fg: '#e8f1f7' })
+    B(2.6, D / 2 + 1.5, 2.2, 2.2, y, 2.6, '#88aabb')
+    B(2.6, D / 2 + 1.5, 2.6, 2.6, y + 2.6, 0.2, '#d5d9dc')
+    B(1.4, D / 2 - 1, 0.35, 0.35, y, 1, '#e7c33a')
+    B(1.4, D / 4 - 0.6, 0.1, D / 2 - 0.8, y + 0.95, 0.1, '#ffffff')
+    B(1.4, -D / 4 + 0.6, 0.1, D / 2 - 0.8, y + 0.95, 0.1, '#ffffff')
+    B(1.4, -D / 2 + 1, 0.35, 0.35, y, 1, '#e7c33a')
+  },
+  dosmilSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(3, p.d || 4)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.15), 0.3, 0.3, y, 2.8, '#5c6670')
+    B(0, 0, 1.4, D, y + 2.8, 0.15, '#5c6670')
+    B(0, -0.6, 0.04, 1.4, y, 2.4, '#9cc3d5')
+    B(0, 0.6, 0.04, 1.4, y, 2.4, '#9cc3d5')
+  },
+  // Portón corredizo de listones de madera entre pilares de hormigón con luz
+  actualPrincipal(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(6, p.d || 12)
+    for (const s of [-1, 1]) {
+      B(0, s * (D / 2 - 0.3), 0.6, 0.6, y, 2.6, '#d6d3cc')
+      B(0.32, s * (D / 2 - 0.3), 0.04, 0.3, y + 2.1, 0.08, '#fff4d6')
+    }
+    const span = D - 1
+    const n = Math.round(span / 0.22)
+    for (let k = 0; k < n; k++) B(0, -span / 2 + (k + 0.5) * (span / n), 0.08, 0.12, y + 0.1, 2.1, k % 3 ? '#8b4a2b' : '#7a3f24')
+    B(0, 0, 0.1, span, y + 2.2, 0.08, '#2f3338')
+    B(0, 0, 0.1, span, y + 0.08, 0.06, '#2f3338')
+  },
+  actualSecundario(p, L) {
+    const K = gateKit(p, L)
+    const { y, B } = K
+    const D = Math.max(3, p.d || 4)
+    for (const s of [-1, 1]) B(0, s * (D / 2 - 0.3), 0.6, 0.6, y, 2.6, '#d6d3cc')
+    B(0, 0, 0.6, D, y + 2.3, 0.3, '#d6d3cc')
+    B(0, 0, 0.06, D - 1.4, y + 0.05, 2.2, '#9a6b47')
+    B(0.04, 0.5, 0.04, 0.04, y + 1.1, 0.5, '#2f3338')
+  },
+}
+
 // ---------- Fuentes imperiales ----------
 const MARBLE = '#ece7da'
 const GOLDC = '#c9a33a'
@@ -2269,6 +2663,12 @@ const MONUMENTS = {
   },
 
   puerta(rnd, p, L, id) {
+    if (GATES[p.variant]) {
+      GATES[p.variant](p, L)
+      const S = sizeOf(p)
+      L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: S.w, d: S.d, h: S.h, ry: p.ry })
+      return
+    }
     // Cruza la calle: los pilares quedan en las veredas (a lo largo de "z")
     const T = placeFrame(p)
     const y = p.y
@@ -2450,6 +2850,31 @@ const ROADWORKS = {
         ROADWORKS.baranda(rnd, { ...p, pts: null, x: (A.x + B.x) / 2, z: (A.z + B.z) / 2, ry: Math.atan2(B.x - A.x, B.z - A.z), d: l + 0.06 }, L, id)
       }
       return
+    }
+    // Un portón metido en la baranda la corta: se dibuja solo lo que queda afuera
+    if (GATE_RECTS.length) {
+      const c = Math.sin(p.ry)
+      const s = Math.cos(p.ry)
+      const len0 = p.d || 2
+      const m = Math.max(1, Math.ceil(len0 / 0.5))
+      let a0 = null
+      const out = []
+      for (let k = 0; k <= m; k++) {
+        const u = -len0 / 2 + (k / m) * len0
+        const inG = k < m && GATE_RECTS.some((G) => inRect({ ...G, w: G.w + 1, d: G.d - 0.5 }, p.x + c * (u + len0 / m / 2), p.z + s * (u + len0 / m / 2)))
+        if (!inG && a0 === null) a0 = u
+        if ((inG || k === m) && a0 !== null) {
+          if (u - a0 > 0.2) out.push([a0, u])
+          a0 = null
+        }
+      }
+      if (!(out.length === 1 && out[0][1] - out[0][0] >= len0 - 0.01)) {
+        const keep = GATE_RECTS
+        GATE_RECTS = []
+        for (const [u0, u1] of out) ROADWORKS.baranda(rnd, { ...p, pts: null, x: p.x + c * ((u0 + u1) / 2), z: p.z + s * ((u0 + u1) / 2), d: u1 - u0 }, L, id)
+        GATE_RECTS = keep
+        return
+      }
     }
     const T = placeFrame(p)
     const y = p.y

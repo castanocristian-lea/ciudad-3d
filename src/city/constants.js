@@ -65,6 +65,9 @@ export const PLACES = {
 }
 
 // Épocas de estilo, iguales para manzanas, locales y monumentos
+// Cada cuánto una muralla pone torre o pilar (m), por época
+export const WALL_TOWER = { medieval: 34, austro: 55, paris: 9, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }
+
 export const STYLE_ERAS = [
     { id: 'medieval', label: 'Medieval' },
     { id: 'austro', label: 'Austrohúngara (Praga)' },
@@ -158,7 +161,23 @@ export const VARIANTS = {
     ...STYLE_ERAS,
   ],
   torre: STYLE_ERAS,
-  puerta: STYLE_ERAS,
+  puerta: [
+    { id: 'medievalPrincipal', label: '🏰 Medieval principal (barbacana, puente levadizo, rastrillo)', w: 34, d: 30, h: 36 },
+    { id: 'medievalSecundario', label: '🚪 Medieval secundaria (poterna en torre)', w: 9, d: 10, h: 15 },
+    { id: 'austroPrincipal', label: '👑 Austrohúngara principal (portal barroco con frontón)', w: 10, d: 24, h: 19 },
+    { id: 'austroSecundario', label: '🚪 Austrohúngara secundaria (arco con marco de piedra)', w: 6, d: 8, h: 8 },
+    { id: 'parisPrincipal', label: '⚜️ París principal (reja dorada con corona)', w: 4, d: 18, h: 11 },
+    { id: 'parisSecundario', label: '🚪 París secundaria (portón peatonal de hierro)', w: 3, d: 6, h: 6 },
+    { id: 'ochentaPrincipal', label: '▦ Años 80 principal (portón corredizo y garita)', w: 8, d: 14, h: 5 },
+    { id: 'ochentaSecundario', label: '🚪 Años 80 secundaria (puerta de chapa)', w: 3, d: 4, h: 3.5 },
+    { id: 'noventaPrincipal', label: '🧱 Años 90 principal (pilares de ladrillo y reja)', w: 3, d: 12, h: 4 },
+    { id: 'noventaSecundario', label: '🚪 Años 90 secundaria (puertita de ladrillo)', w: 2, d: 4, h: 3 },
+    { id: 'dosmilPrincipal', label: '🔲 2000 principal (pórtico de acero, garita vidriada y barrera)', w: 8, d: 14, h: 6 },
+    { id: 'dosmilSecundario', label: '🚪 2000 secundaria (molinete vidriado)', w: 3, d: 4, h: 3 },
+    { id: 'actualPrincipal', label: '✨ 2026 principal (portón de listones)', w: 3, d: 12, h: 3.5 },
+    { id: 'actualSecundario', label: '🚪 2026 secundaria (puerta de madera)', w: 2, d: 4, h: 3 },
+    ...STYLE_ERAS.map((e) => ({ ...e, label: `Arco de ciudad · ${e.label}` })),
+  ],
   estatua: STYLE_ERAS,
   fuente: [
     { id: 'imperial', label: '👑 Imperial de tres tazas (estatuas doradas, 32 m)', w: 40, d: 40, h: 14 },
@@ -317,7 +336,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'austro', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -369,7 +388,7 @@ export const PLACE_ERAS = ERAS.filter((e) => e.id !== 'mezcla')
 export function placeSize(type, variant) {
   const v = VARIANTS[type]?.find((x) => x.id === variant)
   const def = PLACES[type]
-  if (v?.w) return { w: v.w, d: v.d, h: v.h, walk: !!v.walk, mid: !!v.mid, spot: !!(def.spot || v.spot) }
+  if (v?.w) return { w: v.w, d: v.d, h: v.h, walk: !!v.walk, mid: !!(def.mid || v.mid), spot: !!(def.spot || v.spot) }
   return { w: def.w, d: def.d, h: def.h, walk: !!def.walk, mid: !!def.mid, spot: !!def.spot }
 }
 
