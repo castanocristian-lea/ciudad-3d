@@ -242,13 +242,22 @@ function withGround(mat, kind) {
                    float far = smoothstep(0.25, 0.6, max(fw.x, fw.y));
                    float jx = smoothstep(0.04, 0.1 + fw.x, cf.x) * smoothstep(0.04, 0.1 + fw.x, 1.0 - cf.x);
                    float jy = smoothstep(0.04, 0.1 + fw.y, cf.y) * smoothstep(0.04, 0.1 + fw.y, 1.0 - cf.y);
-                   float stone = mix(jx * jy, 0.78, far);
+                   float stone = mix(jx * jy, 0.72, far);
                    float h = gHash(ci);
-                   vec3 sc = mix(vec3(0.62, 0.6, 0.58), vec3(0.78, 0.74, 0.68), h);
-                   sc = mix(sc, vec3(0.45, 0.45, 0.47), step(0.86, gHash(ci + 7.0)));
-                   sc *= 0.82 + 0.18 * sin(cf.x * 3.14159) * sin(cf.y * 3.14159);
-                   diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, mix(sc, vec3(0.64, 0.62, 0.6), far), stone);
-                   diffuseColor.rgb *= 0.9 + gNoise(gq * 0.15) * 0.2;`
+                   // Granito gastado de verdad: gris oscuro azulado, alguno pardo, alguno casi negro
+                   vec3 sc = mix(vec3(0.27, 0.27, 0.285), vec3(0.4, 0.385, 0.37), h);
+                   float k2 = gHash(ci + 7.0);
+                   sc = mix(sc, vec3(0.19, 0.19, 0.2), step(0.8, k2));
+                   sc = mix(sc, vec3(0.38, 0.32, 0.27), step(0.93, gHash(ci + 13.0)));
+                   // Lomo pulido por el paso (centro más claro) y bordes sucios
+                   float dome = sin(cf.x * 3.14159) * sin(cf.y * 3.14159);
+                   sc *= 0.7 + 0.38 * dome;
+                   sc *= 0.92 + gNoise(gq * 6.0) * 0.16 * GF(6.0);
+                   vec3 joint = diffuseColor.rgb * 0.22;
+                   diffuseColor.rgb = mix(joint, mix(sc, vec3(0.3, 0.295, 0.29), far), stone);
+                   // Manchas de humedad y desgaste a gran escala
+                   diffuseColor.rgb *= 0.82 + gNoise(gq * 0.12) * 0.3;
+                   diffuseColor.rgb *= 1.0 - smoothstep(0.6, 0.85, gNoise(gq * 0.04 + 3.0)) * 0.18;`
               : kind === 'asphalt'
                 ? `float an = mix(0.5, gNoise(gq * 0.6), GF(0.6)) * 0.5 + mix(0.5, gNoise(gq * 4.0), GF(4.0)) * 0.5;
                    diffuseColor.rgb *= 0.88 + an * 0.22;
@@ -385,7 +394,7 @@ export const materials = {
   placeHover: new THREE.MeshBasicMaterial({ color: '#4fb3ff', transparent: true, opacity: 0.3, depthWrite: false }),
   plain: new THREE.MeshStandardMaterial({ roughness: 0.9 }),
   roof: new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }),
-  cobble: withGround(new THREE.MeshStandardMaterial({ color: '#77736d', roughness: 0.85, side: THREE.DoubleSide }), 'cobble'),
+  cobble: withGround(new THREE.MeshStandardMaterial({ color: '#4a4744', roughness: 0.78, side: THREE.DoubleSide }), 'cobble'),
   asphalt: withGround(new THREE.MeshStandardMaterial({ color: '#3b3d42', roughness: 0.95, side: THREE.DoubleSide }), 'asphalt'),
   sidewalk: withGround(new THREE.MeshStandardMaterial({ color: '#bcb8b0', roughness: 0.95 }), 'tiles'),
   grass: withGround(new THREE.MeshStandardMaterial({ color: '#5f8f4a', roughness: 1 }), 'grass'),
