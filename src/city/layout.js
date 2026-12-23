@@ -203,6 +203,7 @@ export function buildLayout(doc) {
     // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
     else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)
   }
+  addTramDepots(L, doc)
   addTramJunctions(L)
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
@@ -914,6 +915,105 @@ function catenary(L, segs, side, wires, every) {
 const RAIL = '#8a8d91'
 
 // Vía de tren (doble, con durmientes y catenaria) o de tranvía sobre pasto
+// Cochera central de tranvías junto a una vía (≤ 60 m): la vía se parte ahí y sale un ramal que entra a la cochera
+// (doble vía, termina adentro: los tranvías entran, esperan y vuelven a salir). addTramJunctions hace las curvas del desvío.
+function slicePts(pts, a, b) {
+  const out = []
+  let acc = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const l = len(A, B)
+    const r0 = acc
+    acc += l
+    if (l < 1e-6 || acc < a || r0 > b) continue
+    const P = (t) => ({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, z: A.z + (B.z - A.z) * t })
+    if (!out.length) out.push(P(Math.max(0, (a - r0) / l)))
+    if (acc <= b) out.push({ ...B })
+    else {
+      out.push(P((b - r0) / l))
+      break
+    }
+  }
+  return out
+}
+function addTramDepots(L, doc) {
+  const { tracks } = L.tramNet
+  for (const [id, p] of Object.entries(doc.places || {})) {
+    if (p.type !== 'tranvia' || (p.variant || 'central') !== 'central') continue
+    const { d } = sizeOf(p)
+    const T = placeFrame(p)
+    const y = p.y || 0
+    const F = { ...T.W(0, d / 2 + 0.5), y }
+    // Punto más cercano de alguna vía de tranvía (sobre su eje)
+    let best = null
+    tracks.forEach((t, ti) => {
+      let acc = 0
+      for (let i = 1; i < t.pts.length; i++) {
+        const A = t.pts[i - 1]
+        const B = t.pts[i]
+        const l = len(A, B)
+        if (l < 1e-6) continue
+        const u = Math.max(0, Math.min(1, ((F.x - A.x) * (B.x - A.x) + (F.z - A.z) * (B.z - A.z)) / (l * l)))
+        const qx = A.x + (B.x - A.x) * u
+        const qz = A.z + (B.z - A.z) * u
+        const dd = Math.hypot(F.x - qx, F.z - qz)
+        if (dd < 60 && (!best || dd < best.dd)) best = { dd, ti, s: acc + l * u }
+        acc += l
+      }
+    })
+    if (!best) continue
+    const t = tracks[best.ti]
+    const total = pathLen(t.pts)
+    const CUT = 9
+    const sMin = t.cuts[0] + CUT + 2
+    const sMax = total - t.cuts[1] - CUT - 2
+    if (sMax <= sMin) continue
+    const sp = Math.max(sMin, Math.min(sMax, best.s))
+    const node = `dep:${id}`
+    const S = pointOnPath(t.pts, sp)
+    // La vía se parte en dos en el desvío
+    tracks[best.ti] = { ...t, key: t.key + '#1', b: node, pts: slicePts(t.pts, 0, sp), cuts: [t.cuts[0], CUT] }
+    tracks.push({ ...t, key: t.key + '#2', a: node, pts: slicePts(t.pts, sp, total), cuts: [CUT, t.cuts[1]] })
+    // Ramal: del eje de la vía, curvando, hasta la puerta y adentro hasta el fondo
+    const I = { ...T.W(0, -d / 2 + 4), y }
+    const D = Math.hypot(F.x - S.x, F.z - S.z)
+    const C = T.W(0, d / 2 + Math.min(D * 0.6, 14))
+    const spur = []
+    const n = Math.max(4, Math.ceil(D / 1.5))
+    for (let k = 0; k <= n; k++) {
+      const q = k / n
+      const a = (1 - q) * (1 - q)
+      const b = 2 * (1 - q) * q
+      const c = q * q
+      spur.push({ x: a * S.x + b * C.x + c * F.x, y: S.y + (y - S.y) * q, z: a * S.z + b * C.z + c * F.z })
+    }
+    spur.push(I)
+    const spurT = { key: `dep|${id}`, a: node, b: `depEnd:${id}`, pts: spur, cuts: [CUT, 0], off: 1.6, lane: true }
+    tracks.push(spurT)
+    // Rieles del ramal (desde donde termina la curva del desvío hasta el fondo de la cochera)
+    for (const sg of spans(spur, CUT, pathLen(spur)).out)
+      for (const o of [-1.6, 1.6]) {
+        strip(L, sg, o, 2.4, 0.035, 0.03, '#9b968c')
+        for (const r of [-0.72, 0.72]) strip(L, sg, o + r, 0.16, 0.065, 0.05, '#c9ced3')
+      }
+  }
+}
+function pointOnPath(pts, d) {
+  let acc = 0
+  for (let i = 1; i < pts.length; i++) {
+    const l = len(pts[i - 1], pts[i])
+    if (acc + l >= d) {
+      const u = l ? (d - acc) / l : 0
+      const A = pts[i - 1]
+      const B = pts[i]
+      return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u }
+    }
+    acc += l
+  }
+  return { ...pts[pts.length - 1] }
+}
+
 // Esquinas de tranvía: rieles curvos de cada carril que llega a cada carril que sale (doblar o seguir derecho); los tranvías los siguen (L.tramNet.links)
 function addTramJunctions(L) {
   const { tracks, links } = L.tramNet
@@ -3795,18 +3895,19 @@ function station(rnd, p, L, id) {
     B(-w / 2 + 5, -d / 2 + 4, 10, 7, y, 4, '#e0d7c6', L.shops)
     sign(L, T, p, d * 0.4 + 0.1, y + 5.6, Math.min(w * 0.5, 14), 1.4, 'TERMINAL', '#f9a825', '#212121')
   } else if (p.type === 'tranvia' && big) {
-    B(0, -d * 0.15, w, d * 0.7, y, h, '#a1887f', L.shops)
-    L.roofs.push({ ...T.W(0, -d * 0.15), y: y + h, w: w * 1.02, d: d * 0.72, h: 4, ry: p.ry, color: '#5d4037' })
-    for (let k = 0; k < 3; k++) {
-      const lx = -w / 3 + (k * w) / 3
-      B(lx, d * 0.2 + 0.05, 5, 0.3, y, 6, '#3e2723')
-      for (const r of [-0.72, 0.72]) B(lx + r, d * 0.35, 0.12, d * 0.32, y, 0.12, '#616161')
-      if (rnd() < 0.8) {
-        B(lx, d * 0.35, 2.4, 13, y + 0.2, 3, '#c62828')
-        B(lx, d * 0.35, 2.45, 12, y + 1.6, 0.9, '#fafafa')
-      }
-    }
-    sign(L, T, p, d * 0.2 + 0.2, y + h - 1.5, Math.min(w * 0.5, 14), 1.4, 'TRANVÍAS', '#c62828')
+    // Nave abierta adelante (entran los tranvías por el ramal; ver addTramDepots): paredes, techo a dos aguas y portón
+    const hd = d - 3
+    const hz = -1.5
+    const hw = Math.min(w - 2, 14)
+    B(0, hz, hw, hd, y, 0.08, '#55585c')
+    for (const s2 of [-1, 1]) B((s2 * hw) / 2, hz, 0.5, hd, y, h, '#a1887f', L.shops)
+    B(0, hz - hd / 2, hw, 0.5, y, h, '#a1887f', L.shops)
+    B(0, hz + hd / 2, hw, 0.6, y + 5.2, h - 5.2, '#8d6e63')
+    L.roofs.push({ ...T.W(0, hz), y: y + h, w: hw + 1, d: hd + 1, h: 4, ry: p.ry, color: '#5d4037' })
+    for (const o of [-1.6, 1.6]) for (const r of [-0.72, 0.72]) B(o + r, hz, 0.16, hd, y + 0.08, 0.05, '#c9ced3')
+    // Oficina al costado
+    if (w - hw > 8) B(hw / 2 + (w - hw) / 4, d / 2 - 6, (w - hw) / 2 - 1, 10, y, 6, '#d7ccc8', L.houses)
+    sign(L, T, p, hz + hd / 2 + 0.35, y + h - 1.6, Math.min(hw * 0.8, 12), 1.4, 'TRANVÍAS', '#c62828')
   } else if (p.variant === 'centro') {
     // Isla en el medio de la calle: andén elevado con bordes amarillos y refugio central
     const tram = p.type === 'tranvia'
