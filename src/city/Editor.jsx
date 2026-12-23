@@ -272,6 +272,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const up = () => {
       const d = drag.current
       drag.current = null
+      if (d?.type === 'move' && d.moved && d.patch) {
+        if (d.raf) cancelAnimationFrame(d.raf)
+        setDoc(updatePlace(docRef.current, d.id, d.patch))
+      }
       if ((d?.type === 'node' || d?.type === 'curve') && dragDocRef.current) {
         setDoc(dragDocRef.current)
         dragDocRef.current = null
@@ -808,7 +812,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (d !== docRef.current) commit(d)
     } else if (tool === 'cambiar') {
       const key = roadKeyOf(e)
-      if (u.placeId) onPick({ kind: 'place', id: u.placeId })
+      if (u.placeId) {
+        onPick({ kind: 'place', id: u.placeId })
+        // Arrastrar con el mouse = moverlo (sin ir al menú)
+        const q = docRef.current.places?.[u.placeId]
+        const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+        if (q && p) drag.current = { type: 'move', id: u.placeId, start: p, orig: q, moved: false }
+      }
       else if (key) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {
@@ -886,6 +896,34 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (p) setLineEnd(placeDef?.line ? p : snapPoint(p))
     }
     if (!d) return
+    if (d.type === 'move') {
+      const p = rayTerrain(docRef.current.terrain, e.ray)
+      if (!p) return
+      const dx = p.x - d.start.x
+      const dz = p.z - d.start.z
+      if (!d.moved && Math.hypot(dx, dz) < 0.8) return
+      if (!d.moved) {
+        checkpoint()
+        d.moved = true
+      }
+      const q = d.orig
+      const step = snapStep || 0
+      const nx = step ? Math.round((q.x + dx) / step) * step : q.x + dx
+      const nz = step ? Math.round((q.z + dz) / step) * step : q.z + dz
+      const ox = nx - q.x
+      const oz = nz - q.z
+      const line = PLACES[q.type]?.line
+      const gy = Math.max(0, heightAt(docRef.current.terrain, nx, nz))
+      const patch = { x: nx, z: nz, ...(q.pts ? { pts: q.pts.map((c) => ({ x: +(c.x + ox).toFixed(2), z: +(c.z + oz).toFixed(2) })) } : {}), ...(line ? {} : { y: Math.max(gy, q.y - heightAt(docRef.current.terrain, q.x, q.z) + gy) }) }
+      // Liviano: se actualiza como mucho una vez por cuadro
+      d.patch = patch
+      if (!d.raf)
+        d.raf = requestAnimationFrame(() => {
+          d.raf = 0
+          if (drag.current === d) setDoc(updatePlace(docRef.current, d.id, d.patch))
+        })
+      return
+    }
     if (d.type === 'lift') {
       const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
       if (!p) return

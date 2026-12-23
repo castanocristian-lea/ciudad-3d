@@ -138,7 +138,23 @@ export function buildLayout(doc) {
     const hw = e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
     if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB)
-    if (e.bridge) pts = bridgeProfile(pts, L, hw, e.bridge === true ? 'arco' : e.bridge)
+    if (e.bridge) {
+      // Las puntas del puente bajan (o suben) hasta el suelo real que hay ahí, así se puede subir caminando o en auto
+      const gA = heightAt(doc.terrain, pts[0].x, pts[0].z)
+      const gB = heightAt(doc.terrain, pts[pts.length - 1].x, pts[pts.length - 1].z)
+      const dA = !lvA && gA > WATER_Y + 0.2 ? Math.max(0, gA) - pts[0].y : 0
+      const dB = !lvB && gB > WATER_Y + 0.2 ? Math.max(0, gB) - pts[pts.length - 1].y : 0
+      if (Math.abs(dA) > 0.05 || Math.abs(dB) > 0.05) {
+        const tot = pathLen(pts) || 1
+        let run = 0
+        pts = pts.map((q, i) => {
+          if (i) run += len(pts[i - 1], q)
+          const t = run / tot
+          return { ...q, y: q.y + dA * (1 - t) + dB * t }
+        })
+      }
+      pts = bridgeProfile(pts, L, hw, e.bridge === true ? 'arco' : e.bridge)
+    }
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave })
@@ -1534,7 +1550,7 @@ function footPath(p, L, id, terrain, joins) {
     for (let j = 0; j < joins.all.length; j++) {
       const o = joins.all[j]
       if (j === joins.idx || (before && !o.road && j > joins.idx)) continue
-      if (segDist(x, z, o.pts) < o.hw - 0.1) return true
+      if (segDist(x, z, o.pts) < o.hw + (before ? -0.1 : 0.45)) return true
     }
     return false
   }
@@ -1547,6 +1563,47 @@ function footPath(p, L, id, terrain, joins) {
   }
   const rnd = mulberry32(p.seed || 1)
   const ground = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terrain, x, z))
+  // Puntas que tocan (o casi) otro sendero o una calle: se estiran hasta meterse en él, así se unen sin cordones ni huecos
+  const corners = []
+  if (joins && pts.length > 1) {
+    pts = pts.map((c) => ({ x: c.x, z: c.z }))
+    for (const end of [0, 1]) {
+      const E = end ? pts[pts.length - 1] : pts[0]
+      const N = end ? pts[pts.length - 2] : pts[1]
+      const l = Math.hypot(E.x - N.x, E.z - N.z) || 1
+      const ux = (E.x - N.x) / l
+      const uz = (E.z - N.z) / l
+      let ext = 0
+      for (let j = 0; j < joins.all.length; j++) {
+        if (j === joins.idx) continue
+        const o = joins.all[j]
+        const dist = segDist(E.x, E.z, o.pts)
+        if (o.road) {
+          if (dist < o.hw + 3 && dist > o.hw - 1) ext = Math.max(ext, dist - (o.hw - 1))
+        } else if (dist < o.hw + 2.5) {
+          ext = Math.max(ext, Math.min(dist + 0.2, o.hw + 2.5))
+          // Esquina: dos senderos que terminan en el mismo lugar → se rellena la cuña
+          const oa = o.pts[0]
+          const ob = o.pts[o.pts.length - 1]
+          if (j < joins.idx && Math.min(Math.hypot(oa.x - E.x, oa.z - E.z), Math.hypot(ob.x - E.x, ob.z - E.z)) < W / 2 + o.hw + 1) corners.push({ x: E.x, z: E.z })
+        }
+      }
+      if (ext > 0.05) {
+        E.x += ux * ext
+        E.z += uz * ext
+      }
+    }
+  }
+  for (const c of corners) {
+    const g = ground(c.x, c.z) - 0.02
+    for (let k = 0; k < 4; k++) {
+      const T = placeFrame({ x: c.x, z: c.z, ry: (k * Math.PI) / 8 })
+      const side = W * 0.94
+      if (v === 'austro') L.paved.push({ ...T.box(0, 0, side, side, g - 0.6, 0.68), keep: true })
+      else if (v === 'dosmil') L.boxes.push({ ...T.box(0, 0, side, side, g + 0.42, 0.08, '#8e6948'), keep: true })
+      else L.boxes.push({ ...T.box(0, 0, side, side, g - 0.6, 0.67, { medieval: '#8a7a5e', paris: '#d8ccb0', ochenta: '#b7b2a8', noventa: '#a4553f' }[v] || '#d6d3cc'), keep: true })
+    }
+  }
   let run = 0
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
@@ -2006,6 +2063,24 @@ function castle(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, 150, 124, 50)
 }
 
+// Calle (o puente) que pasa justo por (x,z): su altura en ese punto
+function roadUnder(L, x, z) {
+  let best = null
+  for (const r of L.roads) {
+    const pts = r.pts
+    for (let i = 0; i < pts.length - 1; i++) {
+      const A = pts[i]
+      const B = pts[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const d = Math.hypot(A.x + dx * t - x, A.z + dz * t - z)
+      if (d < (r.half || 4) + 1 && (!best || d < best.d)) best = { d, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t }
+    }
+  }
+  return best
+}
+
 // ---------- Portones (principal y secundario por época) ----------
 // Marco local: x = cruza la muralla (por donde se pasa), z = a lo largo de la muralla. p.d = ancho del portón; p.flank = entre dos torres sueltas (no pone las suyas)
 function gateKit(p, L) {
@@ -2110,6 +2185,15 @@ const GATES = {
       B(4.62, s * (PS / 2 + 1.1), 0.08, 0.3, y + 8.5, 6, GOLD)
       K.arch(4.55, 1.2, y + 14.5, 0.6, 0.12, '#221f1c', true, 0.2)
       B(4.55, s * 2.2, 0.12, 0.9, y + 13, 1.6, '#221f1c')
+    }
+    if (p.onRoad) {
+      // Sobre una calle o un puente: sin foso ni barbacana (no tapan el paso)
+      for (const s of [-1, 1]) {
+        B(4.7, s * (PS / 2 + 0.4), 0.5, 0.2, y + 4.5, 0.15, '#2a2826')
+        C(5.0, s * (PS / 2 + 0.4), y + 4.65, 0.16, 0.4, '#ffb347')
+      }
+      if (!p.flank && inner > 0) for (const s of [-1, 1]) B(0, s * (gw / 2 + 0.5), 6, 1.2, y - 0.5, 15, ST)
+      return
     }
     // Foso con agua, muros de contención y puente levadizo bajado
     const MX0 = 6
@@ -2673,13 +2757,25 @@ const MONUMENTS = {
     addPlaceMeta(L, id, p, T, 12, 12, 40)
   },
 
-  puerta(rnd, p, L, id) {
-    if (GATES[p.variant]) {
+  puerta(rnd, p0, L, id) {
+    if (GATES[p0.variant]) {
+      // Sobre una calle o un puente: apoya en el piso de la calle (en un puente con lomo, más arriba) y sin foso ni barbacana
+      const r = roadUnder(L, p0.x, p0.z)
+      const p = r ? { ...p0, y: Math.max(p0.y, r.y), onRoad: true, gy: p0.y } : p0
       GATES[p.variant](p, L)
+      if (r && p.y - p0.y > 0.4) {
+        // Machones que bajan hasta el suelo o el agua debajo de cada lado
+        const K = gateKit(p, L)
+        const D = sizeOf(p).d
+        const top = p.y
+        const bot = Math.min(p0.y, WATER_Y) - 1.5
+        for (const sd of [-1, 1]) K.B(0, sd * (D / 2 - 2.5), Math.min(8, sizeOf(p).w), 5, bot, top - bot, '#8a8478')
+      }
       const S = sizeOf(p)
       L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: S.w, d: S.d, h: S.h, ry: p.ry })
       return
     }
+    const p = p0
     // Cruza la calle: los pilares quedan en las veredas (a lo largo de "z")
     const T = placeFrame(p)
     const y = p.y
