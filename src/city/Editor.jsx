@@ -863,6 +863,26 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
 
+  // El auto más cercano al rayo del mouse (no hace falta acertarle justo): estacionados y los que circulan
+  const carAt = (e) => {
+    const o = e.ray.origin
+    const dv = e.ray.direction
+    const hitT = e.distance ?? Infinity
+    let best = null
+    const pool = [...cars.filter((c) => c.parked || c.ri === undefined), ...live.cars.map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
+    for (const c of pool) {
+      const vx = c.x - o.x
+      const vy = c.y + 0.8 - o.y
+      const vz = c.z - o.z
+      const t = vx * dv.x + vy * dv.y + vz * dv.z
+      if (t < 0 || t > hitT + 6) continue
+      const d = Math.hypot(vx - dv.x * t, vy - dv.y * t, vz - dv.z * t)
+      const tol = Math.max(2.2, t * 0.012)
+      if (d < tol && (!best || t < best.t)) best = { t, c }
+    }
+    return best?.c || null
+  }
+
   const onPointerDown = (e) => {
     if (!active || e.button !== 0) return
     e.stopPropagation()
@@ -1270,34 +1290,19 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       onClick={(e) => {
         // Mirar: clic sobre un auto = manejarlo
         if (!navigating || !onDrive || !cars || e.delta > 5) return
-        // El auto más cercano al rayo del mouse (no hace falta acertarle justo)
-        const o = e.ray.origin
-        const dv = e.ray.direction
-        const hitT = e.distance ?? Infinity
-        let best = null
-        // Estacionados (posición fija) y los que circulan (posición de ahora)
-        const pool = [...cars.filter((c) => c.parked || c.ri === undefined), ...live.cars.map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
-        for (const c of pool) {
-          const vx = c.x - o.x
-          const vy = c.y + 0.8 - o.y
-          const vz = c.z - o.z
-          const t = vx * dv.x + vy * dv.y + vz * dv.z
-          if (t < 0 || t > hitT + 6) continue
-          const d = Math.hypot(vx - dv.x * t, vy - dv.y * t, vz - dv.z * t)
-          const tol = Math.max(2.2, t * 0.012)
-          if (d < tol && (!best || t < best.t)) best = { t, c }
-        }
-        // Espera un instante: si es un doble clic (volar), no se sube al auto
-        if (best) {
-          const c = best.c
+        const c = carAt(e)
+        // Espera un instante: si es un doble clic, lo resuelve onDoubleClick
+        if (c) {
           clearTimeout(driveTimer.current)
           driveTimer.current = setTimeout(() => onDrive(c), 260)
         }
       }}
       onDoubleClick={(e) => {
         clearTimeout(driveTimer.current)
-        // Mirar: doble clic vuela hasta ese punto
-        if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
+        // Mirar: doble clic sobre un auto = subirse; si no hay auto, vuela hasta ese punto
+        const c = navigating && onDrive && cars ? carAt(e) : null
+        if (c) onDrive(c)
+        else if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
         if (tool === 'medir') setMeas([])
         setChain(null)
         setLineEnd(null)
