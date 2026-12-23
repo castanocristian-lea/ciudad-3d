@@ -50,7 +50,7 @@ Vista: botón de momento del día (Día → Atardecer → Noche, PRESETS en Envi
 
 ## Reglas
 - GitHub: repo PRIVADO castanocristian-lea/ciudad-3d (rama main). gh está en ~/.local/bin/gh. Commit local tras cada cambio; push cuando el usuario lo pida.
-- Hay UNA sola ciudad: "Govinda City". Probar ahí (no crear ciudades de prueba) y deshacer lo que se pruebe. Backups ocultos en IndexedDB: backup:govinda-2026-12-21, backup:prueba-2026-12-21.
+- Hay UNA sola ciudad: "Govinda City". Probar ahí (no crear ciudades de prueba) y deshacer lo que se pruebe. Backups ocultos en IndexedDB: backup:govinda-2026-12-21, backup:prueba-2026-12-21, backup:govinda-2026-12-23 (ahora hay 6 claves: al limpiar la pestaña de prueba esperar 6).
 - Para cambios: tocar constants → model → layout → Editor/Toolbar, en ese orden; no releer archivos enteros, usar grep.
 
 ## Realismo (dic 2026)
