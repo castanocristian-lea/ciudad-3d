@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { Html, Line } from '@react-three/drei'
 import * as THREE from 'three'
 import { Instanced } from './CityView'
 import { live } from './Traffic'
@@ -233,6 +234,50 @@ function streetPath(doc, p, q) {
 }
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
+// Regla: tramos con su largo, total y tiempo a pie (5 km/h) / en auto (40 km/h)
+const fmtM = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2).replace('.', ',')} km`)
+const fmtT = (min) => (min < 1 ? 'menos de 1 min' : min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`)
+function Measure({ pts, hover }) {
+  const all = hover && pts.length ? [...pts, hover] : pts
+  if (!all.length) return null
+  const P = all.map((p) => [p.x, p.y + 1.2, p.z])
+  let total = 0
+  const tags = []
+  for (let i = 1; i < all.length; i++) {
+    const a = all[i - 1]
+    const b = all[i]
+    const d = Math.hypot(b.x - a.x, b.z - a.z)
+    total += d
+    if (all.length > 2) tags.push({ key: i, pos: [(a.x + b.x) / 2, Math.max(a.y, b.y) + 3, (a.z + b.z) / 2], text: fmtM(d) })
+  }
+  const end = all[all.length - 1]
+  const tag = { background: 'rgba(17,24,39,0.88)', color: '#fff', padding: '3px 8px', borderRadius: 8, fontSize: 12, whiteSpace: 'nowrap', pointerEvents: 'none', fontFamily: 'system-ui' }
+  return (
+    <group>
+      {P.length > 1 && <Line points={P} color="#facc15" lineWidth={3} depthTest={false} renderOrder={10} dashed={false} />}
+      {all.map((p, i) => (
+        <mesh key={i} position={[p.x, p.y + 1.2, p.z]} renderOrder={11}>
+          <sphereGeometry args={[0.9, 12, 8]} />
+          <meshBasicMaterial color="#facc15" depthTest={false} />
+        </mesh>
+      ))}
+      {tags.map((t) => (
+        <Html key={t.key} position={t.pos} center zIndexRange={[20, 0]}>
+          <div style={{ ...tag, fontSize: 11, opacity: 0.85 }}>{t.text}</div>
+        </Html>
+      ))}
+      {all.length > 1 && (
+        <Html position={[end.x, end.y + 6, end.z]} center zIndexRange={[20, 0]}>
+          <div style={{ ...tag, fontSize: 14, fontWeight: 600 }}>
+            📏 {fmtM(total)}
+            <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.8 }}>🚶 {fmtT((total / 5000) * 60)} · 🚗 {fmtT((total / 40000) * 60)}</div>
+          </div>
+        </Html>
+      )}
+    </group>
+  )
+}
+
 const applyPatches = (doc, patches) => {
   const places = { ...doc.places }
   for (const [id, patch] of patches) if (places[id]) places[id] = { ...places[id], ...patch }
@@ -256,6 +301,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [rowGhosts, setRowGhosts] = useState(null)
   // Selección: lo recién puesto (o lo que se toca con la misma herramienta / Cambiar) → arrastrar mueve, G gira, Supr borra
   const [sel, setSel] = useState([])
+  // Medir: puntos del recorrido y punto bajo el mouse
+  const [meas, setMeas] = useState([])
+  const [measHover, setMeasHover] = useState(null)
   const selRef = useRef(sel)
   selRef.current = sel
   // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
@@ -355,6 +403,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setGhost(null)
     setRowGhosts(null)
     setSel([])
+    setMeas([])
+    setMeasHover(null)
     if (extendRef.current && extendRef.current.tool !== tool) extendRef.current = null
   }, [tool, setHoverId])
 
@@ -923,6 +973,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       // Se pone al soltar: arrastrando arma una fila de varios iguales, alineados y separados por su tamaño
       drag.current = { type: 'row', start: p, pose0: pose, poses: [pose], finish: placeMany }
+    } else if (tool === 'medir') {
+      const p = groundPoint(e)
+      if (p) setMeas((m) => [...m, { x: p.x, y: p.y, z: p.z }])
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return
@@ -1013,6 +1066,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const key = roadKeyOf(e)
       const id = key ? `e:${key}` : null
       if (id !== hoverId) setHoverId(id)
+    }
+    if (tool === 'medir') {
+      const p = groundPoint(e)
+      if (p) setMeasHover({ x: p.x, y: p.y, z: p.z })
     }
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
@@ -1241,6 +1298,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         clearTimeout(driveTimer.current)
         // Mirar: doble clic vuela hasta ese punto
         if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
+        if (tool === 'medir') setMeas([])
         setChain(null)
         setLineEnd(null)
       }}
@@ -1255,6 +1313,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         <planeGeometry args={[60000, 60000]} />
       </mesh>
 
+      {tool === 'medir' && <Measure pts={meas} hover={measHover} />}
       {gridLines && (
         <lineSegments geometry={gridLines} raycast={() => null} renderOrder={5}>
           <lineBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />

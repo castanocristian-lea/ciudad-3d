@@ -520,6 +520,7 @@ export const TOOLS = [
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Arrastrá un rectángulo para levantar o hundir el terreno con todo lo que tenga encima; clic en una manzana = solo esa. Shift (⇧) invierte' },
   { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una calle, una manzana, un lugar o una estación para ponerle nombre. Las calles ya tienen nombre automático (Praga y Buenos Aires): si lo borrás, vuelve el automático.' },
+  { id: 'medir', icon: '📏', label: 'Medir', hint: 'Clic en un punto y después en otro: te muestra los metros. Seguí haciendo clic para medir un recorrido (muestra cada tramo y el total). Doble clic empieza de nuevo; Esc sale.' },
   { id: 'borrar', icon: '🗑', label: 'Borrar', hint: 'Clic en una manzana, un lugar o una calle suelta para borrarla' },
   { id: 'borrarZona', icon: '⬚', label: 'Borrar zona', hint: 'Arrastrá un rectángulo: se borra todo lo que toque (se puede deshacer)' },
 ]
@@ -538,5 +539,5 @@ export const GROUPS = [
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, jardines de palacio, bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
-  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres y borrar', tools: ['cambiar', 'nombrar', 'borrar', 'borrarZona'] },
+  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'medir', 'borrar', 'borrarZona'] },
 ]
