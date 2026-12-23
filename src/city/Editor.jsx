@@ -867,7 +867,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
   const onPointerMove = (e) => {
-    if (!active) return
+    if (!active) {
+      // Fuera de la herramienta (Mirar o moviendo la cámara) no queda nada resaltado
+      if (hoverId) setHoverId(null)
+      return
+    }
     e.stopPropagation()
     const d = drag.current
     const u = e.object.userData
@@ -882,6 +886,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (blockTools && u.placeId) id = null
       if (id !== hoverId) setHoverId(id)
     }
+    // Herramientas que no resaltan nada: si quedó algo resaltado de antes, se borra
+    if (!blockTools && !pickTools && tool !== 'carril' && hoverId) setHoverId(null)
     if (tool === 'carril') {
       const key = roadKeyOf(e)
       const id = key ? `e:${key}` : null

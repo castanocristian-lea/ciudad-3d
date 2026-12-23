@@ -314,7 +314,7 @@ export default function App() {
             {/* Agua y bosques de montaña se rehacen al terminar de pintar (no en cada paso del pincel) */}
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
-            <CityView layout={layout} road={doc.road} hoverId={hoverId} showNames={showNames} hideCar={driving?.src || driving} />
+            <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
         <OrbitControls

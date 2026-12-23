@@ -99,3 +99,4 @@ Vista: botón de momento del día (Día → Atardecer → Noche, PRESETS en Envi
 - Senderos (más): footPath estira cada punta que toca otro sendero (hasta su eje) o una calle (hasta la vereda) y rellena la cuña donde dos terminan juntos (corners = 4 cuadrados girados); bordes a ≤ medio ancho + 0,45 de otro sendero no se dibujan.
 - Puentes: las puntas bajan/suben hasta el suelo real (heightAt) antes de bridgeProfile (si no, quedaba un escalón alto al final). Portón sobre calle/puente: roadUnder(L) → y = piso de la calle (lomo del puente), onRoad = sin foso ni barbacana, machones hasta el suelo si queda alto.
 - Editor: un portón (puerta) solo reemplaza a otro portón al ponerlo (si no borraba las torres entre las que se mete).
+- Resaltado azul (hoverId): CityView no lo muestra en Mirar/navegando; Editor lo borra al mover el mouse fuera de herramienta o en herramientas que no resaltan (si no quedaba pegado tras Borrar).
