@@ -131,6 +131,11 @@ export function buildLayout(doc) {
   // Primero: el ancho de cada esquina (la calle más ancha que llega), para no meter faroles ni autos adentro del cruce
   for (const e of deriveEdges(doc).values()) for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hwOf(e))
   L.nodeR = nodeR
+  // Vías de tranvía que llegan a cada esquina (para unirlas con curvas)
+  const isTram = (e) => e.rail === 'tranvia' || (!e.rail && e.lane === 'tranvia')
+  const tramDeg = {}
+  for (const e of deriveEdges(doc).values()) if (isTram(e)) for (const n of [e.a, e.b]) tramDeg[n] = (tramDeg[n] || 0) + 1
+  L.tramNet = { tracks: [], links: [] }
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
@@ -162,11 +167,19 @@ export function buildLayout(doc) {
     }
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
+    if (isTram(e)) {
+      // Dónde terminan los rieles en cada punta (desde ahí salen las curvas a las otras vías) y a qué distancia del eje va cada carril
+      const ave = AVE[e.kind]
+      const cuts = e.rail ? [e.a, e.b].map((n) => (tramDeg[n] > 1 ? 6 : 0)) : e.kind === 'bulevar' ? [e.a, e.b].map((n) => Math.max(nodeR[n] || 0, hw) + 1) : ave ? [5, 5] : [half + 1, half + 1]
+      const off = e.rail || e.kind === 'bulevar' ? 1.6 : ave ? 2 : half / 2
+      L.tramNet.tracks.push({ key: e.key, a: e.a, b: e.b, pts, cuts, off, lane: !e.rail })
+    }
     if (e.rail) {
-      addRailTrack(L, pts, e.rail)
+      const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
+      addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]))
       continue
     }
     roadNodes.add(e.a).add(e.b)
@@ -190,6 +203,7 @@ export function buildLayout(doc) {
     // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
     else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)
   }
+  addTramJunctions(L)
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
@@ -900,9 +914,79 @@ function catenary(L, segs, side, wires, every) {
 const RAIL = '#8a8d91'
 
 // Vía de tren (doble, con durmientes y catenaria) o de tranvía sobre pasto
-function addRailTrack(L, pts, kind) {
+// Esquinas de tranvía: rieles curvos de cada carril que llega a cada carril que sale (doblar o seguir derecho); los tranvías los siguen (L.tramNet.links)
+function addTramJunctions(L) {
+  const { tracks, links } = L.tramNet
+  const pointAt = (pts, d) => {
+    let acc = 0
+    for (let i = 1; i < pts.length; i++) {
+      const l = len(pts[i - 1], pts[i])
+      if (acc + l >= d || i === pts.length - 1) {
+        const u = l ? Math.max(0, Math.min(1, (d - acc) / l)) : 0
+        const A = pts[i - 1]
+        const B = pts[i]
+        return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u, tx: (B.x - A.x) / (l || 1), tz: (B.z - A.z) / (l || 1) }
+      }
+      acc += l
+    }
+    return { ...pts[0], tx: 0, tz: 1 }
+  }
+  const at = {}
+  tracks.forEach((t, ti) => {
+    const total = pathLen(t.pts)
+    t.total = total
+    for (const e of [0, 1]) {
+      const c = t.cuts[e]
+      if (total < c * 2 + 2) continue
+      const P = pointAt(t.pts, e ? total - c : c)
+      // u = hacia la esquina
+      const u = e ? { x: P.tx, z: P.tz } : { x: -P.tx, z: -P.tz }
+      ;(at[e ? t.b : t.a] ||= []).push({ ti, e, P, u, o: t.off, lane: t.lane })
+    }
+  })
+  for (const list of Object.values(at)) {
+    if (list.length < 2) continue
+    for (const I of list)
+      for (const J of list) {
+        if (I === J || I.ti === J.ti) continue
+        const v = { x: -J.u.x, z: -J.u.z }
+        if (I.u.x * v.x + I.u.z * v.z < -0.55) continue // casi media vuelta: no
+        // Carril de la derecha según hacia dónde se va
+        const S = { x: I.P.x - I.u.z * I.o, y: I.P.y, z: I.P.z + I.u.x * I.o }
+        const E = { x: J.P.x - v.z * J.o, y: J.P.y, z: J.P.z + v.x * J.o }
+        const cr = I.u.x * v.z - I.u.z * v.x
+        let C
+        const dSE = Math.hypot(E.x - S.x, E.z - S.z)
+        if (Math.abs(cr) < 0.08) C = { x: (S.x + E.x) / 2, z: (S.z + E.z) / 2 }
+        else {
+          // Donde se cruzan las dos rectas (S + s·u = E − t·v)
+          const wx = E.x - S.x
+          const wz = E.z - S.z
+          const sPar = (wx * v.z - wz * v.x) / cr
+          const sc = Math.max(0.5, Math.min(dSE * 1.2, sPar))
+          C = { x: S.x + I.u.x * sc, z: S.z + I.u.z * sc }
+        }
+        const n = Math.max(3, Math.ceil(dSE / 1.2))
+        const pts = []
+        for (let k = 0; k <= n; k++) {
+          const t = k / n
+          const a = (1 - t) * (1 - t)
+          const b = 2 * (1 - t) * t
+          const c = t * t
+          pts.push({ x: a * S.x + b * C.x + c * E.x, y: S.y + (E.y - S.y) * t, z: a * S.z + b * C.z + c * E.z })
+        }
+        links.push({ i: I.ti, ei: I.e, j: J.ti, ej: J.e, pts })
+        for (const sp of spans(pts, 0, pathLen(pts)).out) {
+          if (I.lane) strip(L, sp, 0, 2.4, 0.035, 0.03, '#9b968c')
+          for (const r of [-0.72, 0.72]) strip(L, sp, r, 0.16, 0.065, 0.05, '#c9ced3')
+        }
+      }
+  }
+}
+
+function addRailTrack(L, pts, kind, c0 = 0, c1 = 0) {
   const tren = kind === 'tren'
-  const { out } = spans(pts, 0, pathLen(pts))
+  const { out } = spans(pts, c0, pathLen(pts) - c1)
   const tracks = tren ? [-2.2, 2.2] : [-1.6, 1.6]
   for (const sp of out) {
     for (const o of tracks) {

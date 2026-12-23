@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { Instanced } from './CityView'
 import { live } from './Traffic'
 import { personAt } from './People'
+import { tramAt } from './Trams'
 import { geometries, materials } from './materials'
 import {
   addLot,
@@ -1384,9 +1385,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           clearTimeout(driveTimer.current)
           return onPerson(pp.p)
         }
-        // Mirar: clic sobre un auto = manejarlo
+        // Mirar: clic sobre un auto (o un tranvía) = manejarlo
         if (!onDrive || !cars) return
-        const c = carAt(e)
+        const tr = tramAt(e.ray, e.distance ?? Infinity)
+        const c = tr ? { tram: tr } : carAt(e)
         // Espera un instante: si es un doble clic, lo resuelve onDoubleClick
         if (c) {
           clearTimeout(driveTimer.current)
@@ -1396,7 +1398,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       onDoubleClick={(e) => {
         clearTimeout(driveTimer.current)
         // Mirar: doble clic sobre un auto = subirse; si no hay auto, vuela hasta ese punto
-        const c = navigating && onDrive && cars ? carAt(e) : null
+        const tr = navigating && onDrive ? tramAt(e.ray, e.distance ?? Infinity) : null
+        const c = tr ? { tram: tr } : navigating && onDrive && cars ? carAt(e) : null
         if (c) onDrive(c)
         else if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
         if (tool === 'medir') setMeas([])

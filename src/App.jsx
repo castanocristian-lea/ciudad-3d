@@ -20,6 +20,7 @@ import { StreetView, WalkButton } from './StreetView'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
+import { TramDrive, TramHud, Trams } from './city/Trams'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -274,6 +275,8 @@ export default function App() {
 
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Paradas de tranvía (los tranvías frenan ahí)
+  const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia').map((q) => ({ x: q.x, z: q.z })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
@@ -322,7 +325,7 @@ export default function App() {
         <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
         <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} />
-        {driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
+        {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -351,6 +354,7 @@ export default function App() {
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
+            {layout && <Trams tramNet={layout.tramNet} stops={tramStops} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
@@ -407,7 +411,7 @@ export default function App() {
       >
         🚗
       </button>
-      {driving && <DriveHud onExit={stopDrive} />}
+      {driving && (driving.tram ? <TramHud onExit={stopDrive} /> : <DriveHud onExit={stopDrive} />)}
       {driving && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
       {doc && (
         <SearchBox
