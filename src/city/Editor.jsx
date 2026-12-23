@@ -796,6 +796,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
         // Un árbol solo reemplaza a otro árbol (y nada reemplaza árboles salvo otro árbol encima)
         if ((toolDef.place === 'arbol') !== (q.type === 'arbol')) continue
+        // Un portón se mete entre torres, murallas y calles: solo reemplaza a otro portón
+        if (toolDef.place === 'puerta' && q.type !== 'puerta') continue
         const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
         if (rectsOverlap(pose, { ...q, ...qs })) d = deletePlace(d, id)
       }
