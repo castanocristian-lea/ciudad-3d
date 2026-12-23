@@ -214,8 +214,13 @@ export function buildLayout(doc) {
   const prints = places.map(([, p]) => footprint(p)).filter(Boolean)
   if (prints.length) {
     // Rieles y carriles (keep) siguen de largo: una parada en el medio de la calle no los corta
-    const free = (it) => it.keep || !prints.some((f) => inRect(f, it.x, it.z))
-    for (const k of [...LISTS, 'trees', 'streetSigns']) L[k] = L[k].filter(free)
+    // Puertas y portones (soft) se pasan por debajo: solo sacan árboles, faroles y carteles; calles, veredas y puentes siguen enteros
+    const hard = prints.filter((f) => !f.soft)
+    const SOFT_LISTS = new Set(['trees', 'lamps', 'streetSigns', 'signs'])
+    for (const k of [...LISTS, 'trees', 'streetSigns']) {
+      const P = SOFT_LISTS.has(k) ? prints : hard
+      if (P.length) L[k] = L[k].filter((it) => it.keep || !P.some((f) => inRect(f, it.x, it.z)))
+    }
   }
   for (const [id, p0] of places) {
     // Épocas nuevas: el local se arma con la arquitectura de su familia (los colores salen de la época real)
@@ -1083,6 +1088,7 @@ function footprint(p) {
   if (p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
+  if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
   return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
 }
 
