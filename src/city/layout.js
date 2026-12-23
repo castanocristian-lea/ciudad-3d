@@ -249,6 +249,8 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
+    else if (p.type === 'carruaje') carriage(rnd, p, L, id)
+    else if (p.type === 'barco') boat(rnd, { ...p, y: Math.max(p.y, WATER_Y) }, L, id)
     else if (p.type === 'arbol') {
       // Árbol suelto: tamaño y tono un poco distintos cada vez
       const kind = p.variant || 'redondo'
@@ -1106,7 +1108,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'arbol' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
+  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
@@ -2061,6 +2063,233 @@ function castle(rnd, p, L, id) {
   for (let k = 0; k < 9; k++) for (const sd of [-1, 1]) L.trees.push({ ...T.W(sd * 70, -50 + k * 13), y: y0 + 0.3, s: 1, kind: 'conifera', color: '#2f5a2e' })
   for (const [lx, lz] of [[-12, 30], [12, 30], [-20, -10], [20, -10]]) L.lamps.push({ ...T.W(lx, lz), y: y0 + 0.15 })
   addPlaceMeta(L, id, p, T, 150, 124, 50)
+}
+
+// ---------- Carruajes y barcos ----------
+function vehicleKit(p, L) {
+  const T = placeFrame(p)
+  const y = p.y
+  const B = (lx, lz, w, d, by, h, color, ry = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, by, h, color), ry: p.ry + ry, keep: true })
+  const C = (lx, lz, by, r, h, color) => L.cyls.push({ ...T.W(lx, lz), y: by, r, h, color })
+  // Rueda: eje a lo largo de z local (de costado), centro (lx, cy, lz)
+  const wheel = (lx, lz, cy, r, t, color = '#3a2a1c') => {
+    const q = T.W(lx, lz - t / 2)
+    L.cyls.push({ x: q.x, z: q.z, y: cy, r, h: t, color, rx: Math.PI / 2, ry: p.ry })
+    const q2 = T.W(lx, lz - t / 2 - 0.02)
+    L.cyls.push({ x: q2.x, z: q2.z, y: cy, r: r * 0.25, h: t + 0.04, color: '#c9a33a', rx: Math.PI / 2, ry: p.ry })
+  }
+  // Persona sentada o parada (mirando a +x)
+  const person = (lx, lz, by, coat = '#2b2f3a', hat = '#1c1c1c', s = 1) => {
+    B(lx, lz, 0.32 * s, 0.42 * s, by, 0.7 * s, coat)
+    C(lx, lz, by + 0.72 * s, 0.13 * s, 0.26 * s, '#e0b48f')
+    if (hat) C(lx, lz, by + 0.96 * s, 0.15 * s, 0.16 * s, hat)
+  }
+  // Caballo mirando a +x (patas, cuerpo, cuello, cabeza, cola)
+  const horse = (lx, lz, by, color = '#6b4528', mane = '#2a1a10', plume) => {
+    for (const ox of [-0.75, 0.75]) for (const oz of [-0.22, 0.22]) B(lx + ox, lz + oz, 0.16, 0.16, by, 1.05, color)
+    B(lx, lz, 2.0, 0.66, by + 1.0, 0.75, color)
+    B(lx + 1.05, lz, 0.5, 0.42, by + 1.45, 0.85, color, 0)
+    B(lx + 1.38, lz, 0.75, 0.32, by + 2.0, 0.36, color)
+    B(lx + 0.95, lz, 0.25, 0.1, by + 1.6, 0.85, mane)
+    B(lx - 1.08, lz, 0.18, 0.14, by + 1.05, 0.75, mane)
+    for (const oz of [-0.1, 0.1]) B(lx + 1.15, lz + oz, 0.1, 0.06, by + 2.34, 0.2, color)
+    if (plume) C(lx + 1.15, lz, by + 2.4, 0.08, 0.5, plume)
+  }
+  return { T, y, B, C, wheel, person, horse }
+}
+
+function carriage(rnd, p, L, id) {
+  const K = vehicleKit(p, L)
+  const { y, B, C, wheel, person, horse } = K
+  const v = p.variant || 'carroza'
+  const GOLD2 = '#d4a93a'
+  if (v === 'carroza') {
+    // Caja dorada y bordó sobre ballestas, techo curvo con corona, cuatro caballos blancos con penachos
+    const BX = -2.8
+    for (const s of [-1, 1]) {
+      wheel(BX - 1.5, s * 1.35, 1.0, 1.0, 0.14, '#5a1e1e')
+      wheel(BX + 1.9, s * 1.35, 0.75, 0.75, 0.14, '#5a1e1e')
+    }
+    B(BX + 0.2, 0, 4.6, 0.25, y + 0.85, 0.15, GOLD2)
+    B(BX, 0, 2.6, 2.1, y + 1.35, 1.8, '#6b1420')
+    B(BX, 0, 2.2, 2.14, y + 1.55, 1.1, '#2b2f3a')
+    for (const sx of [-1.3, 1.3]) B(BX + sx, 0, 0.12, 2.2, y + 1.3, 1.9, GOLD2)
+    B(BX, 0, 2.8, 2.24, y + 1.25, 0.15, GOLD2)
+    for (let k = 0; k < 4; k++) B(BX, 0, 2.6 - k * 0.45, 2.1 - k * 0.3, y + 3.15 + k * 0.16, 0.16, k % 2 ? GOLD2 : '#6b1420')
+    C(BX, 0, y + 3.8, 0.3, 0.3, GOLD2)
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2
+      C(BX + Math.cos(a) * 0.26, Math.sin(a) * 0.26, y + 4.1, 0.06, 0.3, GOLD2)
+    }
+    for (const s of [-1, 1]) for (const sx of [-1.35, 1.35]) C(BX + sx, s * 1.15, y + 3.15, 0.12, 0.4, GOLD2)
+    // Pescante con cochero y lacayos atrás
+    B(BX + 2.2, 0, 1.0, 1.6, y + 1.9, 0.5, '#6b1420')
+    person(BX + 2.2, 0, y + 2.4, '#6b1420', '#1c1c1c')
+    for (const s of [-0.4, 0.4]) person(BX - 1.75, s, y + 1.5, '#6b1420', '#1c1c1c')
+    // Lanza y caballos
+    B(BX + 4.5, 0, 5, 0.1, y + 1.1, 0.1, '#3a2a1c')
+    for (const ox of [1.0, 3.6]) for (const s of [-1, 1]) horse(BX + 3.6 + ox, s * 0.6, y, '#ece8df', '#d9d3c4', '#c0392b')
+  } else if (v === 'fiacre') {
+    const BX = -1.8
+    for (const s of [-1, 1]) {
+      wheel(BX - 0.9, s * 1.1, 0.75, 0.75, 0.1, '#1c1c1c')
+      wheel(BX + 1.2, s * 1.1, 0.55, 0.55, 0.1, '#1c1c1c')
+    }
+    B(BX, 0, 2.4, 1.8, y + 0.9, 0.7, '#1c1c1c')
+    B(BX - 0.6, 0, 1.0, 1.7, y + 1.6, 0.4, '#5a1e1e')
+    // Capota plegada
+    for (let k = 0; k < 4; k++) B(BX - 1.1 + k * 0.12, 0, 0.12, 1.8, y + 1.6 + k * 0.28, 0.3 - k * 0.04, '#1c1c1c')
+    B(BX + 1.0, 0, 0.8, 1.3, y + 1.4, 0.4, '#1c1c1c')
+    person(BX + 1.0, 0, y + 1.8, '#2b2f3a', '#1c1c1c')
+    person(BX - 0.5, 0.4, y + 1.95, '#8a4b6b', '#f2e6d0', 0.9)
+    B(BX + 3.0, 0, 3.0, 0.08, y + 1.0, 0.08, '#3a2a1c')
+    for (const s of [-1, 1]) horse(BX + 4.0, s * 0.55, y, s > 0 ? '#2a1a10' : '#5a3a22', '#1a120a')
+  } else if (v === 'diligencia') {
+    const BX = -2.5
+    for (const s of [-1, 1]) {
+      wheel(BX - 1.4, s * 1.25, 0.95, 0.95, 0.14, '#8a2a1e')
+      wheel(BX + 1.6, s * 1.25, 0.7, 0.7, 0.14, '#8a2a1e')
+    }
+    B(BX, 0, 3.0, 2.0, y + 1.1, 2.0, '#2f4a35')
+    for (const sx of [-0.7, 0.7]) B(BX + sx, 0, 0.8, 2.04, y + 1.8, 0.8, '#1f2a33')
+    B(BX, 0, 3.2, 2.1, y + 3.1, 0.15, '#c9a33a')
+    for (let k = 0; k < 4; k++) B(BX - 0.9 + k * 0.6, (k % 2 ? 0.3 : -0.3), 0.55, 0.8, y + 3.25, 0.5, pick(rnd, ['#7a5a3a', '#5e4630', '#8a6a44']))
+    B(BX + 1.9, 0, 0.9, 1.7, y + 2.0, 0.4, '#2f4a35')
+    person(BX + 1.9, 0, y + 2.4, '#5e3a24', '#3a2a1c')
+    B(BX + 5, 0, 5.5, 0.1, y + 1.0, 0.1, '#3a2a1c')
+    for (const ox of [1.0, 3.6]) for (const s of [-1, 1]) horse(BX + 3.4 + ox, s * 0.6, y, pick(rnd, ['#6b4528', '#5a3a22', '#7a5030']), '#2a1a10')
+  } else if (v === 'carreta') {
+    const BX = -1.5
+    for (const s of [-1, 1]) wheel(BX, s * 1.15, 0.85, 0.85, 0.16, '#5e4630')
+    B(BX, 0, 2.8, 2.0, y + 0.85, 0.2, '#7a5a3a')
+    for (const s of [-1, 1]) B(BX, s * 0.95, 2.8, 0.1, y + 1.05, 0.5, '#6b4b30')
+    B(BX, 0, 2.6, 1.8, y + 1.05, 0.9, '#d9b75a')
+    B(BX - 0.2, 0.2, 1.6, 1.2, y + 1.95, 0.4, '#e2c46a')
+    B(BX + 2.2, 0, 2.6, 0.12, y + 0.9, 0.1, '#5e4630')
+    horse(BX + 3.8, 0, y, '#7a5030', '#3a2414')
+    person(BX + 1.3, 0.3, y, '#6b5a3a', '#8a7a4a', 1.1)
+  } else {
+    // Dos caballeros con armadura, lanza y estandarte
+    for (const [oz, col, flag] of [[-1.2, '#ece8df', '#9e1b1b'], [1.2, '#2a1a10', '#1d3f8f']]) {
+      horse(0, oz, y, col, '#1a120a', flag)
+      B(0, oz, 2.1, 0.75, y + 1.15, 0.5, flag)
+      B(-0.1, oz, 0.4, 0.45, y + 1.75, 0.8, '#a9b0b5')
+      C(-0.1, oz, y + 2.55, 0.18, 0.38, '#a9b0b5')
+      C(-0.1, oz, y + 2.93, 0.05, 0.3, flag)
+      C(0.15, oz + 0.3, y + 1.3, 0.05, 3.2, '#5e4630')
+      B(0.15, oz + 0.3, 0.04, 0.6, y + 3.7, 0.5, flag)
+    }
+  }
+  L.hits.push({ id, x: p.x, y, z: p.z, w: sizeOf(p).w, d: sizeOf(p).d, h: 3, ry: p.ry })
+}
+
+// Barcos: proa = +z local; flotan sobre el agua (casco hundido un poco)
+function boat(rnd, p, L, id) {
+  const K = vehicleKit(p, L)
+  const { y, B, C, person } = K
+  const v = p.variant || 'barcaReal'
+  const GOLD2 = '#d4a93a'
+  // Casco afinado hacia las puntas con cajas escalonadas
+  const hull = (len, wid, hgt, color, trim, sink = 0.5, bow = 0.35) => {
+    const n = 10
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const zc = -len / 2 + t * len
+      const taper = Math.pow(Math.sin(Math.PI * Math.min(1, t / (1 - bow * 0.3))), 0.6)
+      B(0, zc, Math.max(0.3, wid * taper), len / n + 0.02, y - sink, hgt, color)
+      if (trim) B(0, zc, Math.max(0.35, wid * taper) + 0.06, len / n + 0.02, y - sink + hgt - 0.12, 0.16, trim)
+    }
+  }
+  const oar = (lz, side, by, l = 3) => B(side * (l / 2), lz, l, 0.08, by, 0.06, '#6b4b30', side * 0.25)
+  if (v === 'remos') {
+    hull(4.4, 1.4, 0.75, '#8a5a34', '#5e3a24', 0.3)
+    B(0, 0, 1.3, 0.3, y + 0.25, 0.1, '#6b4b30')
+    person(0, -0.3, y + 0.35, '#3b5a7a', '#c9a24a')
+    for (const s of [-1, 1]) oar(-0.1, s, y + 0.5, 2.6)
+  } else if (v === 'gondola') {
+    hull(10, 1.4, 0.65, '#141414', '#c9a33a', 0.3, 0.6)
+    // Puntas curvas y ferro
+    for (let k = 0; k < 4; k++) B(0, 5 + k * 0.25, 0.3, 0.3, y + 0.35 + k * 0.25, 0.3, '#141414')
+    B(0, 5.9, 0.06, 0.5, y + 1.3, 0.8, '#d9d9d9')
+    for (let k = 0; k < 3; k++) B(0, -5 - k * 0.22, 0.3, 0.3, y + 0.35 + k * 0.2, 0.3, '#141414')
+    B(0, 0.6, 1.1, 1.4, y + 0.35, 0.35, '#7a1420')
+    person(0, -3.8, y + 0.35, '#f2f2f2', '#d9c38a', 1.2)
+    B(0, -3.8, 0.06, 0.06, y - 0.3, 2.6, '#6b4b30')
+  } else if (v === 'velero') {
+    hull(8.5, 2.6, 1.2, '#f2f2f2', '#1f3a5a', 0.5)
+    C(0, 0.5, y + 0.6, 0.08, 9, '#c9c3b6')
+    // Vela mayor triangular y foque
+    for (let k = 0; k < 10; k++) B(0, 0.5 - (3.2 * (1 - k / 10)) / 2 - 0.1, 0.04, 3.2 * (1 - k / 10), y + 1.4 + k * 0.78, 0.78, '#f7f4ea')
+    for (let k = 0; k < 8; k++) B(0, 0.7 + (2.2 * (1 - k / 8)) / 2, 0.04, 2.2 * (1 - k / 8), y + 1.2 + k * 0.85, 0.85, '#f0ece0')
+    person(0, -3, y + 0.7, '#c0392b', null)
+  } else if (v === 'barcaReal') {
+    // Barca dorada con dosel de terciopelo rojo, remeros a ambos lados, corona en la proa y banderas
+    hull(19, 4, 1.4, '#6b1420', GOLD2, 0.5, 0.5)
+    B(0, 0, 3.6, 17, y + 0.85, 0.12, '#8a6a44')
+    for (let k = 0; k < 5; k++) for (const s of [-1, 1]) {
+      const lz = -5 + k * 2.2
+      person(s * 1.2, lz, y + 0.95, '#f2e6d0', '#6b1420', 0.9)
+      oar(lz, s, y + 1.1, 4.2)
+    }
+    // Dosel en popa
+    for (const sx of [-1.2, 1.2]) for (const lz of [-7.5, -4.5]) C(sx, lz, y + 0.95, 0.09, 2.6, GOLD2)
+    B(0, -6, 2.8, 3.6, y + 3.5, 0.25, '#9e1b1b')
+    for (let k = 0; k < 3; k++) B(0, -6, 2.4 - k * 0.6, 3.2 - k * 0.8, y + 3.75 + k * 0.22, 0.22, k % 2 ? GOLD2 : '#9e1b1b')
+    C(0, -6, y + 4.4, 0.25, 0.4, GOLD2)
+    B(0, -6, 1.6, 1.4, y + 0.95, 0.5, '#9e1b1b')
+    person(0, -6, y + 1.45, '#5a2a6a', '#d4a93a')
+    // Proa: mascarón dorado y corona
+    for (let k = 0; k < 5; k++) B(0, 9.2 + k * 0.25, 0.4, 0.3, y + 0.6 + k * 0.35, 0.4, GOLD2)
+    C(0, 10.5, y + 2.4, 0.35, 0.35, GOLD2)
+    for (const lz of [-9.3, 9]) {
+      C(0, lz, y + 0.9, 0.05, 3, '#3a2a1c')
+      B(0, lz - 0.7, 0.04, 1.3, y + 3.2, 0.8, '#9e1b1b')
+      B(0, lz - 0.7, 0.05, 1.3, y + 3.45, 0.2, GOLD2)
+    }
+  } else if (v === 'vapor') {
+    // Vapor de ruedas del Danubio/Moldava: casco blanco, dos cubiertas, chimenea con franja, ruedas de paletas
+    hull(38, 8, 2.4, '#f2efe6', '#1f2a33', 1.0, 0.4)
+    B(0, -2, 6.4, 24, y + 1.4, 2.4, '#f7f4ea')
+    for (let k = 0; k < 11; k++) for (const s of [-1, 1]) B(s * 3.22, -13 + k * 2.2, 0.06, 1.2, y + 2.2, 1.0, '#2f3b44')
+    B(0, -2, 7.2, 25, y + 3.8, 0.2, '#c9b9a0')
+    B(0, -4, 5, 14, y + 4.0, 2.0, '#f7f4ea')
+    for (let k = 0; k < 6; k++) for (const s of [-1, 1]) B(s * 2.52, -10 + k * 2.2, 0.06, 1.1, y + 4.5, 0.9, '#2f3b44')
+    B(0, -4, 5.6, 15, y + 6.0, 0.2, '#c9b9a0')
+    B(0, 6, 3, 3, y + 4.0, 2.4, '#f7f4ea')
+    C(0, 1, y + 4, 0.9, 6, '#1c1c1c')
+    C(0, 1, y + 8.2, 0.95, 0.8, '#9e1b1b')
+    // Ruedas de paletas a los costados (cajas semicirculares)
+    for (const s of [-1, 1]) {
+      const q = K.T.W(s * 4.0, 2)
+      L.cyls.push({ x: q.x, z: q.z, y: y + 0.6, r: 3, h: 1.4, color: '#f2efe6', rx: Math.PI / 2, ry: p.ry + Math.PI / 2 + (s < 0 ? Math.PI : 0) })
+      B(s * 4.7, 2, 0.5, 6.4, y + 0.6, 3.2, '#9e1b1b')
+    }
+    for (const lz of [-17, 17]) C(0, lz, y + 1.4, 0.06, 5, '#3a2a1c')
+    B(0, -17.6, 0.04, 1.4, y + 5.4, 0.5, '#9e1b1b')
+    B(0, -17.6, 0.05, 1.4, y + 5.9, 0.5, '#f2f2f2')
+    B(0, -17.6, 0.04, 1.4, y + 5.0, 0.4, '#f2f2f2')
+    for (let k = 0; k < 6; k++) person(range(rnd, -2.5, 2.5), range(rnd, -12, 6), y + 4.2, pick(rnd, ['#2b2f3a', '#8a4b6b', '#3b5a7a', '#f2e6d0']), pick(rnd, ['#1c1c1c', '#f2e6d0', null]))
+  } else {
+    // Galeón: castillos de proa y popa, tres mástiles con velas cuadradas, troneras y banderas
+    hull(40, 10, 5, '#5e3a24', '#c9a33a', 2.2, 0.45)
+    for (const s of [-1, 1]) for (let k = 0; k < 10; k++) B(s * 4.4, -13 + k * 2.8, 0.1, 0.7, y + 0.2, 0.6, '#1c1c1c')
+    B(0, -15, 8, 9, y + 2.8, 4, '#6b4528')
+    B(0, -15, 8.3, 9.3, y + 6.8, 0.3, '#c9a33a')
+    for (let k = 0; k < 4; k++) B(0, -19.5, 7, 0.1, y + 3.4 + k * 0.9, 0.5, '#e8c46a')
+    B(0, 15, 6, 6, y + 2.8, 2.5, '#6b4528')
+    C(0, 21, y + 2.5, 0.25, 6, '#5e3a24')
+    for (const [lz, H] of [[10, 22], [-2, 28], [-12, 18]]) {
+      C(0, lz, y + 2.8, 0.35, H, '#4a3020')
+      for (const [lv, w] of [[0.3, 9], [0.62, 7], [0.88, 4.5]]) {
+        B(0, lz + 0.3, w, 0.12, y + 2.8 + H * lv, H * 0.24, '#f2ece0')
+        B(0, lz, w + 0.6, 0.18, y + 2.8 + H * lv + H * 0.24, 0.18, '#4a3020')
+      }
+      B(0, lz - 1.2, 0.04, 2.4, y + 2.8 + H, 1.2, '#9e1b1b')
+      B(0, lz - 1.2, 0.05, 2.4, y + 2.8 + H + 0.45, 0.3, '#c9a33a')
+    }
+    for (const sx of [-2.8, 2.8]) C(sx, -19.6, y + 6.2, 0.25, 0.6, '#ffcf6a')
+  }
+  L.hits.push({ id, x: p.x, y, z: p.z, w: sizeOf(p).w, d: sizeOf(p).d, h: 3, ry: p.ry })
 }
 
 // Calle (o puente) que pasa justo por (x,z): su altura en ese punto

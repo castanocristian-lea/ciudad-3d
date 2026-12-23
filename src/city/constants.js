@@ -61,6 +61,8 @@ export const PLACES = {
   aeropuerto: { label: 'Aeropuerto', icon: '✈️', w: 560, d: 240, h: 30, spot: true },
   parque: { label: 'Plaza', icon: '⛲', free: true },
   bosque: { label: 'Bosque', icon: '🌲', free: true },
+  carruaje: { label: 'Carruajes y jinetes', icon: '🐎', w: 10, d: 3, h: 3.5, spot: true },
+  barco: { label: 'Botes y barcos', icon: '⛵', w: 3, d: 9, h: 10, spot: true },
   arbol: { label: 'Árbol suelto', icon: '🌳', w: 3, d: 3, h: 8, spot: true },
   selva: { label: 'Selva', icon: '🌴', free: true },
 }
@@ -311,6 +313,21 @@ export const VARIANTS = {
     { id: 'rocosa', label: '🏔️ Rocosa' },
     { id: 'suave', label: '⛰️ Colinas suaves' },
   ],
+  carruaje: [
+    { id: 'carroza', label: '👑 Carroza imperial dorada (4 caballos blancos)', w: 13, d: 3.4, h: 4 },
+    { id: 'fiacre', label: '🎩 Fiacre de Viena / Praga (2 caballos, capota)', w: 7.5, d: 2.6, h: 3.2 },
+    { id: 'diligencia', label: '📯 Diligencia (4 caballos, equipaje arriba)', w: 12, d: 3, h: 3.8 },
+    { id: 'carreta', label: '🌾 Carreta medieval con heno', w: 6.5, d: 2.6, h: 3 },
+    { id: 'jinetes', label: '🛡️ Caballeros a caballo con estandarte', w: 4.5, d: 4.5, h: 4.5 },
+  ],
+  barco: [
+    { id: 'barcaReal', label: '👑 Barca real imperial (dosel rojo y remeros)', w: 5, d: 20, h: 7 },
+    { id: 'vapor', label: '⚓ Vapor de ruedas imperial (dos cubiertas)', w: 9, d: 40, h: 12 },
+    { id: 'galeon', label: '🏴 Galeón con tres mástiles', w: 11, d: 42, h: 36 },
+    { id: 'gondola', label: '🛶 Góndola con gondolero', w: 1.6, d: 11, h: 2.5 },
+    { id: 'velero', label: '⛵ Velero', w: 3, d: 9, h: 12 },
+    { id: 'remos', label: '🚣 Bote de remos', w: 1.6, d: 4.5, h: 1.6 },
+  ],
   arbol: [
     { id: 'redondo', label: '🌳 Tilo / plátano (copa redonda)' },
     { id: 'copa', label: '🌳 Roble (copa ancha)' },
@@ -352,7 +369,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -481,6 +498,8 @@ export const TOOLS = [
   { id: 'elevado', icon: '⬆️', label: 'Paso elevado', variantKey: 'pasoTipo', hint: 'Trazá lo que pasa POR ARRIBA (calle, vía o autopista): va en viaducto sobre pilares. Conectale calles a las puntas y se arman solas las rampas.' },
   placeTool('aeropuerto', 'Elegí el tamaño y hacé clic en un terreno grande y plano: pista, terminal, torre de control, hangares y aviones'),
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
+  placeTool('carruaje', 'Elegí el carruaje y hacé clic: sobre una calle queda a lo largo de ella; G gira'),
+  placeTool('barco', 'Elegí el barco y hacé clic sobre el agua (río, lago o mar): flota en la superficie; G gira'),
   placeTool('arbol', 'Elegí la especie y hacé clic: un árbol por clic, donde quieras (veredas, plazas, jardines). Alinear a cuadrícula ayuda a armar hileras'),
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
   placeTool('selva', 'Clic para una selva mediana, o arrastrá para elegir el tamaño (bien tupida)'),
@@ -502,7 +521,7 @@ export const GROUPS = [
   { id: 'zonas', icon: '🏘️', label: 'Zonas', desc: 'Pintá las manzanas: casas, edificios o comercios', tools: ['casas', 'edificios', 'comercios', 'vacio'] },
   { id: 'servicios', icon: '🏛️', label: 'Servicios', desc: 'Escuelas, salud, seguridad y bomberos', tools: ['colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel'] },
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle', tools: ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero'] },
-  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías y carriles exclusivos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril', 'aeropuerto'] },
+  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Estaciones, vías, carriles, carruajes y barcos', tools: ['tren', 'subte', 'colectivo', 'tranvia', 'via', 'carril', 'aeropuerto', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras y cruces', tools: ['senal', 'semaforo', 'luminaria', 'barrera', 'baranda', 'pasoNivel', 'bajoNivel', 'elevado', 'pasoBajo'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas, fuentes, castillos, palacios y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, jardines de palacio, bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'arbol', 'bosque', 'selva', 'zoologico'] },

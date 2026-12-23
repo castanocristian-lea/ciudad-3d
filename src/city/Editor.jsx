@@ -795,7 +795,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       for (const [id, q] of Object.entries(d.places || {})) {
         if (PLACES[q.type]?.free || PLACES[q.type]?.line) continue // murallas y barandas no se reemplazan
         // Un árbol solo reemplaza a otro árbol (y nada reemplaza árboles salvo otro árbol encima)
-        if ((toolDef.place === 'arbol') !== (q.type === 'arbol')) continue
+        // Árboles, carruajes y barcos no borran nada ni los borra otra cosa (solo uno igual encima)
+        const DECOR = ['arbol', 'carruaje', 'barco']
+        if ((DECOR.includes(toolDef.place) || DECOR.includes(q.type)) && toolDef.place !== q.type) continue
         // Un portón se mete entre torres, murallas y calles: solo reemplaza a otro portón
         if (toolDef.place === 'puerta' && q.type !== 'puerta') continue
         const qs = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }

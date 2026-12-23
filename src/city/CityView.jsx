@@ -70,7 +70,7 @@ export function Instanced({ items, geometry, material, map, castShadow = true, r
 const boxMap = (b) => ({ x: b.x, y: b.y, z: b.z, ry: b.ry, sx: b.w, sy: b.h, sz: b.d, color: b.color })
 const dashMap = (d) => ({ x: d.x, y: d.y, z: d.z, ry: d.ry, sx: 0.25, sy: 0.02, sz: 2.2 })
 const discMap = (n) => ({ x: n.x, y: BASE_Y, z: n.z, sx: n.r, sy: n.y + 0.05 - BASE_Y, sz: n.r })
-const cylMap = (c) => ({ x: c.x, y: c.y, z: c.z, sx: c.r, sy: c.h, sz: c.r, color: c.color })
+const cylMap = (c) => ({ x: c.x, y: c.y, z: c.z, sx: c.r, sy: c.h, sz: c.r, rx: c.rx, ry: c.ry, color: c.color })
 const trunkMap = (t) => ({ x: t.x, z: t.z, y: t.y, sx: t.s, sy: 3 * t.s, sz: t.s })
 const crownMap = (t) => ({ x: t.x, z: t.z, y: t.y + 4 * t.s, sx: 2.2 * t.s, sy: 2.6 * t.s, sz: 2.2 * t.s, ry: t.x * 0.37, color: t.color })
 // Especies: copa redonda, conífera (cono en capas), álamo (alto y fino) y palmera
