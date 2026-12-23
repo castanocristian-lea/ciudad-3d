@@ -66,6 +66,7 @@ export default function App() {
   const [time, setTime] = useState('dia')
   const night = time === 'noche'
   const [tool, setTool] = useState('mirar')
+  const [extend, setExtend] = useState(null)
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla', placeEra: 'original' })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
   const [menuOpen, setMenuOpen] = useState(true)
@@ -301,6 +302,7 @@ export default function App() {
             setHoverId={setHoverId}
             onName={askName}
             onPick={setPicked}
+            extend={extend}
             onFly={(p) => !walking && !driving && setFly({ points: [p], zoom: 0.5 })}
             cars={layout?.cars}
             onDrive={(c) => {
@@ -475,6 +477,11 @@ export default function App() {
             <EditPanel
               doc={doc}
               sel={picked}
+              onExtend={(x) => {
+                if (x.variantKey && x.variant) setOptions((o) => ({ ...o, variants: { ...o.variants, [x.variantKey]: x.variant } }))
+                setTool(x.tool)
+                setExtend({ ...x, n: Date.now() })
+              }}
               apply={(fn) => {
                 checkpoint()
                 setDoc(fn(doc))

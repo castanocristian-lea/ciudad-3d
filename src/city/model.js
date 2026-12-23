@@ -384,10 +384,50 @@ export function setUse(doc, id, use, variant = null, era, floors) {
 
 // ---------- Calles sueltas y puentes ----------
 // p y q: { id? , x, z }. Devuelve la ciudad nueva y la esquina donde terminó (para seguir la calle)
+// Punto más cercano sobre una calle (≤ maxD): para unir lo que toca una calle en el medio de la cuadra
+export function nearestOnStreet(doc, x, z, maxD = 6) {
+  let best = null
+  for (const e of deriveEdges(doc).values()) {
+    const pts = sampleEdge(doc, e.a, e.b)
+    for (let i = 0; i < pts.length - 1; i++) {
+      const A = pts[i]
+      const B = pts[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / l2))
+      const px = A.x + dx * t
+      const pz = A.z + dz * t
+      const d = Math.hypot(px - x, pz - z)
+      if (d < maxD && (!best || d < best.d)) best = { d, x: px, z: pz, key: e.key, a: e.a, b: e.b, straight: pts.length === 2, inBlock: e.inBlock }
+    }
+  }
+  return best
+}
+
 export function addStreet(doc, p, q, bridge, rail, extra = {}) {
   const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets } }
   const node = (pt) => {
     let id = pt.id && next.nodes[pt.id] ? pt.id : nearestNode(next.nodes, pt.x, pt.z, 8)
+    // Toca una calle suelta en el medio de la cuadra: se parte en dos y queda un cruce
+    if (!id) {
+      const h = nearestOnStreet(next, pt.x, pt.z, 6)
+      const old = h && next.streets[h.key]
+      if (old && h.straight && Math.hypot(h.x - next.nodes[h.a].x, h.z - next.nodes[h.a].z) > 6 && Math.hypot(h.x - next.nodes[h.b].x, h.z - next.nodes[h.b].z) > 6) {
+        id = `n${next.nextId++}`
+        const A = next.nodes[h.a]
+        const B = next.nodes[h.b]
+        const t = Math.hypot(h.x - A.x, h.z - A.z) / (Math.hypot(B.x - A.x, B.z - A.z) || 1)
+        next.nodes[id] = { x: h.x, y: A.y + (B.y - A.y) * t, z: h.z, ...(A.lv && A.lv === B.lv ? { lv: A.lv } : {}) }
+        delete next.streets[h.key]
+        for (const k2 of [edgeKey(h.a, id), edgeKey(id, h.b)]) {
+          const [x1, x2] = k2.split('|')
+          next.streets[k2] = { ...old, a: x1, b: x2 }
+          if (doc.lanes?.[h.key]) next.lanes = { ...(next.lanes || doc.lanes), [k2]: doc.lanes[h.key] }
+          if (doc.pave?.[h.key]) next.pave = { ...(next.pave || doc.pave), [k2]: doc.pave[h.key] }
+        }
+      }
+    }
     if (!id) {
       id = `n${next.nextId++}`
       next.nodes[id] = { x: pt.x, y: Math.max(0, heightAt(doc.terrain, pt.x, pt.z)), z: pt.z, ...(extra.lv ? { lv: extra.lv } : {}) }

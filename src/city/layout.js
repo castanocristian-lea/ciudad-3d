@@ -228,7 +228,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
-    else if (p.type === 'sendero') footPath(p, L, id, doc.terrain)
+    else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
     else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, places.filter(([, q]) => q.type === 'puerta').map(([, q]) => ({ x: q.x, z: q.z, ry: q.ry, ...sizeOf(q) })))
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
@@ -1477,7 +1477,51 @@ function archOver(L, T, y, span, rise, thick, depth, color) {
 
 // ---------- Senderos peatonales (uno por época) ----------
 // Tramos de ≤3 m apoyados en el terreno; cada época con su piso, bordes y algo de equipamiento
-function footPath(p, L, id, terrain) {
+// Lo que puede tocar un sendero: otros senderos (polilíneas con medio ancho) y calles. order = si se dibujó antes
+function joinsFor(doc, id) {
+  if (!doc.__joins) {
+    const lines = []
+    for (const [pid, q] of Object.entries(doc.places || {})) {
+      if (q.type !== 'sendero') continue
+      let pts = q.pts?.length > 1 ? q.pts : null
+      if (!pts) {
+        const T0 = placeFrame(q)
+        pts = [T0.W(0, -(q.d || 2) / 2), T0.W(0, (q.d || 2) / 2)]
+      }
+      lines.push({ id: pid, pts, hw: (PATH_W[q.variant || 'austro'] || 3) / 2 })
+    }
+    const hwR = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : doc.road / 2)
+    for (const e of deriveEdges(doc).values()) lines.push({ id: 'road', road: true, pts: sampleEdge(doc, e.a, e.b), hw: hwR(doc.streets?.[e.key] || {}) + 2 })
+    Object.defineProperty(doc, '__joins', { value: lines, enumerable: false, configurable: true })
+  }
+  const all = doc.__joins
+  const idx = all.findIndex((l) => l.id === id)
+  return { all, idx }
+}
+const segDist = (x, z, pts) => {
+  let m = Infinity
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+    m = Math.min(m, Math.hypot(A.x + dx * t - x, A.z + dz * t - z))
+  }
+  return m
+}
+
+function footPath(p, L, id, terrain, joins) {
+  // inside(x,z,soloAntes): el punto cae dentro de otro sendero o de una calle → ahí se unen (sin cordones)
+  const inside = (x, z, before) => {
+    if (!joins) return false
+    for (let j = 0; j < joins.all.length; j++) {
+      const o = joins.all[j]
+      if (j === joins.idx || (before && !o.road && j > joins.idx)) continue
+      if (segDist(x, z, o.pts) < o.hw - 0.1) return true
+    }
+    return false
+  }
   const v = p.variant || 'austro'
   const W = PATH_W[v] || 3
   let pts = p.pts?.length > 1 ? p.pts : null
@@ -1501,8 +1545,20 @@ function footPath(p, L, id, terrain) {
       const cx = A.x + (B.x - A.x) * t
       const cz = A.z + (B.z - A.z) * t
       const T = placeFrame({ x: cx, z: cz, ry })
-      const g = ground(cx, cz)
-      const box = (lx, w, y, h, color, d = sl + 0.06, lz = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
+      // Tramo encimado sobre un sendero anterior o una calle: si está entero adentro no se dibuja; si asoma, va 3 cm más bajo (sin pelearse con el otro piso)
+      const e0 = T.W(0, -sl / 2)
+      const e1 = T.W(0, sl / 2)
+      if (inside(e0.x, e0.z, true) && inside(e1.x, e1.z, true)) continue
+      const g = ground(cx, cz) - (inside(cx, cz, true) ? 0.03 : 0)
+      const box0 = (lx, w, y, h, color, d = sl + 0.06, lz = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
+      // Bordes y equipamiento a los costados: no dentro de otro sendero o calle
+      const box = (lx, w, y, h, color, d, lz) => {
+        if (Math.abs(lx) > 0.3 * W) {
+          const q = T.W(lx, lz || 0)
+          if (inside(q.x, q.z, false)) return
+        }
+        box0(lx, w, y, h, color, d, lz)
+      }
       const at = run + sl * (k + 0.5)
       const every = (m) => Math.floor((at - sl / 2) / m) !== Math.floor((at + sl / 2) / m)
       if (v === 'medieval') {

@@ -40,7 +40,18 @@ function resizePlace(q, type, variant, road) {
 }
 
 // Panel de "Cambiar": muestra los estilos posibles de lo que se eligió
-export default function EditPanel({ doc, sel, apply }) {
+function ExtendButton({ onClick }) {
+  return (
+    <div className="mb-1">
+      <button onClick={onClick} className="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-medium hover:bg-emerald-400">
+        ↔️ Seguir estirando
+      </button>
+      <p className="mt-1 text-[11px] text-white/50">Después hacé clic hasta donde la quieras llevar: se estira desde la punta más cercana, clic tras clic. Esc termina.</p>
+    </div>
+  )
+}
+
+export default function EditPanel({ doc, sel, apply, onExtend }) {
   if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Todavía no elegiste nada.</p>
   const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
 
@@ -96,6 +107,12 @@ export default function EditPanel({ doc, sel, apply }) {
             />
           </>
         )}
+        {PLACES[q.type]?.line && (
+          <>
+            <div className={label}>Estirar</div>
+            <ExtendButton onClick={() => onExtend?.({ tool: q.type, variantKey: VARIANTS[q.type] ? q.type : null, variant: q.variant, placeId: sel.id })} />
+          </>
+        )}
         {!PLACES[q.type]?.line && !PLACES[q.type]?.free && (
           <>
             <div className={label}>Girar</div>
@@ -119,11 +136,20 @@ export default function EditPanel({ doc, sel, apply }) {
   }
 
   const st = doc.streets?.[sel.id]
-  if (!st) return null
+  const [na, nb] = String(sel.id).split('|')
+  if (!st && !(doc.nodes[na] && doc.nodes[nb])) return null
+  // Para seguir la calle con el mismo tipo
+  const streetTool = st?.rail ? { tool: 'via', variantKey: 'via', variant: st.rail } : { tool: 'calle', variantKey: 'calle', variant: st?.kind && ['autopista', 'autovia', 'avenida', 'bulevar'].includes(st.kind) ? st.kind : doc.pave?.[sel.id] ? 'empedrado' : 'calle' }
   return (
     <div className="px-1">
-      <div className={label}>Puente</div>
-      <Chips items={VARIANTS.puente} value={st.bridge === true ? 'arco' : st.bridge} onPick={(v) => apply((d) => setBridgeStyle(d, sel.id, v))} />
+      <div className={label}>Estirar</div>
+      <ExtendButton onClick={() => onExtend?.({ ...streetTool, key: sel.id })} />
+      {st?.bridge && (
+        <>
+          <div className={label}>Puente</div>
+          <Chips items={VARIANTS.puente} value={st.bridge === true ? 'arco' : st.bridge} onPick={(v) => apply((d) => setBridgeStyle(d, sel.id, v))} />
+        </>
+      )}
     </div>
   )
 }

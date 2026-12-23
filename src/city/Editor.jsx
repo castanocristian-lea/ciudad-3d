@@ -6,6 +6,8 @@ import { live } from './Traffic'
 import { geometries, materials } from './materials'
 import {
   addLot,
+  updatePlace,
+  nearestOnStreet,
   raiseArea,
   addPlace,
   addStreet,
@@ -231,7 +233,7 @@ function streetPath(doc, p, q) {
 }
 
 // Capa de edición: recibe los clics sobre la ciudad y aplica la herramienta elegida
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, extend, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -332,7 +334,43 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setChain(null)
     setLineEnd(null)
     setGhost(null)
+    if (extendRef.current && extendRef.current.tool !== tool) extendRef.current = null
   }, [tool, setHoverId])
+
+  // "Seguir estirando" (desde Cambiar): el próximo clic estira esa calle o muralla desde la punta más cercana
+  const extendRef = useRef(null)
+  useEffect(() => {
+    extendRef.current = extend || null
+  }, [extend])
+  // Puntos de una línea suelta (muralla, sendero, baranda)
+  const linePts = (q) => {
+    if (q.pts?.length > 1) return q.pts
+    const c = Math.cos(q.ry)
+    const s = Math.sin(q.ry)
+    return [{ x: q.x - (s * q.d) / 2, z: q.z - (c * q.d) / 2 }, { x: q.x + (s * q.d) / 2, z: q.z + (c * q.d) / 2 }]
+  }
+  // Punta desde donde se estira (la más cercana al clic)
+  const extendStart = (p) => {
+    const X = extendRef.current
+    const d = docRef.current
+    if (!X) return null
+    if (X.key) {
+      const [a, b] = X.key.split('|')
+      if (!d.nodes[a] || !d.nodes[b]) return null
+      const na = d.nodes[a]
+      const nb = d.nodes[b]
+      const id = Math.hypot(na.x - p.x, na.z - p.z) <= Math.hypot(nb.x - p.x, nb.z - p.z) ? a : b
+      return { id, ...d.nodes[id] }
+    }
+    const q = d.places?.[X.placeId]
+    if (!q) return null
+    const pts = linePts(q)
+    const A = pts[0]
+    const B = pts[pts.length - 1]
+    X.end = Math.hypot(A.x - p.x, A.z - p.z) <= Math.hypot(B.x - p.x, B.z - p.z) ? 'a' : 'b'
+    const E = X.end === 'a' ? A : B
+    return { x: E.x, z: E.z, y: q.y }
+  }
 
   // Esc termina la calle (antes de que App lo use para volver a Mirar)
   useEffect(() => {
@@ -342,6 +380,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       e.stopImmediatePropagation()
       setChain(null)
       setLineEnd(null)
+      extendRef.current = null
     }
     window.addEventListener('keydown', k, true)
     return () => window.removeEventListener('keydown', k, true)
@@ -543,6 +582,34 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
   }
 
+  // Senderos, murallas y barandas se enganchan a lo que tocan: puntas y tramos de otras líneas y calles
+  const lineSnap = (p) => {
+    if (!p) return p
+    const d = docRef.current
+    let best = null
+    const take = (x, z, dist, lim) => {
+      if (dist < lim && (!best || dist < best.d)) best = { d: dist, x, z }
+    }
+    for (const q of Object.values(d.places || {})) {
+      if (!PLACES[q.type]?.line) continue
+      const pts = linePts(q)
+      for (const c of [pts[0], pts[pts.length - 1]]) take(c.x, c.z, Math.hypot(c.x - p.x, c.z - p.z) * 0.5, 3)
+      for (let i = 0; i < pts.length - 1; i++) {
+        const A = pts[i]
+        const B = pts[i + 1]
+        const dx = B.x - A.x
+        const dz = B.z - A.z
+        const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+        take(A.x + dx * t, A.z + dz * t, Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z), Math.max(2, (q.w || 3) / 2 + 1))
+      }
+    }
+    if (!best) {
+      const h = nearestOnStreet(d, p.x, p.z, 7)
+      if (h) best = h
+    }
+    return best ? { ...p, x: best.x, z: best.z, y: Math.max(p.y, heightAt(d.terrain, best.x, best.z)) } : p
+  }
+
   const applyBlockTool = (id, first) => {
     let d = docRef.current
     if (!id || !d.blocks[id]) return
@@ -595,7 +662,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const p = groundPoint(e)
       if (!p) return
       const pt = snapPoint(p)
-      if (!chain) return setChain(pt)
+      const ch = chain || extendStart(p)
+      if (!ch) return setChain(pt)
+      const more = e.shiftKey || !!extendRef.current
       // Calles y vías con el mismo sistema: kind = calle / tranviaCalle / tranvia / tren
       const kind = tool === 'puente' ? 'puente' : variant || (tool === 'via' ? 'tranviaCalle' : 'calle')
       // Nivel: bajo tierra (trinchera), a nivel o elevada (viaducto); las rampas salen solas al conectar
@@ -603,7 +672,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       // Vías: si hay calle, siguen la calle (rieles en esas cuadras); si no, vía libre con la forma que se quiera
       const cobble = kind === 'empedrado' || kind === 'empedradoTram'
       const railOnStreet = (kind === 'tranviaCalle' || kind === 'tranvia' || kind === 'tren' || cobble) && !lv
-      const path = railOnStreet && chain.id && pt.id ? streetPath(docRef.current, chain, pt) : null
+      const path = railOnStreet && ch.id && pt.id ? streetPath(docRef.current, ch, pt) : null
       if (path) {
         checkpoint()
         let nd = docRef.current
@@ -613,7 +682,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           if (kind !== 'empedrado') nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
         }
         commit(nd)
-        if (e.shiftKey) setChain({ id: path.end, ...nd.nodes[path.end] })
+        if (more) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
           setChain(null)
           setLineEnd(null)
@@ -623,7 +692,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const use = kind === 'puente' ? options.bridgeUse || 'autos' : null
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : use === 'tren' || use === 'tranvia' ? use : undefined
       const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : use === 'peatones' ? 'peatonal' : undefined
-      const r = addStreet(docRef.current, chain, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
+      const r = addStreet(docRef.current, ch, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
       if ((kind === 'tranviaCalle' || kind === 'bulevarTram' || kind === 'empedradoTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       if (use === 'autosTranvia' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
@@ -632,30 +701,46 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         commit(r.doc)
       }
-      // Con Shift se sigue la misma calle; si no, termina acá
-      if (e.shiftKey) setChain({ id: r.end, ...r.doc.nodes[r.end] })
+      // Con Shift (o estirando) se sigue la misma calle; si no, termina acá
+      if (more) setChain({ id: r.end, ...r.doc.nodes[r.end] })
       else {
         setChain(null)
         setLineEnd(null)
       }
     } else if (placeDef?.line) {
       // Baranda: clic donde empieza y clic donde termina (Shift sigue desde ahí)
-      const p = groundPoint(e)
+      const p = lineSnap(groundPoint(e))
       if (!p) return
       const sy = e.point && Math.abs(e.point.y - p.y) < 3 ? e.point.y : p.y
-      if (!chain) return setChain({ ...p, y: sy })
-      const dx = p.x - chain.x
-      const dz = p.z - chain.z
+      const ch = chain || extendStart(p)
+      if (!ch) return setChain({ ...p, y: sy })
+      const X = extendRef.current && docRef.current.places?.[extendRef.current.placeId] ? extendRef.current : null
+      const dx = p.x - ch.x
+      const dz = p.z - ch.z
       const l = Math.hypot(dx, dz)
       if (l < 0.5) return
       checkpoint()
       const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : toolDef.place === 'sendero' ? { type: 'sendero', variant: variant || 'austro', w: PATH_W[variant || 'austro'] } : { type: 'baranda', w: 0.4 }
-      const curve = railAlongStreet(docRef.current, chain, p)
+      const curve = railAlongStreet(docRef.current, ch, p)
+      if (X) {
+        // Estirar la misma línea: se agregan puntos en la punta elegida
+        const q = docRef.current.places[X.placeId]
+        const old = linePts(q).map((c) => ({ x: c.x, z: c.z }))
+        const seg = (curve || [ch, p]).map((c) => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2) }))
+        const pts = X.end === 'b' ? [...old, ...seg.slice(1)] : [...seg.slice(1).reverse(), ...old]
+        let tot = 0
+        for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+        const xs = pts.map((c) => c.x)
+        const zs = pts.map((c) => c.z)
+        commit(updatePlace(docRef.current, X.placeId, { pts, d: tot, x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }))
+        setChain({ ...p, y: sy })
+        return
+      }
       if (curve) {
         const m = curve[Math.floor(curve.length / 2)]
         const pts = curve.map((c) => ({ x: +c.x.toFixed(2), z: +c.z.toFixed(2) }))
-        commit(addPlace(docRef.current, { ...lineExtra, x: m.x, z: m.z, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), d: l, pts }))
-      } else commit(addPlace(docRef.current, { ...lineExtra, x: (p.x + chain.x) / 2, z: (p.z + chain.z) / 2, y: Math.max(chain.y, sy), ry: Math.atan2(dx, dz), d: l }))
+        commit(addPlace(docRef.current, { ...lineExtra, x: m.x, z: m.z, y: Math.max(ch.y, sy), ry: Math.atan2(dx, dz), d: l, pts }))
+      } else commit(addPlace(docRef.current, { ...lineExtra, x: (p.x + ch.x) / 2, z: (p.z + ch.z) / 2, y: Math.max(ch.y, sy), ry: Math.atan2(dx, dz), d: l }))
       if (e.shiftKey) setChain({ ...p, y: sy })
       else {
         setChain(null)
@@ -688,7 +773,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (tool === 'cambiar') {
       const key = roadKeyOf(e)
       if (u.placeId) onPick({ kind: 'place', id: u.placeId })
-      else if (key && docRef.current.streets?.[key]?.bridge) onPick({ kind: 'street', id: key })
+      else if (key) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {
       const key = roadKeyOf(e)
