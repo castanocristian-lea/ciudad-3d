@@ -153,7 +153,12 @@ export function buildLayout(doc) {
           return { ...q, y: q.y + dA * (1 - t) + dB * t }
         })
       }
+      // Lo que arma el puente no lo borra una plaza o un local que lo toque (si no, el puente quedaba cortado en el aire)
+      const before = LISTS.map((k) => L[k].length)
       pts = bridgeProfile(pts, L, hw, e.bridge === true ? 'arco' : e.bridge)
+      LISTS.forEach((k, i) => {
+        for (let j = before[i]; j < L[k].length; j++) L[k][j].keep = true
+      })
     }
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain)
@@ -250,6 +255,7 @@ export function buildLayout(doc) {
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
+    else if (p.type === 'puesto') stall(rnd, p, L, id)
     else if (p.type === 'barco') boat(rnd, { ...p, y: Math.max(p.y, WATER_Y) }, L, id)
     else if (p.type === 'arbol') {
       // Árbol suelto: tamaño y tono un poco distintos cada vez
@@ -1108,7 +1114,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
+  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
@@ -2096,6 +2102,70 @@ function vehicleKit(p, L) {
     if (plume) C(lx + 1.15, lz, by + 2.4, 0.08, 0.5, plume)
   }
   return { T, y, B, C, wheel, person, horse }
+}
+
+// Puestos de mercado: el mostrador mira a +z local (hacia la calle)
+function stall(rnd, p, L, id) {
+  const K = vehicleKit(p, L)
+  const { y, B, C, person } = K
+  const v = p.variant || 'mercado'
+  const WOOD = '#8a5a34'
+  const WOOD2 = '#6b4528'
+  const gable = (w, d, by, color, snow) => {
+    for (let k = 0; k < 5; k++) B(0, 0, w + 0.4 - k * 0.05, d + 0.6 - k * (d + 0.6) / 5.5, by + k * 0.22, 0.24, snow && k === 4 ? '#f4f6f8' : color)
+    if (snow) B(0, 0, w + 0.5, d * 0.5, by + 0.9, 0.12, '#f4f6f8')
+  }
+  const goods = (n, by, colors, w = 3) => {
+    for (let k = 0; k < n; k++) B(-w / 2 + (k + 0.5) * (w / n), 1.1, w / n - 0.1, 0.5, by, 0.25, pick(rnd, colors))
+  }
+  if (v === 'mercado' || v === 'navidad') {
+    const nav = v === 'navidad'
+    B(0, -0.3, 3.6, 2.2, y, 2.4, nav ? '#6b4528' : WOOD)
+    for (let k = 0; k < 6; k++) B(-1.5 + k * 0.6, 0.82, 0.05, 0.04, y + 0.2, 2.1, WOOD2)
+    B(0, 1.0, 3.8, 0.8, y + 0.95, 0.12, WOOD2)
+    B(0, 1.15, 3.6, 0.1, y + 1.5, 0.9, '#2a1a10')
+    gable(3.6, 2.6, y + 2.4, nav ? '#3a2a22' : pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22']), nav)
+    goods(6, y + 1.07, nav ? ['#c0392b', '#e8c46a', '#2f6a3a', '#f2e6d0'] : ['#c0392b', '#e8a33a', '#7aa84a', '#d9b75a', '#8a5a34'])
+    person(0, -0.3, y + 0.2, nav ? '#9e1b1b' : '#5a6a3a', nav ? '#f2f2f2' : '#8a7a4a')
+    if (nav) {
+      // Guirnalda y lucecitas sobre el alero
+      B(0, 1.32, 3.8, 0.15, y + 2.35, 0.15, '#2f5a2e')
+      for (let k = 0; k < 9; k++) C(-1.8 + k * 0.45, 1.4, y + 2.25, 0.06, 0.1, k % 2 ? '#ffd76a' : '#ff9c4a')
+      L.signs.push({ ...K.T.W(0, 1.32), y: y + 3.0, ry: p.ry, w: 2.2, h: 0.4, text: pick(rnd, ['SVAŘÁK', 'PERNÍK', 'TRDELNÍK', 'DÁRKY']), bg: '#7a1420', fg: '#ffe9a8' })
+    }
+  } else if (v === 'frutas') {
+    B(0, 0.4, 3.6, 1.6, y, 0.9, WOOD)
+    for (let k = 0; k < 3; k++) for (let j = 0; j < 2; j++) B(-1.2 + k * 1.2, 0 + j * 0.8, 1.0, 0.7, y + 0.9 - j * 0.15, 0.3, pick(rnd, ['#c0392b', '#e8a33a', '#7aa84a', '#f1c40f', '#8e44ad']))
+    for (const sx of [-1.7, 1.7]) for (const lz of [-0.6, 1.2]) C(sx, lz, y, 0.05, 2.5, '#5a5a5a')
+    for (let k = 0; k < 8; k++) B(-1.75 + (k + 0.5) * 0.4375, 0.3, 0.4375, 2.4, y + 2.5, 0.08, k % 2 ? '#ffffff' : '#2f7a3a')
+    person(0, -0.6, y, '#3b5a7a', '#c9a24a')
+  } else if (v === 'flores') {
+    B(0, 0, 3, 1.4, y, 0.8, '#5e7a3a')
+    for (let k = 0; k < 10; k++) C(-1.3 + (k % 5) * 0.65, -0.3 + Math.floor(k / 5) * 0.6, y + 0.8, 0.22, 0.35, pick(rnd, ['#e84a7a', '#f1c40f', '#ffffff', '#9b59b6', '#e67e22', '#c0392b']))
+    for (let k = 0; k < 6; k++) C(-1.5 + k * 0.6, 1.1, y, 0.25, 0.5, pick(rnd, ['#e84a7a', '#f6bcd2', '#f1c40f', '#ffffff']))
+    C(0, -0.9, y, 0.05, 2.6, '#5a5a5a')
+    C(0, -0.9, y + 2.5, 1.7, 0.12, '#2f6a3a')
+    person(0.8, -0.9, y, '#f2e6d0', '#e84a7a')
+  } else if (v === 'trdelnik') {
+    B(0, 0, 2.2, 1.3, y + 0.5, 1.2, '#7a3a28')
+    for (const s of [-1, 1]) K.wheel?.(0, s * 0.75, 0.45, 0.45, 0.1, '#2a1a10')
+    C(0.7, 0, y + 1.7, 0.12, 1.4, '#3a3a3a')
+    for (let k = 0; k < 4; k++) C(-0.6 + k * 0.4, 0.3, y + 1.75, 0.12, 0.45, '#c9873a')
+    B(0, 0, 2.6, 1.7, y + 2.5, 0.1, '#e8d2a0')
+    for (const sx of [-1.2, 1.2]) C(sx, 0, y + 1.7, 0.04, 0.8, '#5a5a5a')
+    L.signs.push({ ...K.T.W(0, 0.67), y: y + 1.3, ry: p.ry, w: 1.8, h: 0.35, text: 'TRDELNÍK', bg: '#3a2414', fg: '#f2d38a' })
+    person(-0.3, -1.1, y, '#f2f2f2', '#f2f2f2')
+  } else {
+    for (let k = 0; k < 3; k++) {
+      const lx = -2.6 + k * 2.6
+      C(lx, 0, y, 0.45, 0.75, '#e8e2d6')
+      C(lx, 0, y, 0.05, 2.4, '#5a5a5a')
+      C(lx, 0, y + 2.3, 1.3, 0.12, pick(rnd, ['#f2efe6', '#8a2a22', '#2f4f3a']))
+      for (const s of [-1, 1]) B(lx + s * 0.7, 0, 0.4, 0.4, y, 0.45, '#5a4030')
+      if (rnd() < 0.7) person(lx + 0.7, 0.3, y + 0.1, pick(rnd, ['#2b2f3a', '#8a4b6b', '#3b5a7a']), null, 0.85)
+    }
+  }
+  L.hits.push({ id, x: p.x, y, z: p.z, w: sizeOf(p).w, d: sizeOf(p).d, h: 3, ry: p.ry })
 }
 
 function carriage(rnd, p, L, id) {
@@ -3923,7 +3993,9 @@ function pragueSquare(rnd, p, L) {
   const y = p.y + 0.3
   const W = p.w
   const D = p.d
-  L.paved.push(T.box(0, 0, W, D, p.y - 0.6, 0.9))
+  L.paved.push({ ...T.box(0, 0, W, D, p.y - 0.6, 0.9), keep: true })
+  // Plaza empedrada vacía: cada uno le pone fuente, faroles, puestos y árboles
+  if (p.variant !== 'pragaAmueblada') return
   // Columna (tipo Mariánský sloup) en el centro
   const c = T.W(0, 0)
   L.boxes.push(T.box(0, 0, 6, 6, y, 0.5, '#8d8a84'))
@@ -3975,7 +4047,7 @@ function pragueSquare(rnd, p, L) {
 function freePark(rnd, p, L, id) {
   const T = placeFrame(p)
   const y = p.y + 0.3
-  if (p.variant === 'praga' || GARDENS[p.variant]) {
+  if (p.variant === 'praga' || p.variant === 'pragaAmueblada' || GARDENS[p.variant]) {
     ;(GARDENS[p.variant] || pragueSquare)(rnd, p, L)
     L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
     if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 20 })
@@ -5164,7 +5236,7 @@ const GENERATORS = {
   },
 
   parque(rnd, F, L, block) {
-    if (block?.variant === 'praga' || GARDENS[block?.variant]) {
+    if (block?.variant === 'praga' || block?.variant === 'pragaAmueblada' || GARDENS[block?.variant]) {
       // La manzana entera como plaza empedrada: marco rectangular a partir de las esquinas
       const c = F.P(0.5, 0.5)
       const a = F.P(0, 0.5)
@@ -5173,7 +5245,7 @@ const GENERATORS = {
       const d = len(F.P(0.5, 0), F.P(0.5, 1))
       const ux = (b.x - a.x) / (w || 1)
       const uz = (b.z - a.z) / (w || 1)
-      ;(GARDENS[block.variant] || pragueSquare)(rnd, { x: c.x, z: c.z, y: F.y - 0.3, w, d, ry: Math.atan2(-uz, ux) }, L)
+      ;(GARDENS[block.variant] || pragueSquare)(rnd, { x: c.x, z: c.z, y: F.y - 0.3, w, d, ry: Math.atan2(-uz, ux), variant: block.variant }, L)
       return
     }
     // Senderos en cruz
