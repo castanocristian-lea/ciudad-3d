@@ -98,6 +98,8 @@ function blockRing(doc, block) {
 export function buildLayout(doc) {
   const L = {
     trafficSigns: [],
+    lightNodes: {},
+    lightSpots: [],
     music: [],
     slabs: [],
     towers: [],
@@ -1234,6 +1236,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
     // Línea de frenado del lado que llega al cruce
     L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
     if (deg[node] >= 4) {
+      ;(L.lightNodes ||= {})[node] = true
       // Semáforo en la esquina derecha de quien llega; el brazo cruza hacia el medio de la calle
       const era = nodeEra?.[node]
       const sx = p.x + dx * (big + 0.8) + rx * (half + 1.2)
@@ -3610,6 +3613,9 @@ const ROADWORKS = {
     const S = tlStyle(era)
     const ry = p.ry
     const q = T.W(0, 0)
+    // Los autos y tranvías que pasan por al lado lo respetan (eje = el de la calle que controla)
+    ;(L.trafficSigns ||= []).push({ x: q.x, z: q.z, kind: 'semaforo', axis: signalAxis(ry + Math.PI / 2) })
+    ;(L.lightSpots ||= []).push({ x: q.x, z: q.z, axis: signalAxis(ry + Math.PI / 2) })
     if (p.variant === 'peatonal') {
       trafficPost(L, q.x, y, q.z, ry, 0, 0, era === 'austro' ? era : 'original', 2.4)
       const h = T.W(0, 0.25)

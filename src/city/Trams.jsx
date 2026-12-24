@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { live, poolGeo, poolMat } from './Traffic'
+import { live, poolGeo, poolMat, signalLight } from './Traffic'
+import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
 import { makeTramSound, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
 export const tramLive = { trams: [], net: null, driven: null, ctl: { pref: 0, v: 0, stop: '' } }
+// Para probar en desarrollo (consola): window.__tramLive
+if (import.meta.env.DEV) window.__tramLive = tramLive
 
 const SEC = 9.4 // largo de cada módulo
 const GAP = 0.5
@@ -29,7 +32,7 @@ export function buildTramNet(tn) {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ pts: r.pts, acc, total, off: r.off, cuts: r.cuts, next: [[], []] })
+    T.push({ pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {
@@ -254,7 +257,7 @@ const PANTO = [
   ['dark', 0, 4.2, 0, 1.6, 0.05, 0.08],
 ]
 
-export function Trams({ tramNet, stops = [] }) {
+export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] }) {
   const net = useMemo(() => buildTramNet(tramNet), [tramNet])
   const sim = useMemo(() => {
     const rnd = mulberry(91)
@@ -292,9 +295,25 @@ export function Trams({ tramNet, stops = [] }) {
         }
         if (best) t.stops.push(best.d)
       }
+      // Semáforos sueltos al lado de la vía (≤ 12 m)
+      t.lights = []
+      for (const s of lightSpots) {
+        let best = null
+        for (let i = 1; i < t.pts.length; i++) {
+          const A = t.pts[i - 1]
+          const B = t.pts[i]
+          const ex = B.x - A.x
+          const ez = B.z - A.z
+          const l2 = ex * ex + ez * ez || 1
+          const u = Math.max(0, Math.min(1, ((s.x - A.x) * ex + (s.z - A.z) * ez) / l2))
+          const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
+          if (dd < 12 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
+        }
+        if (best) t.lights.push({ d: best.d, axis: s.axis })
+      }
     }
     return { trams, rnd }
-  }, [net])
+  }, [net, lightSpots]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     tramLive.trams = sim.trams
@@ -331,7 +350,9 @@ export function Trams({ tramNet, stops = [] }) {
       const fx = Math.sin(h.ry)
       const fz = Math.cos(h.ry)
       let gap = Infinity
-      const look = (x, z, extra, wide) => {
+      const look = (x, z, extra, wide, y) => {
+        // Otro nivel (pasa por arriba o por abajo): no molesta
+        if (y !== undefined && Math.abs(y - h.y) > 3) return
         const dx = x - h.x
         const dz = z - h.z
         const ahead = dx * fx + dz * fz
@@ -339,9 +360,9 @@ export function Trams({ tramNet, stops = [] }) {
         if (ahead <= (wide ? -0.5 : 0) || ahead > 60) return
         if (Math.abs(dx * fz - dz * fx) < (wide ? 2.4 : 1.8)) gap = Math.min(gap, Math.max(0, ahead) - extra)
       }
-      for (const o2 of trams) if (o2 !== tr && o2.secs) for (const s of o2.secs) look(s.x, s.z, SEC / 2)
-      for (const c of live.cars) look(c.x, c.z, 2.5, true)
-      if (live.player) look(live.player.x, live.player.z, 2.5, true)
+      for (const o2 of trams) if (o2 !== tr && o2.secs) for (const s of o2.secs) look(s.x, s.z, SEC / 2, false, s.y)
+      for (const c of live.cars) look(c.x, c.z, 2.5, true, c.y)
+      if (live.player) look(live.player.x, live.player.z, 2.5, true, live.player.y)
       // Parada: frena con el tranvía centrado en la parada (la cabeza medio tranvía más allá) y espera unos segundos
       let toStop = Infinity
       let stopKey = null
@@ -356,11 +377,24 @@ export function Trams({ tramNet, stops = [] }) {
             stopKey = key
           }
         }
+      // Semáforos: en la esquina a la que llega (si tiene) y los sueltos al lado de la vía; amarillo cerca = pasa
+      let toRed = Infinity
+      if (!onLink) {
+        const now = live.t || 0
+        const ax = signalAxis(h.ry)
+        const red = (rem, axis) => {
+          const l = signalLight(axis, now)
+          if (l !== 'g' && rem > -0.5 && rem < 60 && !(l === 'y' && rem < 6)) toRed = Math.min(toRed, rem)
+        }
+        const node = tr.dir > 0 ? t.b : t.a
+        if (lightNodes[node]) red((tr.dir > 0 ? t.total - t.cuts[1] - tr.d : tr.d - t.cuts[0]) - 3, ax)
+        for (const lt of t.lights || []) red((lt.d - tr.d) * tr.dir - 3, ax)
+      }
       if (tr.pause > 0) {
         tr.pause -= k
         tr.v = 0
       } else {
-        const room = Math.min(gap - 4, toStop)
+        const room = Math.min(gap - 4, toStop, toRed)
         // Frena justo para llegar (y se arrima despacio los últimos metros, sin quedarse a mitad de camino)
         let target = Math.min(tr.vmax, Math.sqrt(2 * DEC * Math.max(0, room)))
         if (toStop < Infinity && toStop > 1 && gap - 4 > toStop) target = Math.max(target, 1.2)
@@ -393,14 +427,14 @@ export function Trams({ tramNet, stops = [] }) {
         secs.push(sc)
         const fx = Math.sin(sc.ry)
         const fz = Math.cos(sc.ry)
-        for (const o of [-SEC / 2 - 0.2, -SEC / 4, 0, SEC / 4, SEC / 2 + 0.2]) pts.push({ x: sc.x + fx * o, z: sc.z + fz * o })
+        for (const o of [-SEC / 2 - 0.2, -SEC / 4, 0, SEC / 4, SEC / 2 + 0.2]) pts.push({ x: sc.x + fx * o, y: sc.y, z: sc.z + fz * o })
       }
       const v = Math.abs(tr.v)
       if (v > 0.3 || (tr.pause > 0 && tr.pause < 2)) {
         const h = tr.secs[0]
         const fx = Math.sin(h.ry)
         const fz = Math.cos(h.ry)
-        for (let a = SEC / 2 + 3; a < SEC / 2 + 6 + v * 2.2; a += 3) pts.push({ x: h.x + fx * a, z: h.z + fz * a })
+        for (let a = SEC / 2 + 3; a < SEC / 2 + 6 + v * 2.2; a += 3) pts.push({ x: h.x + fx * a, y: h.y, z: h.z + fz * a })
       }
     }
     live.tramSecs = secs
@@ -587,7 +621,7 @@ export function TramDrive({ tram, onExit }) {
       }
     tramLive.ctl.next = nx === null ? null : Math.max(0, Math.round(nx))
     const h = headOf(tram, net)
-    live.player = { x: h.x, z: h.z }
+    live.player = { x: h.x, y: h.y, z: h.z }
     // Cámara: en la cabina (adelante) o atrás y arriba
     const s0 = tram.secs?.[0] || { ...h }
     const fx = Math.sin(s0.ry)

@@ -1,5 +1,6 @@
-import { DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
-import { setBridgeStyle, setUse, updatePlace } from './city/model'
+import { useState } from 'react'
+import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { setBridgeStyle, setEdgeLevel, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
 const GREEN = ['parque', 'bosque', 'selva']
@@ -51,7 +52,8 @@ function ExtendButton({ onClick }) {
   )
 }
 
-export default function EditPanel({ doc, sel, apply, onExtend }) {
+export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
+  const [levelNote, setLevelNote] = useState('')
   if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Todavía no elegiste nada.</p>
   const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
 
@@ -144,6 +146,32 @@ export default function EditPanel({ doc, sel, apply, onExtend }) {
     <div className="px-1">
       <div className={label}>Estirar</div>
       <ExtendButton onClick={() => onExtend?.({ ...streetTool, key: sel.id })} />
+      <div className={label}>Nivel de esta cuadra</div>
+      <Chips
+        items={[
+          { id: 'nivel', label: 'A nivel' },
+          { id: 'alto', label: 'Elevada (pasa por arriba)' },
+          { id: 'bajo', label: 'Bajo nivel (pasa por abajo)' },
+        ]}
+        value={(() => {
+          const v = (doc.nodes[na]?.lv || 0) + (doc.nodes[nb]?.lv || 0)
+          return v > 0 ? 'alto' : v < 0 ? 'bajo' : 'nivel'
+        })()}
+        onPick={(v) => {
+          let skipped = 0
+          let key = sel.id
+          apply((d) => {
+            const r = setEdgeLevel(d, sel.id, LEVEL_Y[v])
+            skipped = r.skipped
+            key = r.key
+            return r.doc
+          })
+          if (key !== sel.id) onRepick?.(key)
+          setLevelNote(skipped ? 'Una punta es borde de una manzana y no se pudo separar del cruce: ahí la cuadra queda a nivel.' : '')
+        }}
+      />
+      {levelNote && <p className="mt-1 text-xs text-amber-300">{levelNote}</p>}
+      <p className="mt-1 text-xs text-white/50">En las puntas sube/baja con lo que sigue la misma línea; las calles que se cruzan quedan a nivel (no se cruzan). Las rampas salen solas en las cuadras de al lado.</p>
       {st?.bridge && (
         <>
           <div className={label}>Puente</div>

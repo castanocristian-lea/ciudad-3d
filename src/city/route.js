@@ -86,6 +86,12 @@ function connectCrossings(E) {
         const t = ((q.A.x - p.A.x) * sz - (q.A.z - p.A.z) * sx) / den
         const u = ((q.A.x - p.A.x) * rz - (q.A.z - p.A.z) * rx) / den
         if (t < -0.01 || t > 1.01 || u < -0.01 || u > 1.01) continue
+        // Una pasa por arriba de la otra (elevada / bajo nivel): no es un cruce
+        if (p.A.y !== undefined && q.A.y !== undefined) {
+          const yp = p.A.y + (p.B.y - p.A.y) * t
+          const yq = q.A.y + (q.B.y - q.A.y) * u
+          if (Math.abs(yp - yq) > 3) continue
+        }
         const n = 'x' + vid++
         cuts[p.ei].push({ at: p.acc + p.l * Math.max(0, Math.min(1, t)), n })
         cuts[q.ei].push({ at: q.acc + q.l * Math.max(0, Math.min(1, u)), n })

@@ -175,7 +175,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
         }
       })
-      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit })
+      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis })
     }
     return { R, at, nodeR }
   }, [roads, signs])
@@ -267,8 +267,14 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         }
         // Señales de esta calle para este sentido
         for (const sg of x.signs || []) {
-          if (sg.dir !== s.dir || s.em) continue
+          // Semáforo suelto: vale para los dos sentidos (tiene luces para cada lado)
+          if ((sg.dir !== s.dir && sg.kind !== 'semaforo') || s.em) continue
           const rem = (sg.d - s.d) * s.dir
+          if (sg.kind === 'semaforo') {
+            const light = signalLight(sg.axis, t)
+            if (light !== 'g' && rem > 1 && rem < 45 && !(light === 'y' && rem < 6)) want = Math.min(want, Math.max(0, rem - 3) * 0.9)
+            continue
+          }
           if (sg.kind === 'pare' && s.passed !== sg.id && rem > -1 && rem < 30) {
             // STOP: frena del todo, espera un momento y sigue
             want = Math.min(want, Math.max(0, rem - 1.5) * 0.8)
@@ -295,7 +301,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           for (let dx = -R2; dx <= R2; dx++)
             for (let dz = -R2; dz <= R2; dz++)
               for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
-                if (o2 === s) continue
+                if (o2 === s || (o2.py !== undefined && s.py !== undefined && Math.abs(o2.py - s.py) > 3)) continue
                 const ox = o2.x - s.x
                 const oz = o2.z - s.z
                 const along = ox * fx + oz * fz
@@ -307,7 +313,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           for (const m of live.tramSecs || []) {
             const dx = s.x - m.x
             const dz = s.z - m.z
-            if (dx * dx + dz * dz > 64) continue
+            if (dx * dx + dz * dz > 64 || (s.py !== undefined && Math.abs(m.y - s.py) > 3)) continue
             const c = Math.cos(m.ry)
             const sn = Math.sin(m.ry)
             if (Math.abs(dx * c - dz * sn) < 2.2 && Math.abs(dx * sn + dz * c) < 5.5) inTram = true
@@ -319,7 +325,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             for (const q of live.tramPts || []) {
               const ox = q.x - s.x
               const oz = q.z - s.z
-              if (Math.abs(ox) > lookT || Math.abs(oz) > lookT) continue
+              if (Math.abs(ox) > lookT || Math.abs(oz) > lookT || (s.py !== undefined && Math.abs(q.y - s.py) > 3)) continue
               const along = ox * fx + oz * fz
               const lat = Math.abs(ox * fz - oz * fx)
               if (along > 0 && along < lookT && lat < 2.6) want = Math.min(want, Math.max(0, along - myL - 3.5) * 0.7)
@@ -337,7 +343,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           want = Math.min(want, Math.sqrt(2 * 6 * Math.max(0, gap)) * 0.8, Math.max(0, gap) * 0.9 + ahead.v)
         }
         // El auto que se está manejando
-        if (P) {
+        if (P && !(P.y !== undefined && s.py !== undefined && Math.abs(P.y - s.py) > 3)) {
           const dx = P.x - s.x
           const dz = P.z - s.z
           const fx = Math.sin(s.ry)
@@ -416,6 +422,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         m.body.setMatrixAt(i, o.matrix)
         m.detail.setMatrixAt(i, o.matrix)
         m.glass?.setMatrixAt(i, o.matrix)
+        s.py = py
         out.push({ x: s.x, y: py, z: s.z, ry: s.ry, c: s.c, brake: s.brake })
         if (pm && night > 0.05 && pi < pm.count) {
           o.position.set(s.x + Math.sin(s.ry) * 7, py + 0.06, s.z + Math.cos(s.ry) * 7)

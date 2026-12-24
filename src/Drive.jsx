@@ -104,7 +104,7 @@ function hitsGrid(g, x, y, z, yaw) {
   for (const m of live.tramSecs || []) {
     const dx = m.x - x
     const dz = m.z - z
-    if (dx * dx + dz * dz > 100) continue
+    if (dx * dx + dz * dz > 100 || Math.abs(m.y - y) > 3) continue
     const c = Math.cos(m.ry)
     const sn = Math.sin(m.ry)
     for (const k of [-1.5, 0, 1.5]) {
@@ -378,7 +378,7 @@ export function Drive({ car, roads, layout, onExit }) {
       }
     }
     if (!stuck && s.hitDir && Math.abs(s.v) > 0.5) s.hitDir = 0
-    live.player = { x: s.x, z: s.z }
+    live.player = { x: s.x, y: s.y, z: s.z }
     // Luz de freno y faros (de noche alumbran la calle)
     const braking = brake && s.v > 0.3
     revMat.color.set(s.v < -0.2 ? '#ffffff' : '#3a3a3a')

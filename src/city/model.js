@@ -772,3 +772,93 @@ export function splitLine(doc, id, a, b, keepMid = false) {
   }
   return { doc: { ...doc, nextId: next, places }, mid }
 }
+
+// Nivel de una cuadra ya hecha (lv: 0 = a nivel, LEVEL_Y.alto = elevada, LEVEL_Y.bajo = bajo tierra).
+// En cada punta sube/baja la esquina con lo que sigue la misma línea (tranvía con tranvía, tren con tren,
+// calle con la que sigue derecho); si en esa esquina se cruzan otras calles, la esquina se parte en dos
+// (una arriba para esta línea, la de abajo queda para las otras) y así no se cruzan. Las rampas salen solas.
+// Devuelve { doc, skipped } (skipped = puntas que no se pudieron separar porque son borde de una manzana).
+export function setEdgeLevel(doc, key, lv) {
+  const E = deriveEdges(doc)
+  const e = E.get(key)
+  if (!e) return { doc, skipped: 0 }
+  const carries = (x) => (x.rail === 'tren' || x.lane === 'tren' ? 'tren' : x.rail === 'tranvia' || x.lane === 'tranvia' ? 'tranvia' : null)
+  const mineC = carries(e)
+  const at = {}
+  for (const x of E.values()) for (const n of [x.a, x.b]) (at[n] ||= []).push(x)
+  const dirFrom = (x, n) => {
+    const o = doc.nodes[x.a === n ? x.b : x.a]
+    const N = doc.nodes[n]
+    const l = Math.hypot(o.x - N.x, o.z - N.z) || 1
+    return { x: (o.x - N.x) / l, z: (o.z - N.z) / l }
+  }
+  const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...(doc.streets || {}) } }
+  const maps = ['lanes', 'pave', 'curves', 'streetNames']
+  for (const m of maps) if (doc[m]) next[m] = { ...doc[m] }
+  let skipped = 0
+  // Estado actual de cada cuadra tocada (al partir una punta cambia su clave)
+  const cur = new Map()
+  const rekey = (x, from, to) => {
+    const c = cur.get(x.key) || { key: x.key, a: x.a, b: x.b }
+    const k0 = c.key
+    const a = c.a === from ? to : c.a
+    const b = c.b === from ? to : c.b
+    const k1 = edgeKey(a, b)
+    const s = next.streets[k0]
+    delete next.streets[k0]
+    next.streets[k1] = { ...s, a, b }
+    for (const m of maps)
+      if (next[m] && k0 in next[m]) {
+        next[m][k1] = next[m][k0]
+        delete next[m][k0]
+      }
+    cur.set(x.key, { key: k1, a, b })
+  }
+  for (const n of [e.a, e.b]) {
+    const list = at[n] || []
+    let mine
+    if (mineC) mine = list.filter((x) => carries(x) === mineC)
+    else {
+      // Calle: ella y la que sigue más derecho (< 35°)
+      const d0 = dirFrom(e, n)
+      let best = null
+      for (const x of list) {
+        if (x === e || carries(x)) continue
+        const d = dirFrom(x, n)
+        const dot = -(d.x * d0.x + d.z * d0.z)
+        if (dot > Math.cos((35 * Math.PI) / 180) && (!best || dot > best.dot)) best = { x, dot }
+      }
+      mine = best ? [e, best.x] : [e]
+    }
+    const others = list.filter((x) => !mine.includes(x))
+    if (!others.length) {
+      // Nadie más en esa esquina: sube/baja entera
+      next.nodes[n] = { ...next.nodes[n] }
+      if (lv) next.nodes[n].lv = lv
+      else delete next.nodes[n].lv
+      continue
+    }
+    if (!lv && next.nodes[n].lv) {
+      // Volver a nivel una esquina partida: se junta otra vez con la de abajo (misma posición)
+      const N = next.nodes[n]
+      const twin = Object.entries(next.nodes).find(([id, q]) => id !== n && !q.lv && !q.lot && Math.hypot(q.x - N.x, q.z - N.z) < 0.6)
+      if (twin && mine.every((x) => !x.inBlock)) {
+        for (const x of mine) rekey(x, n, twin[0])
+        delete next.nodes[n]
+      } else {
+        next.nodes[n] = { ...N }
+        delete next.nodes[n].lv
+      }
+      continue
+    }
+    if (mine.some((x) => x.inBlock) || !lv) {
+      skipped++
+      continue
+    }
+    // Partir la esquina: esta línea pasa a una copia elevada/bajo nivel en el mismo lugar
+    const id = `n${next.nextId++}`
+    next.nodes[id] = { x: doc.nodes[n].x, y: doc.nodes[n].y, z: doc.nodes[n].z, lv }
+    for (const x of mine) rekey(x, n, id)
+  }
+  return { doc: next, skipped, key: cur.get(key)?.key || key }
+}

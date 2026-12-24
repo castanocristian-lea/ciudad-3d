@@ -354,7 +354,7 @@ export default function App() {
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
-            {layout && <Trams tramNet={layout.tramNet} stops={tramStops} />}
+            {layout && <Trams tramNet={layout.tramNet} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
@@ -527,6 +527,7 @@ export default function App() {
                 checkpoint()
                 setDoc(fn(doc))
               }}
+              onRepick={(id) => setPicked((p) => (p ? { ...p, id } : p))}
             />
           )
         }
