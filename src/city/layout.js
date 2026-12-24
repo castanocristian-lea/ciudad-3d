@@ -100,6 +100,7 @@ export function buildLayout(doc) {
     trafficSigns: [],
     lightNodes: {},
     lightSpots: [],
+    uplights: [],
     music: [],
     slabs: [],
     towers: [],
@@ -174,13 +175,52 @@ export function buildLayout(doc) {
       }
     }
   }
+  // Esquina donde solo se juntan dos cuadras de la misma calle (mismo tipo, sin cruces): las líneas siguen de una
+  // a la otra cortadas en inglete en vez de cortarse antes de la esquina como en un cruce
+  const cont = {}
+  {
+    const same = (e, f) => !e.rail && !f.rail && !e.bridge && !f.bridge && !e.inBlock && !f.inBlock && (e.kind || '') === (f.kind || '') && (e.lane || '') === (f.lane || '') && (e.pave || '') === (f.pave || '') && !ROAD_W[e.kind]
+    const E = deriveEdges(doc)
+    for (const [n, list] of Object.entries(atNode)) {
+      if (list.length !== 2 || doc.nodes[n].lv) continue
+      const [A, B] = list
+      if (!same(E.get(A.key), E.get(B.key))) continue
+      const dot = A.d.x * B.d.x + A.d.z * B.d.z
+      if (dot > -0.5) continue // dobla más de 60°: queda como esquina
+      const N = doc.nodes[n]
+      const frame = (o) => {
+        const t = { x: o.d.x * o.fwd, z: o.d.z * o.fwd }
+        return { u: o.d, nrm: { x: t.z, z: -t.x } }
+      }
+      const fA = frame(A)
+      const fB = frame(B)
+      const cr = (a, b) => a.x * b.z - a.z * b.x
+      for (const [X, fX, fY] of [[A, fA, fB], [B, fB, fA]]) {
+        cont[X.key + '@' + n] = (off) => {
+          // El mismo lado físico en la otra cuadra
+          const v1 = { x: -fX.u.x, z: -fX.u.z }
+          const v2 = fY.u
+          const lam = off * (fX.nrm.x * -v1.z + fX.nrm.z * v1.x)
+          const offY = lam / (fY.nrm.x * -v2.z + fY.nrm.z * v2.x || 1)
+          const P1 = { x: N.x + fX.nrm.x * off, z: N.z + fX.nrm.z * off }
+          const P2 = { x: N.x + fY.nrm.x * offY, z: N.z + fY.nrm.z * offY }
+          const den = cr(fX.u, fY.u)
+          if (Math.abs(den) < 1e-3) return 0
+          const s = cr({ x: P2.x - P1.x, z: P2.z - P1.z }, fY.u) / den
+          return Math.max(-15, Math.min(X.tot * 0.45, s))
+        }
+      }
+    }
+  }
+  L.cont = cont
   // Desde dónde una línea a "off" metros del eje ya no está encima de la otra calle (la de afuera llega a la esquina)
   const clearAt = (key, n, off, base) => {
+    if (cont[key + '@' + n]) return cont[key + '@' + n](off)
     let r = base
     for (const q of endR[key + '@' + n] || []) r = Math.max(r, Math.min(q.cap, (q.hwB + off * q.sg) / q.sinT + 1))
     return r
   }
-  const rEnd = (e, n, base, off) => (off === undefined ? Math.max(base, ...[-1, 1].map((sd) => clearAt(e.key, n, sd * hwOf(e), base))) : clearAt(e.key, n, off, base))
+  const rEnd = (e, n, base, off) => (cont[e.key + '@' + n] ? (off === undefined ? 4.5 : cont[e.key + '@' + n](off)) : off === undefined ? Math.max(base, ...[-1, 1].map((sd) => clearAt(e.key, n, sd * hwOf(e), base))) : clearAt(e.key, n, off, base))
   L.endR = endR
   // Vías de tranvía que llegan a cada esquina (para unirlas con curvas)
   const isTram = (e) => e.rail === 'tranvia' || (!e.rail && e.lane === 'tranvia')
@@ -196,7 +236,7 @@ export function buildLayout(doc) {
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
     const hw = e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
-    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB)
+    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, doc.streets?.[e.key]?.lv || 0, !!cont[e.key + '@' + e.a], !!cont[e.key + '@' + e.b])
     if (e.bridge) {
       // Las puntas del puente bajan (o suben) hasta el suelo real que hay ahí, así se puede subir caminando o en auto
       const gA = heightAt(doc.terrain, pts[0].x, pts[0].z)
@@ -263,6 +303,7 @@ export function buildLayout(doc) {
     }
     e.endA = endR[e.key + '@' + e.a] ? rEnd(e, e.a, 0) : 0
     e.endB = endR[e.key + '@' + e.b] ? rEnd(e, e.b, 0) : 0
+    const contAB = cont[e.key + '@' + e.a] || cont[e.key + '@' + e.b]
     e.clr = (off, r0, r1) => [clearAt(e.key, e.a, off, r0), clearAt(e.key, e.b, off, r1)]
     if (AVE[e.kind]) {
       addAvenue(L, pts, hw, e.kind, e.lane, nodeR, e)
@@ -272,9 +313,9 @@ export function buildLayout(doc) {
       if (!e.pave) {
         for (const sd of [-1, 1]) {
           const [s0, s1] = e.clr(sd * (half - 0.55), half + 1, half + 1)
-          if (!e.bridge && tl > s0 + s1 + 2) for (const sp of spans(pts, s0, tl - s1).out) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
+          if (!e.bridge && tl > Math.max(0, s0) + Math.max(0, s1) + 2) for (const sp of spans(pts, s0, tl - s1).out) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
         }
-        if (!e.endA && !e.endB) addDashes(L.dashes, pts, half + 5.5)
+        if (!e.endA && !e.endB && !contAB) addDashes(L.dashes, pts, half + 5.5)
         else {
           const [d0, d1] = e.clr(0.6, half + 5.5, half + 5.5)
           dashedAt(L, pts, 0, d0, 5, d1)
@@ -327,7 +368,9 @@ export function buildLayout(doc) {
   }
   addTramDepots(L, doc)
   addTramJunctions(L)
-  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
+  // En un codo de la misma calle el disco queda apenas por debajo de las líneas pintadas (si no, las tapaba)
+  const contNode = new Set(Object.keys(cont).map((k) => k.split('@')[1]))
+  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n) + (contNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
@@ -671,8 +714,9 @@ function spans(pts, d0, d1) {
     const a = pts[i]
     const b = pts[i + 1]
     const l = len(a, b)
-    const s0 = Math.max(d0, acc)
-    const s1 = Math.min(d1, acc + l)
+    // Antes del principio o pasado el final (hasta 20 m) sigue derecho: así una línea llega al inglete de un codo
+    const s0 = Math.max(d0, i === 0 ? -20 : acc)
+    const s1 = Math.min(d1, i === pts.length - 2 ? acc + l + 20 : acc + l)
     if (s1 > s0 && l > 0) {
       const t0 = (s0 - acc) / l
       const t1 = (s1 - acc) / l
@@ -688,7 +732,8 @@ function spans(pts, d0, d1) {
 const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
 
 // Calles y vías sueltas siguen el relieve (lomas y bajadas) en vez de ir en línea recta
-function followTerrain(pts, terrain, lvA = 0, lvB = 0) {
+// hump = cuadra elevada (o bajo nivel) con las dos puntas a nivel: sube por el medio como un puente, con rampa en cada punta
+function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, liftB = false) {
   if (!terrain) return pts
   const out = []
   for (let i = 0; i < pts.length - 1; i++) {
@@ -717,6 +762,14 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0) {
   for (let i = 1; i < raw.length - 1; i++) raw[i] += lvA + (lvB - lvA) * (i / (raw.length - 1))
   raw[0] = pts[0].y
   raw[raw.length - 1] = pts[pts.length - 1].y
+  if (hump) {
+    const acc = [0]
+    for (let i = 1; i < out.length; i++) acc.push(acc[i - 1] + len(out[i - 1], out[i]))
+    const tot = acc[acc.length - 1]
+    const Rr = Math.min(tot * 0.42, Math.abs(hump) * 5.5)
+    const ss = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
+    for (let i = 1; i < raw.length - 1; i++) raw[i] += hump * ss(acc[i] / Rr) * ss((tot - acc[i]) / Rr)
+  }
   // Suavizado para que no salte; nunca queda debajo del pasto
   const sm = raw.map((_, i) => {
     let sum = 0
@@ -726,8 +779,9 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0) {
   })
   sm[0] = raw[0]
   sm[sm.length - 1] = raw[raw.length - 1]
-  if (lvA || lvB) return out.map((p, i) => ({ ...p, y: sm[i] }))
-  return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + (i && i < out.length - 1 ? 0.25 : 0) }))
+  if (lvA || lvB || hump) return out.map((p, i) => ({ ...p, y: sm[i] }))
+  // Las puntas quedan a la altura de la esquina, salvo en un codo de la misma calle (liftA/B): ahí siguen al ras
+  return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + ((i && i < out.length - 1) || (i === 0 ? liftA : liftB) ? 0.25 : 0) }))
 }
 
 // ---------- Carteles con el nombre de la calle ----------
@@ -865,7 +919,7 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
     const [c0, c1] = w ? clr(off - Math.sign(off || 1) * w, b0, b1) : [a0, a1]
     const r0 = Math.max(a0, c0)
     const r1 = Math.max(a1, c1)
-    return total > r0 + r1 + 1 ? spans(pts, r0, total - r1).out : []
+    return total > Math.max(0, r0) + Math.max(0, r1) + 1 ? spans(pts, r0, total - r1).out : []
   }
   const tramMed = kind === 'bulevar' && lane === 'tranvia'
   const medSp = lineSp(0, A.med)
@@ -3072,21 +3126,85 @@ const GATES = {
   medievalSecundario(p, L) {
     const K = gateKit(p, L)
     const { y, B } = K
+    const rnd = mulberry32((Math.floor(p.x * 3.1) * 73856093) ^ (Math.floor(p.z * 4.3) * 19349663))
     const ST = '#958f83'
     const D = Math.max(7, p.d || 10)
     const PS = 2.6
     const pier = (D - PS) / 2
-    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 8, pier, y - 0.5, 13, ST)
-    B(0, 0, 8, PS, y + 4.4, 8.1, ST)
+    // Piedra vieja: cada machón y el dintel de un tono distinto
+    for (const s of [-1, 1]) B(0, s * (PS / 2 + pier / 2), 8, pier, y - 0.5, 13, pick(rnd, OLD_STONE))
+    B(0, 0, 8, PS, y + 4.4, 8.1, pick(rnd, OLD_STONE))
     for (const lx of [-4.05, 4.05]) K.arch(lx, PS, y + 3, 1.4, 0.2, '#857f73', true, 0.4)
     B(2.5, 0, 0.18, PS - 0.2, y, 3.2, '#5b3a22')
     for (let k = 0; k < 4; k++) B(2.62, 0, 0.06, PS - 0.2, y + 0.5 + k * 0.8, 0.08, '#2a2826')
-    K.merlons(3.7, 0, D, y + 12.5, ST)
-    K.merlons(-3.7, 0, D, y + 12.5, ST)
-    K.merlons(0, D / 2 - 0.35, 7, y + 12.5, ST, true)
-    K.merlons(0, -D / 2 + 0.35, 7, y + 12.5, ST, true)
+    // Almenas: algunas caídas o rotas
+    const merl = (lx, lz, len, alongX) => {
+      const n = Math.max(1, Math.floor(len / 1.6))
+      for (let k = 0; k < n; k++) {
+        const r = rnd()
+        if (r < 0.15) continue
+        const o = -len / 2 + (k + 0.5) * (len / n)
+        const h = r < 0.35 ? range(rnd, 0.4, 0.8) : 1.1
+        if (alongX) B(lx + o, lz, (len / n) * 0.55, 0.7, y + 12.5, h, pick(rnd, OLD_STONE))
+        else B(lx, lz + o, 0.7, (len / n) * 0.55, y + 12.5, h, pick(rnd, OLD_STONE))
+      }
+    }
+    merl(3.7, 0, D, false)
+    merl(-3.7, 0, D, false)
+    merl(0, D / 2 - 0.35, 7, true)
+    merl(0, -D / 2 + 0.35, 7, true)
     B(4.05, 0, 0.12, 0.35, y + 8, 1.6, '#221f1c')
     K.flag(0, 0, y + 12.5, '#9e1b1b')
+    // Grietas, huecos, humedad y musgo en las dos caras (sin tapar el paso)
+    const free = (z, yy) => !(Math.abs(z) < PS / 2 + 0.3 && yy < y + 4.8)
+    for (const sd of [-1, 1]) {
+      const fx = sd * 4.02
+      for (let q = 0; q < 2 + Math.floor(rnd() * 2); q++) {
+        let z = range(rnd, -D / 2 + 0.5, D / 2 - 0.5)
+        let yy = y + range(rnd, 8, 12)
+        for (let st = 0; st < 6; st++) {
+          const hy = range(rnd, 0.4, 0.9)
+          if (free(z, yy - hy)) B(fx, z, 0.05, 0.06, yy - hy, hy, '#3b3731')
+          const dz = range(rnd, -0.45, 0.45)
+          if (free(z, yy - hy)) B(fx, z + dz / 2, 0.05, Math.abs(dz) + 0.06, yy - hy - 0.04, 0.05, '#3b3731')
+          z = Math.max(-D / 2 + 0.3, Math.min(D / 2 - 0.3, z + dz))
+          yy -= hy
+          if (yy < y + 0.6) break
+        }
+      }
+      for (let q = 0; q < 3; q++) {
+        const z = range(rnd, -D / 2 + 0.5, D / 2 - 0.5)
+        const yy = y + range(rnd, 1, 11)
+        if (free(z, yy)) B(sd * 3.98, z, 0.08, range(rnd, 0.35, 0.7), yy, range(rnd, 0.22, 0.4), '#4d483f')
+      }
+      for (let q = 0; q < 2; q++) {
+        const z = range(rnd, -D / 2 + 0.4, D / 2 - 0.4)
+        if (!free(z, y + 4)) continue
+        let w = range(rnd, 0.2, 0.4)
+        let yy = y + 12.3
+        for (let st = 0; st < 3; st++) {
+          const hh = range(rnd, 0.8, 1.8)
+          B(sd * 4.01, z, 0.02, w, yy - hh, hh, '#7a7468')
+          yy -= hh
+          w *= 0.6
+        }
+      }
+      for (const s of [-1, 1]) if (rnd() < 0.8) B(sd * 4.05, s * (PS / 2 + pier / 2), 0.1, pier * range(rnd, 0.5, 0.95), y - 0.1, range(rnd, 0.3, 0.9), pick(rnd, ['#55663f', '#4c5e3a', '#62704a']))
+      // Reflectores en el piso que iluminan la fachada de noche (una por machón)
+      for (const s of [-1, 1]) {
+        const z = s * (PS / 2 + pier / 2)
+        B(sd * 4.6, z, 0.35, 0.5, y, 0.25, '#2b2e31')
+        L.uplights.push({ ...K.T.W(sd * 4.06, z), y, ry: p.ry + (sd > 0 ? Math.PI / 2 : -Math.PI / 2), w: pier * 0.95, h: 12.5, fx: K.T.W(sd * 4.6, z) })
+      }
+    }
+    // Piedras caídas al pie
+    for (let q = 0; q < 4; q++) {
+      const sd = rnd() < 0.5 ? 1 : -1
+      const sz = range(rnd, 0.25, 0.6)
+      const z = range(rnd, -D / 2, D / 2)
+      if (Math.abs(z) < PS / 2 + 0.5) continue
+      L.boxes.push({ ...K.T.box(sd * range(rnd, 4.4, 5.6), z, sz, sz * 1.2, y - 0.05, sz * 0.7, pick(rnd, OLD_STONE)), ry: rnd() * 3, keep: true })
+    }
   },
   // Portal barroco de fortaleza (tipo puerta de Leopoldo en Praga): almohadillado, pilastras pareadas, entablamento, frontón, trofeos
   austroPrincipal(p, L) {

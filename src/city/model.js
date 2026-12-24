@@ -48,7 +48,69 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return { ...doc, v: 2 }
+  return absorbOverlaps({ ...doc, v: 2 })
+}
+
+// Ancho (medio) de cada tipo de calle, para enganchar la punta de una calle nueva en una avenida ancha
+const KIND_HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10 }
+const KIND_RANK = { autopista: 5, autovia: 4, bulevar: 3, avenida: 2 }
+
+// Una calle (o avenida) trazada encima de otras que ya estaban: en vez de quedar dos encimadas (los autos no sabían
+// por cuál ir y se borraban las marcas), se parte en cada esquina que tiene encima y esas cuadras pasan a ser una sola,
+// del tipo más ancho. Lo mismo si la punta de otra calle quedó sobre su eje: ahí queda un cruce.
+export function absorbOverlaps(doc) {
+  let changed = false
+  let next = doc
+  for (let pass = 0; pass < 4; pass++) {
+    const E = deriveEdges(next)
+    const used = new Set()
+    for (const e of E.values()) used.add(e.a).add(e.b)
+    let did = false
+    for (const [key, s] of Object.entries(next.streets || {})) {
+      if (s.rail || s.bridge || s.kind === 'peatonal' || next.curves?.[key]) continue
+      const A = next.nodes[s.a]
+      const B = next.nodes[s.b]
+      if (!A || !B) continue
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const L2 = dx * dx + dz * dz
+      if (L2 < 64) continue
+      const l = Math.sqrt(L2)
+      const mids = []
+      for (const id of used) {
+        if (id === s.a || id === s.b) continue
+        const N = next.nodes[id]
+        if (!N || N.lot || (N.lv || 0) !== ((A.lv || 0) === (B.lv || 0) ? A.lv || 0 : NaN)) continue
+        const t = ((N.x - A.x) * dx + (N.z - A.z) * dz) / L2
+        if (t * l < 3 || (1 - t) * l < 3) continue
+        if (Math.abs((N.x - A.x) * dz - (N.z - A.z) * dx) / l < 1.5) mids.push({ id, t })
+      }
+      if (!mids.length) continue
+      mids.sort((p, q) => p.t - q.t)
+      const chain = [s.a, ...mids.map((m) => m.id), s.b]
+      if (!did) next = { ...next, streets: { ...next.streets }, lanes: { ...(next.lanes || {}) }, pave: { ...(next.pave || {}) }, streetNames: { ...(next.streetNames || {}) } }
+      did = true
+      delete next.streets[key]
+      for (let i = 0; i < chain.length - 1; i++) {
+        const k2 = edgeKey(chain[i], chain[i + 1])
+        const [x1, x2] = k2.split('|')
+        const old = next.streets[k2]
+        const kind = (KIND_RANK[s.kind] || 0) >= (KIND_RANK[old?.kind] || 0) ? s.kind : old.kind
+        next.streets[k2] = { ...(old || {}), ...s, a: x1, b: x2, bridge: old?.bridge || false, ...(kind ? { kind } : {}) }
+        if (!kind) delete next.streets[k2].kind
+        if (next.lanes[key] && !next.lanes[k2]) next.lanes[k2] = next.lanes[key]
+        if (next.pave[key] && !next.pave[k2]) next.pave[k2] = next.pave[key]
+        if (next.streetNames[key] && !next.streetNames[k2]) next.streetNames[k2] = next.streetNames[key]
+      }
+      delete next.lanes[key]
+      delete next.pave[key]
+      delete next.streetNames[key]
+      break // las aristas cambiaron: se vuelve a mirar todo
+    }
+    if (!did) break
+    changed = true
+  }
+  return changed ? next : doc
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
@@ -411,7 +473,9 @@ export function addStreet(doc, p, q, bridge, rail, extra = {}) {
     let id = pt.id && next.nodes[pt.id] ? pt.id : nearestNode(next.nodes, pt.x, pt.z, 8)
     // Toca una calle suelta en el medio de la cuadra: se parte en dos y queda un cruce
     if (!id) {
-      const h = nearestOnStreet(next, pt.x, pt.z, 6)
+      // En una avenida ancha vale tocar cualquier parte del asfalto (no solo cerca del eje)
+      let h = nearestOnStreet(next, pt.x, pt.z, 15)
+      if (h && h.d > Math.max(6, (KIND_HW[next.streets[h.key]?.kind] || 0) + 1)) h = null
       const old = h && next.streets[h.key]
       if (old && h.straight && Math.hypot(h.x - next.nodes[h.a].x, h.z - next.nodes[h.a].z) > 6 && Math.hypot(h.x - next.nodes[h.b].x, h.z - next.nodes[h.b].z) > 6) {
         id = `n${next.nextId++}`
@@ -440,7 +504,15 @@ export function addStreet(doc, p, q, bridge, rail, extra = {}) {
   const B = next.nodes[b]
   if (a === b || Math.hypot(A.x - B.x, A.z - B.z) < 4) return { doc, end: a }
   const key = edgeKey(a, b)
-  next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}) }
+  // Elevada / bajo nivel con las dos puntas enganchadas a calles o vías que ya estaban (a nivel): sube por el medio
+  const hump = extra.lv && !A.lv && !B.lv ? { lv: extra.lv } : {}
+  next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}), ...hump }
+  // Trazada encima de calles que ya estaban: se funde con ellas (y si cambia, la clave final es la última cuadra)
+  const merged = absorbOverlaps(next)
+  if (merged !== next) {
+    const last = Object.keys(merged.streets).find((k) => k.split('|').includes(b) && merged.streets[k].kind === next.streets[key].kind && !doc.streets[k]) || Object.keys(merged.streets).find((k) => k.split('|').includes(b))
+    return { doc: merged, end: b, key: merged.streets[key] ? key : last }
+  }
   return { doc: next, end: b, key }
 }
 
@@ -773,6 +845,18 @@ export function splitLine(doc, id, a, b, keepMid = false) {
   return { doc: { ...doc, nextId: next, places }, mid }
 }
 
+// Cuadra suelta cuyas dos puntas siguen en otras calles/vías de la misma línea y no se cruza nada ahí:
+// en vez de subir las esquinas (y arrastrar las cuadras de al lado), sube ella sola por el medio
+function edgeHumpOnly(doc, E, e) {
+  const cat = (x) => (x.rail === 'tren' || x.lane === 'tren' ? 'tren' : x.rail === 'tranvia' || x.lane === 'tranvia' ? 'tranvia' : 'calle')
+  const list = (n) => [...E.values()].filter((x) => x !== e && (x.a === n || x.b === n))
+  // En las puntas solo sigue la misma línea (sin calles que se crucen ahí: eso lo resuelve partir la esquina)
+  return [e.a, e.b].every((n) => {
+    const l = list(n)
+    return !doc.nodes[n].lv && l.length > 0 && l.every((x) => cat(x) === cat(e)) && (cat(e) !== 'calle' || l.length === 1)
+  })
+}
+
 // Nivel de una cuadra ya hecha (lv: 0 = a nivel, LEVEL_Y.alto = elevada, LEVEL_Y.bajo = bajo tierra).
 // En cada punta sube/baja la esquina con lo que sigue la misma línea (tranvía con tranvía, tren con tren,
 // calle con la que sigue derecho); si en esa esquina se cruzan otras calles, la esquina se parte en dos
@@ -782,6 +866,15 @@ export function setEdgeLevel(doc, key, lv) {
   const E = deriveEdges(doc)
   const e = E.get(key)
   if (!e) return { doc, skipped: 0 }
+  // Cuadra suelta que ya sube por el medio (o que va a hacerlo): solo cambia esa marca
+  const st = doc.streets?.[key]
+  if (st?.lv || (st && lv && edgeHumpOnly(doc, E, e))) {
+    const streets = { ...doc.streets, [key]: { ...st } }
+    if (lv && (st.lv || edgeHumpOnly(doc, E, e))) streets[key].lv = lv
+    else delete streets[key].lv
+    if (lv || !st.lv) return { doc: { ...doc, streets }, skipped: 0, key }
+    doc = { ...doc, streets }
+  }
   const carries = (x) => (x.rail === 'tren' || x.lane === 'tren' ? 'tren' : x.rail === 'tranvia' || x.lane === 'tranvia' ? 'tranvia' : null)
   const mineC = carries(e)
   const at = {}

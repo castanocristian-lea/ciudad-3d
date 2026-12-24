@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, CUT_N, carGeos, cutUniforms, materials, geometries, withGround } from './materials'
+import { CAR_KIND_LIST, CUT_N, carGeos, cityUniforms, cutUniforms, materials, geometries, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
@@ -32,6 +32,70 @@ function ClubMusic({ spots }) {
 const noRaycast = () => null
 
 // Muchas cajas iguales en una sola llamada de dibujo
+// Luz desde abajo sobre fachadas (portones del casco viejo): de noche, un baño de luz cálida que sube y se apaga,
+// más el foquito en el piso. Planos con degradé y mezcla aditiva (no son luces reales: no cuestan nada)
+const upTex = (() => {
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 128
+  const g = c.getContext('2d')
+  const gr = g.createLinearGradient(0, 128, 0, 0)
+  gr.addColorStop(0, 'rgba(255,214,150,1)')
+  gr.addColorStop(0.12, 'rgba(255,205,140,0.6)')
+  gr.addColorStop(0.45, 'rgba(255,195,125,0.22)')
+  gr.addColorStop(1, 'rgba(255,190,120,0)')
+  g.fillStyle = gr
+  g.fillRect(0, 0, 64, 128)
+  // Bordes laterales suaves (el haz se abre)
+  const side = g.createLinearGradient(0, 0, 64, 0)
+  side.addColorStop(0, 'rgba(0,0,0,1)')
+  side.addColorStop(0.4, 'rgba(0,0,0,0)')
+  side.addColorStop(0.6, 'rgba(0,0,0,0)')
+  side.addColorStop(1, 'rgba(0,0,0,1)')
+  g.globalCompositeOperation = 'destination-out'
+  g.fillStyle = side
+  g.fillRect(0, 0, 64, 128)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+})()
+const upMat = new THREE.MeshBasicMaterial({ map: upTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })
+const upGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0)
+const upFixMat = new THREE.MeshBasicMaterial({ color: '#fff1c8', toneMapped: false })
+const upFixGeo = new THREE.BoxGeometry(0.22, 0.08, 0.3)
+function Uplights({ items }) {
+  const planes = useRef()
+  const fixes = useRef()
+  useLayoutEffect(() => {
+    const o = new THREE.Object3D()
+    items.forEach((u, i) => {
+      o.position.set(u.x, u.y, u.z)
+      o.rotation.set(0, u.ry, 0)
+      o.scale.set(u.w, u.h, 1)
+      o.updateMatrix()
+      planes.current?.setMatrixAt(i, o.matrix)
+      o.position.set(u.fx.x, u.y + 0.28, u.fx.z)
+      o.scale.set(1, 1, 1)
+      o.updateMatrix()
+      fixes.current?.setMatrixAt(i, o.matrix)
+    })
+    if (planes.current) planes.current.instanceMatrix.needsUpdate = true
+    if (fixes.current) fixes.current.instanceMatrix.needsUpdate = true
+  }, [items])
+  useFrame(() => {
+    const n = cityUniforms.uNight.value
+    upMat.opacity = n * 0.42
+    upFixMat.color.setRGB(0.25 + n * 2.5, 0.24 + n * 2.3, 0.2 + n * 1.8)
+  })
+  if (!items.length) return null
+  return (
+    <>
+      <instancedMesh key={'up' + items.length} ref={planes} args={[upGeo, upMat, items.length]} frustumCulled={false} raycast={() => null} renderOrder={3} />
+      <instancedMesh key={'fx' + items.length} ref={fixes} args={[upFixGeo, upFixMat, items.length]} frustumCulled={false} raycast={() => null} />
+    </>
+  )
+}
+
 export function Instanced({ items, geometry, material, map, castShadow = true, receiveShadow = true, ...rest }) {
   const ref = useRef()
   useLayoutEffect(() => {
@@ -921,6 +985,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       ))}
       <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
+      <Uplights items={layout.uplights || []} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
       <Instanced items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} />

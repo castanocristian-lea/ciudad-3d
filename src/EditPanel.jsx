@@ -154,7 +154,7 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
           { id: 'bajo', label: 'Bajo nivel (pasa por abajo)' },
         ]}
         value={(() => {
-          const v = (doc.nodes[na]?.lv || 0) + (doc.nodes[nb]?.lv || 0)
+          const v = (doc.nodes[na]?.lv || 0) + (doc.nodes[nb]?.lv || 0) + (st?.lv || 0)
           return v > 0 ? 'alto' : v < 0 ? 'bajo' : 'nivel'
         })()}
         onPick={(v) => {
