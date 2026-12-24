@@ -135,6 +135,9 @@ export function buildLayout(doc) {
   const isTram = (e) => e.rail === 'tranvia' || (!e.rail && e.lane === 'tranvia')
   const tramDeg = {}
   for (const e of deriveEdges(doc).values()) if (isTram(e)) for (const n of [e.a, e.b]) tramDeg[n] = (tramDeg[n] || 0) + 1
+  // Vías de tren por esquina (punta con una sola = fin de vía: lleva paragolpes)
+  const trainDeg = {}
+  for (const e of deriveEdges(doc).values()) if (e.rail === 'tren') for (const n of [e.a, e.b]) trainDeg[n] = (trainDeg[n] || 0) + 1
   L.tramNet = { tracks: [], links: [] }
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
@@ -177,6 +180,13 @@ export function buildLayout(doc) {
       const off = e.rail || e.kind === 'bulevar' ? 1.6 : ave ? 2 : half / 2
       L.tramNet.tracks.push({ key: e.key, a: e.a, b: e.b, pts, cuts, off, lane: !e.rail })
     }
+    if (e.rail === 'tren')
+      for (const [n, P, Q] of [[e.a, pts[0], pts[1]], [e.b, pts[pts.length - 1], pts[pts.length - 2]]]) {
+        if (trainDeg[n] !== 1 || !Q) continue
+        const l = len(P, Q) || 1
+        const u = { x: (P.x - Q.x) / l, z: (P.z - Q.z) / l }
+        for (const o of [-2.2, 2.2]) bufferStop(L, { x: P.x - u.x * 1.2 - u.z * o, y: P.y, z: P.z - u.z * 1.2 + u.x * o }, u, 'tren')
+      }
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]))
@@ -1014,6 +1024,38 @@ function pointOnPath(pts, d) {
   return { ...pts[pts.length - 1] }
 }
 
+// Paragolpes de fin de vía (u = hacia donde se termina la vía; mira hacia el que viene)
+function bufferStop(L, P, u, kind) {
+  const T = placeFrame({ x: P.x, z: P.z, ry: Math.atan2(-u.x, -u.z) })
+  const y = P.y
+  const B = (lx, lz, w, d, by, h, color) => L.boxes.push({ ...T.box(lx, lz, w, d, by, h, color), keep: true })
+  const stripes = (w, lz, by, h, n) => {
+    for (let k = 0; k < n; k++) B(-w / 2 + (w / n) * (k + 0.5), lz, w / n, 0.22, by, h, k % 2 ? '#f4f1ea' : '#c8201e')
+  }
+  if (kind === 'tren') {
+    // Tope de tren: caballete de acero con dos topes, viga a rayas, montículo de balasto atrás y luz roja
+    B(0, -2.4, 3.4, 3.6, y, 0.7, '#7d7368')
+    for (const sx of [-0.9, 0.9]) {
+      B(sx, -0.1, 0.3, 0.3, y, 1.4, '#3b3f44')
+      B(sx, -1.1, 0.25, 1.9, y, 0.25, '#3b3f44')
+      L.cyls.push({ ...T.W(sx, 0), y: y + 1.05, r: 0.22, h: 0.55, rx: Math.PI / 2, ry: T.ry, color: '#2c2f33', keep: true })
+      L.cyls.push({ ...T.W(sx, 0.55), y: y + 1.05, r: 0.26, h: 0.06, rx: Math.PI / 2, ry: T.ry, color: '#d9d9d9', keep: true })
+    }
+    stripes(3.2, 0.02, y + 1.35, 0.45, 8)
+    B(0, -0.1, 0.12, 0.12, y + 1.8, 0.9, '#3b3f44')
+    B(0, 0, 0.45, 0.06, y + 2.5, 0.45, '#e01b1b')
+  } else {
+    // Tope de tranvía: pórtico bajo de acero con franja roja y blanca y faro rojo
+    for (const sx of [-0.85, 0.85]) {
+      B(sx, 0, 0.14, 0.14, y, 1.15, '#2f3337')
+      B(sx, -0.6, 0.12, 1.2, y, 0.12, '#2f3337')
+    }
+    stripes(1.9, 0.02, y + 0.7, 0.32, 6)
+    B(0, 0, 0.1, 0.1, y + 1.02, 0.35, '#2f3337')
+    B(0, 0.04, 0.26, 0.12, y + 1.3, 0.26, '#ff2a1a')
+  }
+}
+
 // Esquinas de tranvía: rieles curvos de cada carril que llega a cada carril que sale (doblar o seguir derecho); los tranvías los siguen (L.tramNet.links)
 function addTramJunctions(L) {
   const { tracks, links } = L.tramNet
@@ -1045,7 +1087,11 @@ function addTramJunctions(L) {
     }
   })
   for (const list of Object.values(at)) {
-    if (list.length < 2) continue
+    if (list.length < 2) {
+      // Fin de la vía: un paragolpes en cada carril
+      for (const I of list) for (const sd of [-1, 1]) bufferStop(L, { x: I.P.x - I.u.x * 0.4 - I.u.z * I.o * sd, y: I.P.y, z: I.P.z - I.u.z * 0.4 + I.u.x * I.o * sd }, I.u, 'tranvia')
+      continue
+    }
     for (const I of list)
       for (const J of list) {
         if (I === J || I.ti === J.ti) continue
