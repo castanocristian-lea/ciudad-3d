@@ -3890,6 +3890,8 @@ function station(rnd, p, L, id) {
   const y = p.y
   const big = (p.variant || 'central') === 'central'
   const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  // Luz colgada (se prende de noche como los faroles): centro de la luz a hy metros del piso
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
 
   if (p.type === 'tren' && big) {
     const fd = Math.min(18, d * 0.4)
@@ -3904,7 +3906,9 @@ function station(rnd, p, L, id) {
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
       B(lx, bz, 3, back, y, 0.9, '#bdbdbd')
       for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
+      for (let lz = -back / 2 + 4; lz < back / 2 - 2; lz += 10) glow(lx, bz + lz, 5)
     }
+    for (const lx of [-w / 4, w / 4]) glow(lx, d / 2 + 1.2, 5.5)
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
     L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
   } else if (p.type === 'tren') {
@@ -3913,6 +3917,8 @@ function station(rnd, p, L, id) {
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
     for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
     B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
+    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
+    glow(0, d / 2 + 0.8, 3.4)
     for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
     sign(L, T, p, d / 2 - 0.4, y + h - 1.2, Math.min(w * 0.5, 9), 1.1, 'ESTACIÓN', '#1f3a5f')
   } else if (p.type === 'subte' && big) {
@@ -3920,12 +3926,14 @@ function station(rnd, p, L, id) {
     B(0, 0, w + 0.4, d * 0.7 + 0.4, y + h, 0.6, '#455a64')
     sign(L, T, p, d * 0.35 + 0.1, y + h - 1.6, Math.min(w * 0.6, 12), 1.6, 'METRO', '#c62828')
     B(w / 2 - 1, d / 2 - 0.5, 0.35, 0.35, y, 5, '#616161')
+    glow(0, d * 0.35 + 1, h - 0.8)
     L.signs.push({ ...T.W(w / 2 - 1, d / 2 - 0.3), y: y + 4.2, ry: p.ry, w: 1.4, h: 1.4, text: 'M', bg: '#c62828', fg: '#ffffff' })
   } else if (p.type === 'subte') {
     B(0, 0, w, d, y, 0.12, '#2b2b2b')
     for (const s of [-1, 1]) B((s * w) / 2, 0, 0.15, d, y, 1.1, '#9e9e9e')
     B(0, -d / 2, w, 0.15, y, 1.1, '#9e9e9e')
     B(w / 2 + 0.4, d / 2 - 0.2, 0.2, 0.2, y, 3.2, '#616161')
+    glow(w / 2 + 0.4, d / 2 - 0.2, 3.5)
     L.signs.push({ ...T.W(w / 2 + 0.4, d / 2), y: y + 2.4, ry: p.ry, w: p.name ? Math.min(p.name.length * 0.4 + 1, 6) : 1, h: 1, text: p.name ? `M ${p.name.toUpperCase()}` : 'M', bg: '#c62828', fg: '#ffffff' })
   } else if (p.type === 'colectivo' && big) {
     B(0, 0, w, d * 0.8, y + 5, 0.5, '#eceff1')
@@ -3939,6 +3947,7 @@ function station(rnd, p, L, id) {
       }
     }
     B(-w / 2 + 5, -d / 2 + 4, 10, 7, y, 4, '#e0d7c6', L.shops)
+    for (let lx = -w / 2 + 4; lx < w / 2 - 2; lx += 12) glow(lx, 0, 4.4)
     sign(L, T, p, d * 0.4 + 0.1, y + 5.6, Math.min(w * 0.5, 14), 1.4, 'TERMINAL', '#f9a825', '#212121')
   } else if (p.type === 'tranvia' && big) {
     // Nave abierta adelante (entran los tranvías por el ramal; ver addTramDepots): paredes, techo a dos aguas y portón
@@ -3954,6 +3963,9 @@ function station(rnd, p, L, id) {
     // Oficina al costado
     if (w - hw > 8) B(hw / 2 + (w - hw) / 4, d / 2 - 6, (w - hw) / 2 - 1, 10, y, 6, '#d7ccc8', L.houses)
     sign(L, T, p, hz + hd / 2 + 0.35, y + h - 1.6, Math.min(hw * 0.8, 12), 1.4, 'TRANVÍAS', '#c62828')
+    // Luces de la nave (sobre cada vía) y del portón
+    for (const o of [-3.2, 3.2]) for (let lz = -hd / 2 + 4; lz < hd / 2 - 1; lz += 8) glow(o, hz + lz, h - 0.8)
+    for (const o of [-hw / 2 + 0.8, hw / 2 - 0.8]) glow(o, hz + hd / 2 + 0.6, 4.6)
   } else if (p.variant === 'centro') {
     // Isla en el medio de la calle: andén elevado con bordes amarillos y refugio central
     const tram = p.type === 'tranvia'
@@ -3966,6 +3978,8 @@ function station(rnd, p, L, id) {
     B(0, 0, sw + 0.6, d * 0.8, y + 2.7, 0.14, tram ? '#c62828' : '#f9a825')
     B(-sw / 4, 0.5, sw * 0.4, 0.4, y + 0.3, 0.45, '#6d4c41')
     B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
+    for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
+    for (const s of [-1, 1]) glow((s * w) / 2 - s * 1.2, 0, 3.6)
     const t = p.name ? p.name.toUpperCase() : tram ? 'TRAM' : 'BUS'
     for (const s of [0, Math.PI]) L.signs.push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.7, ry: p.ry + Math.PI / 2 + s, w: Math.min(Math.max(1.4, t.length * 0.4), 6), h: 0.8, text: t, bg: tram ? '#c62828' : '#f9a825', fg: tram ? '#ffffff' : '#212121' })
   } else if (p.type === 'colectivo') {
@@ -3974,6 +3988,7 @@ function station(rnd, p, L, id) {
     for (const s of [-1, 1]) B((s * w) / 2, -d / 2 + 0.15, 0.15, 0.15, y, 2.3, '#455a64')
     B(0, -d / 2 + 0.5, w * 0.7, 0.45, y, 0.5, '#6d4c41')
     B(w / 2 + 0.6, d / 2, 0.15, 0.15, y, 3, '#616161')
+    glow(0, 0, 2.15)
     const t = p.name ? p.name.toUpperCase() : 'BUS'
     L.signs.push({ ...T.W(w / 2 + 0.6, d / 2 + 0.1), y: y + 2.2, ry: p.ry, w: Math.min(Math.max(1.2, t.length * 0.4), 6), h: 0.8, text: t, bg: '#f9a825', fg: '#212121' })
   } else {
@@ -3981,6 +3996,8 @@ function station(rnd, p, L, id) {
     B(0, -d / 2 + 0.3, w * 0.4, 0.1, y + 0.3, 2.2, '#90caf9')
     B(0, 0, w * 0.45, d, y + 2.5, 0.15, '#c62828')
     for (const s of [-1, 1]) B((s * w * 0.4) / 2, -d / 2 + 0.3, 0.15, 0.15, y + 0.3, 2.2, '#455a64')
+    glow(0, 0, 2.45)
+    glow(w / 2 - 0.5, d / 2 - 0.3, 3.2)
     L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
   }
   addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))

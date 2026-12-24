@@ -81,7 +81,7 @@ const poolTex = (() => {
   return new THREE.CanvasTexture(c)
 })()
 export const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 })
-const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+export const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 
 export function Traffic({ roads, cars, hide, signs = [] }) {
   // Red de calles: cada calle con sus puntos y distancias; en cada esquina, qué calles salen

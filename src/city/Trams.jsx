@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { live } from './Traffic'
+import { live, poolGeo, poolMat } from './Traffic'
+import { cityUniforms } from './materials'
 import { makeTramSound, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
@@ -211,10 +212,15 @@ export function tramAt(ray, maxT = Infinity) {
 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
+const HEAD = new THREE.Color('#fff6dc')
+const TAIL = new THREE.Color('#ff2a1a')
 const M = {
   red: new THREE.MeshStandardMaterial({ color: '#b3141c', roughness: 0.45, metalness: 0.15 }),
   cream: new THREE.MeshStandardMaterial({ color: '#efe5cc', roughness: 0.5 }),
-  glass: new THREE.MeshStandardMaterial({ color: '#1b2730', roughness: 0.08, metalness: 0.6 }),
+  // De noche: interior prendido (luz cálida que se ve por las ventanas)
+  glass: new THREE.MeshStandardMaterial({ color: '#1b2730', roughness: 0.08, metalness: 0.6, emissive: '#ffd9a0', emissiveIntensity: 0 }),
+  // Cartel de destino arriba del parabrisas (naranja, prendido de noche)
+  sign: new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.4, emissive: '#ff9a1f', emissiveIntensity: 0.15 }),
   roof: new THREE.MeshStandardMaterial({ color: '#b9bcbf', roughness: 0.6, metalness: 0.3 }),
   dark: new THREE.MeshStandardMaterial({ color: '#1d1f22', roughness: 0.8 }),
   head: new THREE.MeshBasicMaterial({ color: '#fff6dc', toneMapped: false }),
@@ -234,11 +240,14 @@ const FRONT = [
   ['head', -0.85, 0.95, 1, 0.28, 0.16, 0.05],
   ['head', 0.85, 0.95, 1, 0.28, 0.16, 0.05],
   ['red', 0, 3.25, 1, 2.2, 0.3, 0.2],
+  ['sign', 0, 2.95, 1, 1.5, 0.28, 0.08],
+  ['head', 0, 3.2, 1, 0.16, 0.12, 0.24], // luz de techo
 ]
 const BACK = [
   ['glass', 0, 2.25, -1, 2.3, 1.1, 0.06],
   ['tail', -0.85, 0.95, -1, 0.25, 0.14, 0.05],
   ['tail', 0.85, 0.95, -1, 0.25, 0.14, 0.05],
+  ['sign', 0, 2.95, -1, 1.5, 0.28, 0.08],
 ]
 const PANTO = [
   ['dark', 0, 3.75, 0, 0.08, 0.9, 1.6],
@@ -296,6 +305,8 @@ export function Trams({ tramNet, stops = [] }) {
   }, [sim, net])
 
   const refs = useRef({})
+  const pools = useRef(null)
+  const spot = useRef(null)
   const o = useMemo(() => new THREE.Object3D(), [])
   const parts = useMemo(() => {
     // Cada pieza = un InstancedMesh: PARTS en cada módulo, FRONT/BACK solo en las puntas, pantógrafo en el del medio
@@ -394,6 +405,40 @@ export function Trams({ tramNet, stops = [] }) {
     }
     live.tramSecs = secs
     live.tramPts = pts
+    // Luces de noche: brillo de faros, interior, cartel; manchas de luz en el piso delante y foco real en el manejado
+    const night = cityUniforms.uNight.value
+    M.head.color.copy(HEAD).multiplyScalar(1 + night * 5)
+    M.tail.color.copy(TAIL).multiplyScalar(1 + night * 2.5)
+    M.glass.emissiveIntensity = night * 0.85
+    M.sign.emissiveIntensity = 0.15 + night * 2.2
+    const pm = pools.current
+    if (pm) {
+      let pi = 0
+      if (night > 0.05)
+        for (const tr of trams) {
+          const h = tr.secs[0]
+          o.position.set(h.x + Math.sin(h.ry) * (SEC / 2 + 7), h.y + 0.08, h.z + Math.cos(h.ry) * (SEC / 2 + 7))
+          o.rotation.set(0, h.ry, 0)
+          o.scale.set(5, 1, 11)
+          o.updateMatrix()
+          pm.setMatrixAt(pi++, o.matrix)
+        }
+      pm.count = pi
+      pm.instanceMatrix.needsUpdate = true
+    }
+    const sp = spot.current
+    const dr = tramLive.driven
+    if (sp) {
+      sp.intensity = dr?.secs ? night * 60 : 0
+      if (dr?.secs) {
+        const h = dr.secs[0]
+        const fx = Math.sin(h.ry)
+        const fz = Math.cos(h.ry)
+        sp.position.set(h.x + fx * (SEC / 2 + 0.2), h.y + 1.1, h.z + fz * (SEC / 2 + 0.2))
+        sp.target.position.set(h.x + fx * (SEC / 2 + 25), h.y, h.z + fz * (SEC / 2 + 25))
+        sp.target.updateMatrixWorld()
+      }
+    }
     for (const { key, p, per } of parts) {
       const m = refs.current[key]
       if (!m) continue
@@ -422,6 +467,8 @@ export function Trams({ tramNet, stops = [] }) {
   if (!n) return null
   return (
     <group>
+      <instancedMesh ref={pools} args={[poolGeo, poolMat, n]} frustumCulled={false} raycast={() => null} renderOrder={2} />
+      <spotLight ref={spot} angle={0.5} penumbra={0.6} distance={70} decay={1.2} color="#fff1d0" intensity={0} castShadow={false} />
       {parts.map(({ key, p, per }) => (
         <instancedMesh
           key={key}
