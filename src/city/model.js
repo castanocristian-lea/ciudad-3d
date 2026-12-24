@@ -272,6 +272,36 @@ export function repairTramNet(doc) {
           fixed = true
           break
         }
+        // d) otra punta muerta de la misma vía a ≤ 40 m, hacia adelante: se agrega el tramo que falta
+        //    (las curvas del tranvía en cada punta la empalman)
+        const out = { x: -din.x, z: -din.z }
+        let pair = null
+        for (const m of Object.keys(at)) {
+          if (m === n || kdeg(m) !== 1) continue
+          const Q = N()[m]
+          if ((Q.lv || 0) !== (P.lv || 0)) continue
+          const dx = Q.x - P.x
+          const dz = Q.z - P.z
+          const dd = Math.hypot(dx, dz)
+          if (dd < 1 || dd > 40) continue
+          const me = at[m].find(isK)
+          if (me.a === n || me.b === n) continue
+          const dm = dirAway(m, me)
+          const fwdN = (dx * out.x + dz * out.z) / dd
+          const fwdM = (-dx * -dm.x + -dz * -dm.z) / dd
+          if (fwdN < -0.2 || fwdM < -0.2) continue
+          const score = dd * (2 - fwdN - fwdM)
+          if (!pair || score < pair.score) pair = { m, score }
+        }
+        if (pair) {
+          const k2 = edgeKey(n, pair.m)
+          if (!d.streets[k2]) {
+            const [x1, x2] = k2.split('|')
+            d = { ...d, streets: { ...d.streets, [k2]: { a: x1, b: x2, bridge: false, rail: kind } } }
+            fixed = true
+            break
+          }
+        }
       }
       if (!fixed) break
     }
