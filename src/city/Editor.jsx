@@ -852,6 +852,58 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (d !== docRef.current) commit(d)
   }
 
+  // Hilera de lotes: el primero queda donde se hace clic (con el giro elegido) y arrastrando se estira
+  // una fila RECTA en la misma línea (eje del lote más parecido al arrastre); se ponen todos al soltar
+  const startLotRow = (e) => {
+    const p = rayTerrain(docRef.current.terrain, e.ray)
+    if (!p) return
+    const use = toolDef.use
+    const size = lotSize(use, options.lotScale)
+    const ang = ((options.turn || 0) * Math.PI) / 180
+    const origin = ang ? lotCell(p.x, p.z, size, ang) : null
+    const c0 = lotCell(p.x, p.z, size, ang, origin)
+    const pose = (x, z) => ({ x, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), z, w: size.w, d: size.d, h: 2, ry: ang })
+    const era = ERA_USES.includes(use) ? options.era : undefined
+    const floors = FLOOR_CHOICES[use] ? options.floors?.[use] || 0 : undefined
+    const v = variant
+    drag.current = {
+      type: 'row',
+      lot: true,
+      c0,
+      size,
+      ang,
+      pose,
+      poses: [pose(c0.x, c0.z)],
+      finish: (poses) => {
+        let d = docRef.current
+        for (const q of poses || []) d = addLot(d, q.x, q.z, size, use, v, era, floors, ang, origin)
+        if (d !== docRef.current) {
+          checkpoint()
+          commit(d)
+        }
+      },
+    }
+  }
+  const lotRowPoses = (d, p) => {
+    const c = Math.cos(d.ang)
+    const s = Math.sin(d.ang)
+    const U = { x: c, z: -s }
+    const V = { x: s, z: c }
+    const dx = p.x - d.c0.x
+    const dz = p.z - d.c0.z
+    const du = dx * U.x + dz * U.z
+    const dv = dx * V.x + dz * V.z
+    const alongU = Math.abs(du) / d.size.w >= Math.abs(dv) / d.size.d
+    const A = alongU ? U : V
+    const st = alongU ? d.size.w : d.size.d
+    const k = Math.round((alongU ? du : dv) / st)
+    const n = Math.min(60, Math.abs(k))
+    const sg = Math.sign(k) || 1
+    const out = []
+    for (let i = 0; i <= n; i++) out.push(d.pose(d.c0.x + A.x * st * i * sg, d.c0.z + A.z * st * i * sg))
+    return out
+  }
+
   // Tramos de líneas: arrastrar sobre una muralla/sendero/baranda marca un pedazo (Borrar lo saca, Cambiar lo deja aparte para editarlo)
   const lineHit = (e) => {
     const id = e.object.userData.placeId
@@ -1187,10 +1239,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       // Puente: uno o varios usos a la vez (autos, peatones, tranvía, tren)
       const bs = kind === 'puente' ? bridgeSetup(options.bridgeUses || (options.bridgeUse ? [options.bridgeUse] : ['autos'])) : null
       const rail = kind === 'tren' || kind === 'tranvia' ? kind : bs?.rail
-      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : bs?.kind
+      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' || kind === 'bulevarEmpedrado' ? 'bulevar' : bs?.kind
       const r = addStreet(docRef.current, ch, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road, foot: bs?.foot })
       if ((kind === 'tranviaCalle' || kind === 'bulevarTram' || kind === 'empedradoTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
-      if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
+      if ((cobble || kind === 'bulevarEmpedrado') && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       if (bs?.lane && r.key) r.doc = setLane(r.doc, r.key, bs.lane)
       if (bs?.pave && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       // Unión automática: esquinas que se pisan (calles anchas o de estilos distintos) quedan en un solo cruce
@@ -1343,9 +1395,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
         // Pasto: lote suelto (arrastrando, una hilera)
         if (!LOT_SIZES[toolDef.use]) return
-        checkpoint()
-        drag.current = { type: 'lot' }
-        applyLot(e)
+        startLotRow(e)
         return
       }
       checkpoint()
@@ -1407,12 +1457,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     }
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     // Lote suelto (casas, edificios…): fantasma del lote con el giro elegido
-    if (blockTools && LOT_SIZES[toolDef.use] && !(u.blockId && !docRef.current.blocks[u.blockId]?.loose)) {
+    if (blockTools && LOT_SIZES[toolDef.use] && !drag.current?.lot && !(u.blockId && !docRef.current.blocks[u.blockId]?.loose)) {
       const p = u.blockId ? e.point : rayTerrain(docRef.current.terrain, e.ray)
       if (p) {
         const size = lotSize(toolDef.use, options.lotScale)
         const ang = ((options.turn || 0) * Math.PI) / 180
-        const c = lotCell(p.x, p.z, size, ang, drag.current?.type === 'lot' ? drag.current.origin || null : null)
+        const c = lotCell(p.x, p.z, size, ang, null)
         setGhost({ x: c.x, y: Math.max(0, heightAt(docRef.current.terrain, c.x, c.z)), z: c.z, w: size.w, d: size.d, h: 2, ry: ang })
       }
     } else if (blockTools && ghost) setGhost(null)
@@ -1436,7 +1486,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (d.type === 'row') {
       const p = groundPoint(e)
       if (!p) return
-      d.poses = rowPoses(d, p)
+      d.poses = d.lot ? lotRowPoses(d, p) : rowPoses(d, p)
       setRowGhosts(d.poses.length > 1 ? d.poses : null)
       if (d.poses.length > 1) setGhost(null)
       return

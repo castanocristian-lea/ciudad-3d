@@ -700,7 +700,9 @@ export function buildLayout(doc) {
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
   for (const b of Object.values(doc.blocks)) if (!b.loose && TL[eraBase(b.era)]) for (const n of b.n) nodeEra[n] ||= eraBase(b.era)
-  addCrossings(L, ends, half, nodeEra, nodeR)
+  // Semáforos puestos a mano: su esquina lleva sendas en todas las calles (y si están en el medio de una cuadra, senda ahí)
+  const userLights = Object.values(doc.places || {}).filter((q) => q.type === 'semaforo')
+  addCrossings(L, ends, half, nodeEra, nodeR, userLights)
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
@@ -1328,8 +1330,8 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
   const medSp = lineSp(0, A.med)
   const out = medSp
   for (const sd of [-1, 1]) {
-    for (const sp of lineSp(sd * (hw - A.park))) strip(L, sp, sd * (hw - A.park), 0.14, 0.045, 0.012, '#e6e3da')
-    for (const sp of lineSp(sd * (hw - 0.4))) strip(L, sp, sd * (hw - 0.4), 0.14, 0.045, 0.012, '#e6e3da')
+    if (!e.pave) for (const sp of lineSp(sd * (hw - A.park))) strip(L, sp, sd * (hw - A.park), 0.14, 0.045, 0.012, '#e6e3da')
+    if (!e.pave) for (const sp of lineSp(sd * (hw - 0.4))) strip(L, sp, sd * (hw - 0.4), 0.14, 0.045, 0.012, '#e6e3da')
     if (kind === 'avenida') for (const sp of lineSp(sd * 0.15)) strip(L, sp, sd * 0.15, 0.12, 0.045, 0.012, '#f1d25a')
     // Cordón del cantero
     else for (const sp of medSp) strip(L, sp, sd * (A.med - 0.15), 0.3, 0.04, 0.2, '#cfcabd')
@@ -1342,14 +1344,14 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
   for (const sd of [-1, 1]) {
     const off = sd * (A.med + (hw - A.park - A.med) / 2)
     const [r0, r1] = clr(off + sd * 0.3, b0, b1)
-    dashedAt(L, pts, off, r0, 9, r1)
+    if (!e.pave) dashedAt(L, pts, off, r0, 9, r1)
   }
   let acc = 0
   for (const sd of [-1, 1]) {
     acc = 0
     const po = sd * (hw - A.park / 2 - 0.2)
     for (const sp of lineSp(po, A.park / 2)) {
-      for (let d = (5.5 - (acc % 5.5)) % 5.5; d < sp.l; d += 5.5) {
+      for (let d = (5.5 - (acc % 5.5)) % 5.5; d < sp.l && !e.pave; d += 5.5) {
         const t = d / sp.l
         const x = sp.a.x + (sp.b.x - sp.a.x) * t
         const z = sp.a.z + (sp.b.z - sp.a.z) * t
@@ -1373,7 +1375,16 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
         const z = sp.a.z + (sp.b.z - sp.a.z) * t
         const y = sp.a.y + (sp.b.y - sp.a.y) * t + 0.22
         const k = Math.round(next / 9)
-        if (k % 3 === 0) L.lamps.push({ x, y, z })
+        if (e.pave ? k % 2 === 0 : k % 3 === 0) {
+          L.lamps.push({ x, y, z })
+          // Empedrado: farol de dos brazos (uno hacia cada mano)
+          if (e.pave) {
+            const tx = sp.b.x - sp.a.x
+            const tz = sp.b.z - sp.a.z
+            const tl = Math.hypot(tx, tz) || 1
+            for (const sd of [-1, 1]) L.lamps.push({ x: x + (tz / tl) * sd * 1.3, y, z: z - (tx / tl) * sd * 1.3, bare: true })
+          }
+        }
         else L.trees.push({ x, y, z, s: 0.8, color: STREET_TREE[k % STREET_TREE.length], kind: 'redondo' })
         next += 9
       }
@@ -1823,17 +1834,22 @@ function addLane(L, pts, half, lane) {
 }
 
 // Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
-function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
+function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
   const deg = {}
   for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
+  const usedLight = new Set()
   for (const { node, p, q, hw, merge } of ends) {
-    if (!q || deg[node] < 3 || merge) continue
     const half = hw || half0
     const big = Math.max(half, nodeR[node] || half)
+    // Esquina con semáforo puesto a mano (a < ancho del cruce + 16 m): senda siempre, de cualquier época
+    const mine = userLights.filter((u) => Math.hypot(u.x - p.x, u.z - p.z) < big + 16)
+    for (const u of mine) usedLight.add(u)
+    const forced = mine.length > 0 && deg[node] >= 2
+    if (!q || (deg[node] < 3 && !forced) || merge) continue
     let dx = q.x - p.x
     let dz = q.z - p.z
     const l = Math.hypot(dx, dz) || 1
-    if (l < big * 2 + 8) continue
+    if (l < (forced ? big + 7 : big * 2 + 8)) continue
     dx /= l
     dz /= l
     const rx = dz
@@ -1846,7 +1862,8 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
     }
     // Línea de frenado del lado que llega al cruce
     L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
-    if (deg[node] >= 4) {
+    if (forced) (L.lightNodes ||= {})[node] = true
+    if (deg[node] >= 4 && !forced) {
       ;(L.lightNodes ||= {})[node] = true
       // Semáforo en la esquina derecha de quien llega; el brazo cruza hacia el medio de la calle
       const era = nodeEra?.[node]
@@ -1859,6 +1876,33 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}) {
       // Siempre una luz más chica sobre el poste, a la altura de la vista
       trafficHead(L, sx + dx * 0.32, sy + (arm ? 2.2 : 3.0), sz + dz * 0.32, face, !!arm, era)
     }
+  }
+  // Semáforo en el medio de una cuadra: senda de vereda a vereda a la altura del poste
+  for (const u of userLights) {
+    if (usedLight.has(u)) continue
+    let best = null
+    for (const r of L.roads) {
+      if (r.rail || r.bridge || r.kind === 'peatonal') continue
+      const hw = r.half || half0
+      for (let i = 1; i < r.pts.length; i++) {
+        const a = r.pts[i - 1]
+        const b = r.pts[i]
+        const ex = b.x - a.x
+        const ez = b.z - a.z
+        const ll = ex * ex + ez * ez || 1
+        const t = Math.max(0, Math.min(1, ((u.x - a.x) * ex + (u.z - a.z) * ez) / ll))
+        const d = Math.hypot(u.x - a.x - ex * t, u.z - a.z - ez * t)
+        if (d < hw + 6 && (!best || d < best.d)) best = { d, hw, x: a.x + ex * t, y: a.y + (b.y - a.y) * t, z: a.z + ez * t, ex, ez }
+      }
+    }
+    if (!best) continue
+    const l = Math.hypot(best.ex, best.ez) || 1
+    const dx = best.ex / l
+    const dz = best.ez / l
+    const rx = dz
+    const rz = -dx
+    const ry = Math.atan2(dx, dz)
+    for (let o = -best.hw + 0.7; o <= best.hw - 0.6; o += 1.1) L.boxes.push({ x: best.x + rx * o, y: best.y + 0.05, z: best.z + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
   }
 }
 

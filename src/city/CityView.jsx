@@ -572,7 +572,8 @@ function RoadSets({ roads, road, cuts }) {
     autopista: roads.filter((r) => r.kind === 'autopista'),
     autovia: roads.filter((r) => r.kind === 'autovia'),
     avenida: roads.filter((r) => r.kind === 'avenida'),
-    bulevar: roads.filter((r) => r.kind === 'bulevar'),
+    bulevar: roads.filter((r) => r.kind === 'bulevar' && !r.pave),
+    bulevarEmp: roads.filter((r) => r.kind === 'bulevar' && r.pave),
     tren: roads.filter((r) => r.rail === 'tren'),
     tranvia: roads.filter((r) => r.rail === 'tranvia'),
   }), [roads])
@@ -584,6 +585,7 @@ function RoadSets({ roads, road, cuts }) {
       {sets.autovia.length > 0 && <Roads roads={sets.autovia} width={21} />}
       {sets.avenida.length > 0 && <Roads roads={sets.avenida} width={20} />}
       {sets.bulevar.length > 0 && <Roads roads={sets.bulevar} width={28} />}
+      {sets.bulevarEmp.length > 0 && <Roads roads={sets.bulevarEmp} width={28} material={materials.cobble} />}
       {sets.tren.length > 0 && <Roads roads={sets.tren} width={10.5} material={materials.ballast} />}
       {sets.tranvia.length > 0 && <Roads roads={sets.tranvia} width={7} material={materials.tramBed} lift={0.01} />}
     </>

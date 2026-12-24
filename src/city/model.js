@@ -917,7 +917,7 @@ export function deriveEdges(doc) {
   // Calles empedradas (adoquines)
   for (const key of Object.keys(doc.pave || {})) {
     const e = edges.get(key)
-    if (e && !e.rail && !e.kind) e.pave = doc.pave[key]
+    if (e && !e.rail && (!e.kind || e.kind === 'bulevar')) e.pave = doc.pave[key]
   }
   return edges
 }
