@@ -63,6 +63,24 @@ export function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
   )
 }
 
+// Chips donde se marcan varios a la vez
+function MultiChips({ items, values, onToggle }) {
+  return (
+    <div className="mt-1 grid grid-cols-2 gap-1">
+      {items.map((v) => {
+        const [main, sub] = splitLabel(v.label)
+        const on = values.includes(v.id)
+        return (
+          <button key={v.id} onClick={() => onToggle(v.id)} title={v.label} className={`rounded-lg px-2 py-1 text-left text-xs transition ${on ? 'bg-emerald-500 text-white' : 'bg-white/15 hover:bg-white/25'}`}>
+            <span className="block leading-tight">{on ? '☑ ' : '☐ '}{main}</span>
+            {sub && <span className={`mt-0.5 block text-[10px] leading-tight ${on ? 'text-white/85' : 'text-white/50'}`}>{sub}</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 // Buscador de herramientas: por nombre, ayuda o tipo (ej. "fuente imperial", "semáforo", "medieval")
 const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 function toolIndex() {
@@ -249,7 +267,12 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             {tool === 'puente' && (
               <>
                 <Title>Uso</Title>
-                <Chips items={BRIDGE_USES} value={options.bridgeUse || 'autos'} onPick={set('bridgeUse')} color="bg-emerald-500" />
+                <MultiChips items={BRIDGE_USES} values={options.bridgeUses || [options.bridgeUse || 'autos']} onToggle={(id) => setOptions((o) => {
+                  const cur = o.bridgeUses || [o.bridgeUse || 'autos']
+                  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+                  return { ...o, bridgeUses: next.length ? next : [id] }
+                })} />
+                <p className="mt-1 text-[11px] text-white/50">Marcá todo lo que pasa por arriba: por ejemplo autos + peatones + tranvía.</p>
               </>
             )}
             {turnable && (

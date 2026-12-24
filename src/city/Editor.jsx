@@ -47,7 +47,7 @@ import {
   addRoundabout,
   ROUNDABOUT,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, lotSize, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, bridgeSetup, lotSize, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -1184,14 +1184,15 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         }
         return
       }
-      const use = kind === 'puente' ? options.bridgeUse || 'autos' : null
-      const rail = kind === 'tren' || kind === 'tranvia' ? kind : use === 'tren' || use === 'tranvia' ? use : undefined
-      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : use === 'peatones' ? 'peatonal' : undefined
-      const r = addStreet(docRef.current, ch, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road })
+      // Puente: uno o varios usos a la vez (autos, peatones, tranvía, tren)
+      const bs = kind === 'puente' ? bridgeSetup(options.bridgeUses || (options.bridgeUse ? [options.bridgeUse] : ['autos'])) : null
+      const rail = kind === 'tren' || kind === 'tranvia' ? kind : bs?.rail
+      const road = ['autopista', 'autovia', 'avenida', 'bulevar'].includes(kind) ? kind : kind === 'bulevarTram' ? 'bulevar' : bs?.kind
+      const r = addStreet(docRef.current, ch, pt, kind === 'puente' ? variant || 'arco' : false, rail, { lv, kind: road, foot: bs?.foot })
       if ((kind === 'tranviaCalle' || kind === 'bulevarTram' || kind === 'empedradoTram') && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
-      if (use === 'autosTranvia' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
-      if (use === 'peatones' && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
+      if (bs?.lane && r.key) r.doc = setLane(r.doc, r.key, bs.lane)
+      if (bs?.pave && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       // Unión automática: esquinas que se pisan (calles anchas o de estilos distintos) quedan en un solo cruce
       if (r.doc !== docRef.current) {
         const endP = r.doc.nodes[r.end]

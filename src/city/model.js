@@ -792,7 +792,7 @@ export function deriveEdges(doc) {
       e.bridge = s.bridge || e.bridge
       // Borde de barrio convertido en avenida (o autopista…): toma el tipo
       if (s.kind && s.kind !== 'peatonal') e.kind = s.kind
-    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}), ...(s.hw ? { hw: s.hw } : {}) })
+    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}), ...(s.hw ? { hw: s.hw } : {}), ...(s.foot ? { foot: true } : {}) })
   }
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)
@@ -1068,7 +1068,7 @@ export function addStreet(doc, p, q, bridge, rail, extra = {}) {
   const key = edgeKey(a, b)
   // Elevada / bajo nivel con las dos puntas enganchadas a calles o vías que ya estaban (a nivel): sube por el medio
   const hump = extra.lv && !A.lv && !B.lv ? { lv: extra.lv } : {}
-  next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}), ...hump }
+  next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}), ...(extra.foot ? { foot: true } : {}), ...hump }
   // Trazada encima de calles que ya estaban: se funde con ellas (y si cambia, la clave final es la última cuadra)
   const merged = absorbOverlaps(next)
   if (merged !== next) {
@@ -1374,6 +1374,16 @@ export function duplicatePlace(doc, id) {
   delete copy.sz
   const nid = `p${doc.nextId}`
   return { doc: addPlace(doc, copy), id: nid }
+}
+
+// Cambia un dato de una calle suelta (ej. foot = veredas en un puente)
+export function setStreetProp(doc, key, prop, value) {
+  const s = doc.streets?.[key]
+  if (!s) return doc
+  const n = { ...s }
+  if (value) n[prop] = value
+  else delete n[prop]
+  return { ...doc, streets: { ...doc.streets, [key]: n } }
 }
 
 export function deleteBlock(doc, id) {

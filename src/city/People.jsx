@@ -34,12 +34,23 @@ export function buildWalkNet(doc, layout) {
   const terr = doc.terrain
   const gy = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terr, x, z))
   for (const r of layout.roads || []) {
-    if (r.rail || r.pts.length < 2) continue
+    if (r.pts.length < 2) continue
+    // Puente con veredas: la gente camina por los costados (también en puentes de tranvía o tren)
+    if (r.foot) {
+      for (const s of [-1, 1]) {
+        const pts = offsetLine(r.pts, s * ((r.half || 6) + 1.3), 0.2)
+        lines.push({ pts, kind: 'puente' })
+        for (let i = 0; i < pts.length - 1; i++) bands.push({ a: pts[i], b: pts[i + 1], half: 1.25, sw: 0, bridge: true, path: true })
+      }
+      if (r.rail) continue
+    }
+    if (r.rail) continue
     const half = r.half || 6
     for (let i = 0; i < r.pts.length - 1; i++) bands.push({ a: r.pts[i], b: r.pts[i + 1], half, sw: r.bridge ? 0.3 : SW, bridge: r.bridge })
     if (r.kind === 'autopista' || r.kind === 'autovia') continue
     if (r.kind === 'peatonal') lines.push({ pts: r.pts.map((p) => ({ x: p.x, y: p.y + 0.05, z: p.z })), kind: 'puente' })
-    else if (r.bridge) for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half - 1), 0.05), kind: 'puente' })
+    else if (r.bridge && !r.foot) for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half - 1), 0.05), kind: 'puente' })
+    else if (r.foot) continue
     else for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
   }
   // Sendas que salen de las paradas en el medio de la calle (andén ↔ vereda)

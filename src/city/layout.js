@@ -547,7 +547,14 @@ export function buildLayout(doc) {
       }
       // Lo que arma el puente no lo borra una plaza o un local que lo toque (si no, el puente quedaba cortado en el aire)
       const before = LISTS.map((k) => L[k].length)
-      pts = bridgeProfile(pts, L, hw, e.bridge === true ? 'arco' : e.bridge)
+      // Con peatones: el tablero es más ancho y lleva una vereda de cada lado (la calzada o las vías quedan en el medio)
+      pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge)
+      if (e.foot)
+        for (const sp of spans(pts, 0, pathLen(pts)).out)
+          for (const sd of [-1, 1]) {
+            strip(L, sp, sd * (hw + 1.3), 2.5, 0.02, 0.16, '#bdb8ad')
+            strip(L, sp, sd * (hw + 0.1), 0.25, 0.02, 0.2, '#8f8b84')
+          }
       LISTS.forEach((k, i) => {
         for (let j = before[i]; j < L[k].length; j++) L[k][j].keep = true
       })
@@ -574,7 +581,7 @@ export function buildLayout(doc) {
           })
       : null
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
@@ -1038,15 +1045,18 @@ function bridgeProfile(pts, L, half, style) {
     const dx = b.x - a.x
     const dz = b.z - a.z
     const l = Math.hypot(dx, dz) || 1
+    // Inclinada con el lomo del puente (antes cajas planas = serrucho)
+    const dy = b.y - a.y
     for (const s of [-1, 1]) {
       L.boxes.push({
         x: (a.x + b.x) / 2 + (-dz / l) * (half + 0.15) * s,
-        y: Math.min(a.y, b.y) + 0.04,
+        y: (a.y + b.y) / 2 - 0.25,
         z: (a.z + b.z) / 2 + (dx / l) * (half + 0.15) * s,
         w: rw,
-        d: l + 0.05,
-        h: rh + Math.abs(a.y - b.y),
+        d: Math.hypot(l, dy) + 0.08,
+        h: rh + 0.29,
         ry: Math.atan2(dx, dz),
+        ...(Math.abs(dy) > 0.01 ? { rx: -Math.atan2(dy, l) } : {}),
         color: S.rail,
       })
     }

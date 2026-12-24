@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Chips as ToolChips } from './Toolbar'
 import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
-import { deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
+import { setLane, setStreetProp, deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
 const GREEN = ['parque', 'bosque', 'selva']
@@ -266,6 +266,22 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
         <>
           <div className={label}>Puente</div>
           <Chips items={VARIANTS.puente} value={st.bridge === true ? 'arco' : st.bridge} onPick={(v) => apply((d) => setBridgeStyle(d, sel.id, v))} />
+          <div className={label}>Qué pasa por arriba</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            <button className={`rounded-lg px-2.5 py-1 text-xs ${st.foot ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setStreetProp(d, sel.id, 'foot', !st.foot))}>
+              {st.foot ? '☑' : '☐'} 🚶 Veredas para peatones
+            </button>
+            {!st.rail && st.kind !== 'peatonal' && (
+              <button className={`rounded-lg px-2.5 py-1 text-xs ${doc.lanes?.[sel.id] === 'tranvia' ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setLane(d, sel.id, doc.lanes?.[sel.id] === 'tranvia' ? 'quitar' : 'tranvia'))}>
+                {doc.lanes?.[sel.id] === 'tranvia' ? '☑' : '☐'} 🚋 Tranvía
+              </button>
+            )}
+            {!st.rail && st.kind !== 'peatonal' && (
+              <button className={`rounded-lg px-2.5 py-1 text-xs ${doc.lanes?.[sel.id] === 'tren' ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setLane(d, sel.id, doc.lanes?.[sel.id] === 'tren' ? 'quitar' : 'tren'))}>
+                {doc.lanes?.[sel.id] === 'tren' ? '☑' : '☐'} 🚆 Tren
+              </button>
+            )}
+          </div>
         </>
       )}
     </div>

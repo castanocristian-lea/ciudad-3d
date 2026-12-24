@@ -434,13 +434,22 @@ export const PATH_W = { medieval: 3, austro: 4, paris: 6, ochenta: 3, noventa: 3
 export const WALL_W = { medieval: 3, austro: 6, paris: 1.8, ochenta: 0.6, noventa: 0.6, dosmil: 0.4, actual: 0.6 }
 
 // Para quién es el puente (chip "Uso" de la herramienta Puente)
+// Usos del puente: se pueden marcar varios a la vez (ej. autos + peatones + tranvía)
 export const BRIDGE_USES = [
   { id: 'autos', label: '🚗 Autos' },
-  { id: 'peatones', label: '🚶 Peatones' },
+  { id: 'peatones', label: '🚶 Peatones (veredas a los costados)' },
   { id: 'tranvia', label: '🚋 Tranvía' },
-  { id: 'autosTranvia', label: '🚗🚋 Autos y tranvía' },
   { id: 'tren', label: '🚆 Tren' },
 ]
+// Lo que se elige (lista) → cómo queda la calle del puente
+export function bridgeSetup(uses) {
+  const u = new Set(uses?.length ? uses : ['autos'])
+  const train = u.has('tren')
+  const tram = u.has('tranvia') && !train
+  if (u.has('autos')) return { rail: undefined, kind: undefined, lane: train ? 'tren' : tram ? 'tranvia' : null, foot: u.has('peatones') }
+  if (train || tram) return { rail: train ? 'tren' : 'tranvia', kind: undefined, lane: null, foot: u.has('peatones') }
+  return { rail: undefined, kind: 'peatonal', lane: null, foot: false, pave: true }
+}
 
 export const ERA_USES = ['casas', 'edificios', 'comercios', 'colegio', 'universidad', 'hospital']
 // Locales sueltos que también se pueden hacer en otra época (p.era)
