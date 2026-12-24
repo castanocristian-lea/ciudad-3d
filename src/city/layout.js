@@ -1193,6 +1193,12 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
     const tx = (b.x - a.x) / l
     const tz = (b.z - a.z) / l
     const ry = Math.atan2(tx, tz)
+    // Inclinación del tramo: todas las piezas (tablero, relleno, muros, barandas) siguen la pendiente
+    // (si no, en las rampas se veían escalones)
+    const dyl = (b.y - a.y) / l
+    const rx = Math.abs(dyl) > 0.004 ? -Math.atan(dyl) : 0
+    const tl = Math.sqrt(1 + dyl * dyl)
+    const push = (o) => L.boxes.push(rx ? { ...o, d: o.d * tl + 0.1, rx } : o)
     // En las rampas, piezas cortas (si no, el relleno y los muros quedan en escalones)
     const n = Math.max(1, Math.ceil(l / (Math.abs(b.y - a.y) > l * 0.02 ? 2 : 6)))
     for (let k = 0; k < n; k++) {
@@ -1210,28 +1216,28 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
           const ox = tz * (hw + 0.5) * sd
           const oz = -tx * (hw + 0.5) * sd
           if (inOther?.(mx + ox, mz + oz)) continue
-          L.boxes.push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
-          L.boxes.push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
+          push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
+          push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
         }
       } else if (under && my > g + 2.5 && under(mx, mz, 2.5)) {
         // Por arriba de una calle: tablero abierto (sin relleno ni muros), con barandas
         up = true
-        L.boxes.push({ x: mx, y: my - 1.15, z: mz, w: hw * 2 + 0.6, d: sl + 0.05, h: 1.05, ry, color: '#a39f96', keep: true })
+        push({ x: mx, y: my - 1.15, z: mz, w: hw * 2 + 0.6, d: sl + 0.05, h: 1.05, ry, color: '#a39f96', keep: true })
         underLight(mx, mz, my, sl, k)
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.15) * sd
           const oz = -tx * (hw + 0.15) * sd
-          L.boxes.push({ x: mx + ox, y: my - 0.1, z: mz + oz, w: 0.4, d: sl + 0.05, h: 1.1, ry, color: CONCRETE_W, keep: true })
+          push({ x: mx + ox, y: my - 0.1, z: mz + oz, w: 0.4, d: sl + 0.05, h: 1.1, ry, color: CONCRETE_W, keep: true })
         }
       } else if (leveled && my > g + 0.3 && my < g + 6.5) {
         // Rampa baja: terraplén lleno con muros de contención (si no, se veía por debajo y quedaban barandas en el aire)
         if (my > g + 2.2) up = true
-        L.boxes.push({ x: mx, y: g - 0.3, z: mz, w: hw * 2 + 0.2, d: sl + 0.05, h: Math.max(0.2, my - g - 0.3), ry, color: CONCRETE_W, keep: true })
+        push({ x: mx, y: g - 0.9, z: mz, w: hw * 2 + 0.2, d: sl + 0.05, h: Math.max(0.2, my - g + 0.3), ry, color: CONCRETE_W, keep: true })
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.15) * sd
           const oz = -tx * (hw + 0.15) * sd
           if (inOther?.(mx + ox, mz + oz)) continue
-          L.boxes.push({ x: mx + ox, y: g - 0.3, z: mz + oz, w: 0.4, d: sl + 0.05, h: my - g + 1.3, ry, color: CONCRETE_W, keep: true })
+          push({ x: mx + ox, y: g - 0.9, z: mz + oz, w: 0.4, d: sl + 0.05, h: my - g + 1.9, ry, color: CONCRETE_W, keep: true })
         }
       } else if (my >= g + (leveled ? 6.5 : 2.2)) {
         up = true
@@ -1239,7 +1245,7 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
           const ox = tz * (hw + 0.15) * sd
           const oz = -tx * (hw + 0.15) * sd
           if (inOther?.(mx + ox, mz + oz)) continue
-          L.boxes.push({ x: mx + ox, y: my - 1.2, z: mz + oz, w: 0.4, d: sl + 0.05, h: 2.2, ry, color: CONCRETE_W, keep: true })
+          push({ x: mx + ox, y: my - 1.2, z: mz + oz, w: 0.4, d: sl + 0.05, h: 2.2, ry, color: CONCRETE_W, keep: true })
         }
         underLight(mx, mz, my, sl, k)
         // Pilares cada ~24 m

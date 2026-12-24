@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Chips as ToolChips } from './Toolbar'
 import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
 
@@ -10,19 +11,9 @@ const MONUMENTS = ['obelisco', 'torre', 'puerta', 'estatua', 'fuente']
 const AIR = ['aeropuerto']
 const ROADWORKS = ['senal', 'semaforo', 'luminaria', 'barrera', 'pasoNivel', 'pasoBajo']
 
-const pill = (on) => `rounded-full px-2.5 py-0.5 text-xs ${on ? 'bg-sky-500 text-white' : 'bg-white/15 hover:bg-white/25'}`
 
 function Chips({ items, value, onPick }) {
-  return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {items.map((it) => (
-        <button key={it.id} className={pill(it.id === value)} onClick={() => onPick(it.id)}>
-          {it.icon ? `${it.icon} ` : ''}
-          {it.label}
-        </button>
-      ))}
-    </div>
-  )
+  return <ToolChips items={items.map((it) => ({ ...it, label: `${it.icon ? `${it.icon} ` : ''}${it.label}` }))} value={value} onPick={onPick} />
 }
 
 // Nuevo tipo o tamaño de un local: sigue mirando a la misma calle

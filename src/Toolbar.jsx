@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { BRIDGE_USES, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, STYLE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
@@ -34,20 +35,101 @@ function Hint({ text }) {
   )
 }
 
-function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
+// Chip de opción: nombre arriba y, si el texto trae algo entre paréntesis, el detalle chiquito abajo
+export function splitLabel(label) {
+  const m = String(label).match(/^(.*?)\s*\((.*)\)\s*$/)
+  return m ? [m[1], m[2]] : [String(label), '']
+}
+export function Chips({ items, value, onPick, color = 'bg-sky-500' }) {
+  const rich = items.some((v) => splitLabel(v.label)[1])
   return (
-    <div className="mt-1 flex flex-wrap gap-1">
-      {items.map((v) => (
-        <button
-          key={v.id}
-          onClick={() => onPick(v.id)}
-          title={v.label}
-          className={`rounded-full px-2.5 py-1 text-xs transition ${value === v.id ? `${color} text-white` : 'bg-white/15 hover:bg-white/25'}`}
-        >
-          {/* Lo que va entre paréntesis queda en el cartelito al pasar el mouse (chips más cortos) */}
-          {v.label.replace(/ \(.*\)$/, '')}
-        </button>
-      ))}
+    <div className={`mt-1 ${rich ? 'grid grid-cols-2 gap-1' : 'flex flex-wrap gap-1'}`}>
+      {items.map((v) => {
+        const [main, sub] = splitLabel(v.label)
+        const on = value === v.id
+        return (
+          <button
+            key={v.id}
+            onClick={() => onPick(v.id)}
+            title={v.label}
+            className={`${rich ? 'rounded-lg px-2 py-1 text-left' : 'rounded-full px-2.5 py-1'} text-xs transition ${on ? `${color} text-white` : 'bg-white/15 hover:bg-white/25'}`}
+          >
+            <span className="block leading-tight">{main}</span>
+            {sub && <span className={`mt-0.5 block text-[10px] leading-tight ${on ? 'text-white/85' : 'text-white/50'}`}>{sub}</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// Buscador de herramientas: por nombre, ayuda o tipo (ej. "fuente imperial", "semáforo", "medieval")
+const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+function toolIndex() {
+  const out = []
+  for (const g of GROUPS)
+    for (const id of g.tools) {
+      const t = TOOL_BY_ID[id]
+      if (!t) continue
+      out.push({ g, t, text: norm(`${t.label} ${g.label} ${t.hint || ''}`), name: norm(t.label) })
+      for (const v of (t.variantKey && VARIANTS[t.variantKey]) || []) out.push({ g, t, v, text: norm(`${v.label} ${t.label}`), name: norm(v.label) })
+    }
+  return out
+}
+function ToolSearch({ onGo }) {
+  const [q, setQ] = useState('')
+  const [hi, setHi] = useState(0)
+  const idx = useRef(null)
+  const box = useRef(null)
+  const words = norm(q).split(/\s+/).filter(Boolean)
+  let res = []
+  if (words.length) {
+    idx.current ||= toolIndex()
+    res = idx.current
+      .map((r) => ({ r, s: words.every((w) => r.text.includes(w)) ? (words.every((w) => r.name.includes(w)) ? 2 : 1) + (r.v ? 0 : 0.5) + (r.name.startsWith(words[0]) ? 1 : 0) : 0 }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 8)
+      .map((x) => x.r)
+  }
+  const go = (r) => {
+    onGo(r)
+    setQ('')
+  }
+  return (
+    <div className="pointer-events-auto relative">
+      {res.length > 0 && createPortal(
+        <div className="fixed z-50 w-72 overflow-hidden rounded-xl bg-black/85 text-white shadow-xl backdrop-blur" style={{ left: box.current?.getBoundingClientRect().left ?? 0, bottom: window.innerHeight - (box.current?.getBoundingClientRect().top ?? 0) + 6 }}>
+          {res.map((r, i) => (
+            <button key={r.t.id + (r.v?.id || '')} onMouseDown={(e) => { e.preventDefault(); go(r) }} className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs ${i === hi ? 'bg-sky-500' : 'hover:bg-white/15'}`}>
+              <span className="text-base">{r.t.icon}</span>
+              <span className="flex-1">
+                <span className="block">{r.v ? splitLabel(r.v.label)[0] : r.t.label}</span>
+                <span className="block text-[10px] text-white/55">{r.g.label} › {r.t.label}</span>
+              </span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+      <input
+        ref={box}
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value)
+          setHi(0)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, res.length - 1)) }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
+          else if (e.key === 'Enter' && res[hi]) go(res[hi])
+          else if (e.key === 'Escape') { setQ(''); e.currentTarget.blur() }
+          e.stopPropagation()
+        }}
+        placeholder="🔎 Buscar herramienta"
+        className="h-full w-36 rounded-xl bg-white/10 px-2.5 text-xs text-white placeholder:text-white/45 focus:w-56 focus:bg-white/15 focus:outline-none"
+        style={{ transition: 'width .15s' }}
+      />
     </div>
   )
 }
@@ -76,7 +158,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
   const openGroup = (g) => {
     if (open === g.id) return toMirar()
     setOpen(g.id)
-    setTool(last.current[g.id] || g.tools[0])
+    setTool(last.current[g.id] || g.tools.find((t) => !t.startsWith('§')))
   }
 
   useEffect(() => {
@@ -243,6 +325,14 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
             <div className="mb-1 text-[11px] text-white/60">{group.desc}</div>
             <div className="flex max-w-full gap-1 overflow-x-auto">
               {group.tools.map((id) => {
+                // "§Título" = separador con nombre de la sección
+                if (id.startsWith('§'))
+                  return (
+                    <div key={id} className="flex shrink-0 items-stretch">
+                      <div className="mx-1 w-px bg-white/15" />
+                      <div className="w-4 shrink-0 self-center text-[10px] uppercase tracking-wide text-white/45" style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>{id.slice(1)}</div>
+                    </div>
+                  )
                 const t = TOOL_BY_ID[id]
                 return (
                   <button
@@ -269,6 +359,14 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
           <button onClick={onRedo} disabled={!canRedo} title="Rehacer (⇧⌘Z)" className="rounded-xl px-2.5 text-lg hover:bg-white/15 disabled:opacity-30">
             ↷
           </button>
+          <div className="mx-1 w-px bg-white/15" />
+          <ToolSearch
+            onGo={(r) => {
+              setOpen(r.g.id)
+              setTool(r.t.id)
+              if (r.v) setOptions((o) => ({ ...o, variants: { ...o.variants, [r.t.variantKey]: r.v.id } }))
+            }}
+          />
           <div className="mx-1 w-px bg-white/15" />
           <button
             onClick={toMirar}
