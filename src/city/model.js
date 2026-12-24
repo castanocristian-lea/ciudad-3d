@@ -415,28 +415,71 @@ export function tidyNetwork(doc) {
     const E = deriveEdges(next)
     const deg = nodeDeg(next)
     let did = false
+    const blockNodes = new Set(Object.values(next.blocks).flatMap((b) => b.n))
+    const inB = (k) => blockNodes.has(k)
+    const ring = new Set(Object.values(next.roundabouts || {}).flatMap((r) => r.ring || []))
+    // Medio ancho de lo que llega a cada esquina (las calles anchas se pisan aunque las esquinas estén a varios metros)
+    const nodeHw = {}
+    const byNode = {}
+    for (const e of E.values()) {
+      const h = e.hw || hwKind(next.streets?.[e.key]) || (next.road || 8) / 2
+      for (const k of [e.a, e.b]) {
+        nodeHw[k] = Math.max(nodeHw[k] || 0, h)
+        ;(byNode[k] ||= []).push(e)
+      }
+    }
+    // Grilla de 16 m para buscar esquinas cercanas sin recorrer todas
+    const grid = new Map()
+    for (const [k, m] of Object.entries(next.nodes)) {
+      if (m.lot || !deg[k]) continue
+      const c = `${Math.floor(m.x / 16)},${Math.floor(m.z / 16)}`
+      if (!grid.has(c)) grid.set(c, [])
+      grid.get(c).push(k)
+    }
+    const around = (n) => {
+      const out = []
+      const cx = Math.floor(n.x / 16)
+      const cz = Math.floor(n.z / 16)
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const k of grid.get(`${cx + i},${cz + j}`) || []) out.push(k)
+      return out
+    }
     for (const [id, n] of Object.entries(next.nodes)) {
       if (n.lot || !deg[id]) continue
-      const mine = [...E.values()].filter((e) => e.a === id || e.b === id)
+      const mine = byNode[id] || []
       const nb = new Set(mine.flatMap((e) => [e.a, e.b]))
-      // Esquinas casi encimadas (< 2,5 m) o punta suelta cerca (< 9 m) de otra esquina
+      // Esquinas que se pisan (a menos que la suma de los medios anchos) o punta suelta cerca (< 9 m) de otra esquina:
+      // se funden en un solo cruce (si no, los autos no pasan de una a otra y los semáforos se repiten)
       let best = null
-      for (const [id2, m] of Object.entries(next.nodes)) {
-        if (id2 === id || m.lot || !deg[id2] || nb.has(id2) || (m.lv || 0) !== (n.lv || 0)) continue
+      for (const id2 of around(n)) {
+        const m = next.nodes[id2]
+        if (id2 === id || m.lot || !deg[id2] || (m.lv || 0) !== (n.lv || 0)) continue
+        if (ring.has(id) && ring.has(id2)) continue
         const d = Math.hypot(m.x - n.x, m.z - n.z)
-        const lim = deg[id] === 1 ? 9 : 2.5
+        const both = inB(id) && inB(id2)
+        let lim = deg[id] === 1 ? 9 : both ? 2.5 : Math.max(2.5, Math.min(20, (nodeHw[id] + nodeHw[id2]) * 0.8))
+        // Vecinas por una cuadra cortita: solo si esa cuadra no es borde de manzana
+        if (nb.has(id2)) {
+          const e = mine.find((x) => x.a === id2 || x.b === id2)
+          if (!e || e.inBlock || both || deg[id] === 1 || deg[id2] === 1) continue
+          lim = Math.min(lim, 7)
+        }
         if (d < lim && (!best || d < best.d)) best = { id: id2, d }
       }
       if (best) {
         // La que se mueve es la que no es esquina de manzana
-        const inB = (k) => Object.values(next.blocks).some((b) => b.n.includes(k))
         const [f, t] = inB(id) && !inB(best.id) ? [best.id, id] : [id, best.id]
+        // La que queda va al medio (si ninguna es de manzana)
+        if (!inB(f) && !inB(t)) {
+          const A = next.nodes[f]
+          const B = next.nodes[t]
+          next = { ...next, nodes: { ...next.nodes, [t]: { ...B, x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 } } }
+        }
         next = mergeNodes(next, f, t)
         did = true
         break
       }
       // Punta suelta que quedó sobre una calle o vía (o muy cerca de su borde): cruce real
-      if (deg[id] === 1 && !Object.values(next.blocks).some((b) => b.n.includes(id))) {
+      if (deg[id] === 1 && !inB(id)) {
         const others = { ...next, streets: Object.fromEntries(Object.entries(next.streets || {}).filter(([k]) => !k.split('|').includes(id))) }
         const h = nearestOnStreet(others, n.x, n.z, 16)
         if (h && h.d <= Math.max(4, hwKind(next.streets[h.key]) + 1.5) && !nb.has(h.a) && !nb.has(h.b)) {

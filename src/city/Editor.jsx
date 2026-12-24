@@ -10,6 +10,8 @@ import { geometries, materials } from './materials'
 import {
   addLot,
   lotCell,
+  mergeNodes,
+  tidyNetwork,
   updatePlace,
   nearestOnStreet,
   raiseArea,
@@ -995,24 +997,55 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Semáforo cerca de un cruce: arma la esquina entera (uno por cada calle que llega, a la derecha de
   // quien llega, y peatonales a los dos lados de cada senda). null si no hay cruce cerca.
   const cornerSet = (pose) => {
-    const d = docRef.current
+    let d = docRef.current
     if (variant === 'peatonal') return null
     const HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10, peatonal: 3 }
-    const at = {}
-    for (const e of deriveEdges(d).values()) {
-      if (e.rail || e.kind === 'peatonal' || e.bridge) continue
-      for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+    const hwE = (e) => e.hw || HW[e.kind] || d.road / 2
+    const atOf = (dd) => {
+      const at = {}
+      for (const e of deriveEdges(dd).values()) {
+        if (e.rail || e.kind === 'peatonal' || e.bridge) continue
+        for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+      }
+      return at
     }
+    let at = atOf(d)
+    // Esquina más cercana (también las de 2 calles: pueden ser parte de un cruce partido en varias esquinas)
     let node = null
     let bd = Infinity
     for (const [n, list] of Object.entries(at)) {
-      if (list.length < 3) continue
       const N = d.nodes[n]
-      const big = Math.max(...list.map((e) => e.hw || HW[e.kind] || d.road / 2))
+      const big = Math.max(...list.map(hwE))
       const dd = Math.hypot(N.x - pose.x, N.z - pose.z)
-      if (dd < big + 14 && dd < bd) (bd = dd), (node = n)
+      if (dd < big + 14 && dd < bd && list.length >= 2) (bd = dd), (node = n)
     }
     if (!node) return null
+    // Cruce partido en varias esquinas pegadas (calles anchas, de estilos distintos): se juntan en una sola
+    {
+      const N0 = d.nodes[node]
+      const big0 = Math.max(...at[node].map(hwE))
+      const inB = (k) => Object.values(d.blocks).some((b) => b.n.includes(k))
+      const ring = new Set(Object.values(d.roundabouts || {}).flatMap((r) => r.ring || []))
+      const near = Object.keys(at).filter((n) => {
+        if (n === node || ring.has(n)) return false
+        const M = d.nodes[n]
+        if ((M.lv || 0) !== (N0.lv || 0) || M.lot) return false
+        return Math.hypot(M.x - N0.x, M.z - N0.z) < Math.max(big0, ...at[n].map(hwE)) + 4
+      })
+      const keep = inB(node) ? node : near.find(inB) || node
+      const all = [node, ...near].filter((n) => n === keep || !inB(n))
+      if (all.length > 1) {
+        if (!inB(keep)) {
+          const cx = all.reduce((s, n) => s + d.nodes[n].x, 0) / all.length
+          const cz = all.reduce((s, n) => s + d.nodes[n].z, 0) / all.length
+          d = { ...d, nodes: { ...d.nodes, [keep]: { ...d.nodes[keep], x: cx, z: cz } } }
+        }
+        for (const n of all) if (n !== keep) d = mergeNodes(d, n, keep)
+        node = keep
+        at = atOf(d)
+      }
+    }
+    if (!at[node] || at[node].length < 3) return null
     const N = d.nodes[node]
     const list = at[node]
     const hwOf = (e) => e.hw || HW[e.kind] || d.road / 2
@@ -1046,7 +1079,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           put(x, z, Math.atan2(-rx * s, -rz * s), 'peatonal')
         }
     }
-    return { node, poses: out, r: big + 14 }
+    return { node, poses: out, r: big + 14, doc: d }
   }
 
   const placeMany = (poses) => {
@@ -1056,6 +1089,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const set = cornerSet(poses[0])
       if (set) {
         // Los semáforos que ya había en esa esquina se reemplazan por el juego completo
+        d = set.doc
         const N = d.nodes[set.node]
         for (const [id, q] of Object.entries(d.places || {})) if (q.type === 'semaforo' && Math.hypot(q.x - N.x, q.z - N.z) < set.r) d = deletePlace(d, id)
         poses = set.poses
@@ -1153,6 +1187,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (cobble && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
       if (use === 'autosTranvia' && r.key) r.doc = setLane(r.doc, r.key, 'tranvia')
       if (use === 'peatones' && r.key) r.doc = setPave(r.doc, r.key, 'adoquin')
+      // Unión automática: esquinas que se pisan (calles anchas o de estilos distintos) quedan en un solo cruce
+      if (r.doc !== docRef.current) {
+        const endP = r.doc.nodes[r.end]
+        r.doc = tidyNetwork(r.doc).doc
+        if (endP && !r.doc.nodes[r.end]) r.end = nearestNode(r.doc.nodes, endP.x, endP.z, 25) || r.end
+      }
       if (r.doc !== docRef.current) {
         checkpoint()
         commit(r.doc)
