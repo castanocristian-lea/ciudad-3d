@@ -1197,7 +1197,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (tool === 'rotonda') {
       const p = groundPoint(e)
       if (!p) return
-      const r = addRoundabout(docRef.current, p.x, p.z, variant || 'calle', options.roundEra || 'actual')
+      const r = addRoundabout(docRef.current, p.x, p.z, variant || 'calle', options.roundEra || 'actual', options.roundR?.[variant || 'calle'])
       if (r.ok) {
         checkpoint()
         commit(r.doc)
@@ -1322,7 +1322,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const p = groundPoint(e)
       const id = p && nodeNear(docRef.current, p.x, p.z, 15)
       const n = id && docRef.current.nodes[id]
-      setJoinHover(p ? { x: n ? n.x : p.x, y: n ? n.y + (n.lv || 0) : p.y, z: n ? n.z : p.z, R: (ROUNDABOUT[variant] || ROUNDABOUT.calle).R } : null)
+      setJoinHover(p ? { x: n ? n.x : p.x, y: n ? n.y + (n.lv || 0) : p.y, z: n ? n.z : p.z, R: options.roundR?.[variant || 'calle'] || (ROUNDABOUT[variant] || ROUNDABOUT.calle).R } : null)
     }
     if (tool === 'unir') {
       const p = groundPoint(e)

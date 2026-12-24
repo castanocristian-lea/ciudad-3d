@@ -135,6 +135,12 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                 <Chips items={LOT_SCALES.map((s) => ({ ...s, label: `${s.label} ${lotSize(current.use, s.id).w}×${lotSize(current.use, s.id).d}` }))} value={options.lotScale || 'normal'} onPick={set('lotScale')} color="bg-emerald-500" />
               </>
             )}
+            {tool === 'rotonda' &&
+              (() => {
+                const v = options.variants?.rotonda || 'calle'
+                const [mn, mx, def] = { calle: [10, 30, 16], avenida: [18, 55, 30], tranvia: [14, 50, 22], tren: [45, 150, 75] }[v] || [10, 30, 16]
+                return <Slider label="Radio" value={options.roundR?.[v] ?? def} min={mn} max={mx} onChange={(r) => set('roundR')({ ...(options.roundR || {}), [v]: r })} />
+              })()}
             {tool === 'rotonda' && (options.variants?.rotonda || 'calle') !== 'tranvia' && (options.variants?.rotonda || 'calle') !== 'tren' && (
               <>
                 <Title>Época de la isla</Title>

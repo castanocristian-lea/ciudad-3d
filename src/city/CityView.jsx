@@ -131,7 +131,7 @@ export function Instanced({ items, geometry, material, map, castShadow = true, r
   )
 }
 
-const boxMap = (b) => ({ x: b.x, y: b.y, z: b.z, ry: b.ry, sx: b.w, sy: b.h, sz: b.d, color: b.color })
+const boxMap = (b) => ({ x: b.x, y: b.y, z: b.z, rx: b.rx, ry: b.ry, sx: b.w, sy: b.h, sz: b.d, color: b.color })
 const dashMap = (d) => ({ x: d.x, y: d.y, z: d.z, ry: d.ry, sx: 0.25, sy: 0.02, sz: 2.2 })
 // top = losa de ese espesor (esquina elevada); si no, columna desde abajo (tapa el terreno)
 const discMap = (n) => (n.top ? { x: n.x, y: n.y - n.top, z: n.z, sx: n.r, sy: n.top + 0.05, sz: n.r } : { x: n.x, y: BASE_Y, z: n.z, sx: n.r, sy: n.y + 0.05 - BASE_Y, sz: n.r })

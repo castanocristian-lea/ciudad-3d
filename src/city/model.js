@@ -200,9 +200,9 @@ function clearRoundaboutArea(doc, x, z, R, center) {
   return { doc: w, center: cid }
 }
 
-export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual') {
+export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual', radius) {
   const V = ROUNDABOUT[variant] || ROUNDABOUT.calle
-  const R = V.R
+  const R = radius > 0 ? radius : V.R
   let center = nodeNear(doc, x, z, 15)
   if (center && Object.values(doc.blocks).some((b) => !b.loose && b.n.includes(center))) return { doc, ok: false, why: 'Es una esquina de barrio: poné la rotonda en un cruce de calles sueltas.' }
   if (!V.rail) ({ doc, center } = clearRoundaboutArea(doc, x, z, R, center))

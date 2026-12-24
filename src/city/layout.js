@@ -445,6 +445,35 @@ export function buildLayout(doc) {
       }
     }
   }
+  // Huella de las elevadas (para no poner faroles de la calle de abajo que atraviesen el tablero)
+  const elevGrid = new Map()
+  for (const e of deriveEdges(doc).values()) {
+    if (e.bridge || !((doc.nodes[e.a].lv || 0) > 0 || (doc.nodes[e.b].lv || 0) > 0 || (doc.streets?.[e.key]?.lv || 0) > 0)) continue
+    const P = sampleEdge(doc, e.a, e.b)
+    const w = hwOf(e)
+    for (let i = 0; i < P.length - 1; i++) {
+      const s = { ax: P[i].x, az: P[i].z, bx: P[i + 1].x, bz: P[i + 1].z, w, key: e.key }
+      const x0 = Math.floor((Math.min(s.ax, s.bx) - w - 4) / GC)
+      const x1 = Math.floor((Math.max(s.ax, s.bx) + w + 4) / GC)
+      const z0 = Math.floor((Math.min(s.az, s.bz) - w - 4) / GC)
+      const z1 = Math.floor((Math.max(s.az, s.bz) + w + 4) / GC)
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = gx * 100003 + gz
+        if (!elevGrid.has(k)) elevGrid.set(k, [])
+        elevGrid.get(k).push(s)
+      }
+    }
+  }
+  const underElevated = (x, z, key) => {
+    for (const s of elevGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
+      if (s.key === key) continue
+      const dx = s.bx - s.ax
+      const dz = s.bz - s.az
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.w + 2.5) return true
+    }
+    return false
+  }
   // ¿Pasa una calle a nivel por (x, z)? (sin contar las que salen de las puntas de esta)
   const underAt = (x, z, e, margin = 1.5) => {
     for (const s of gradeGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
@@ -581,7 +610,16 @@ export function buildLayout(doc) {
     // En una junta cerrada no van sendas peatonales cruzando (la calle se está juntando con otra)
     // En el anillo de una rotonda no van sendas ni semáforos
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a) }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b) })
-    if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8, rEnd(e, e.a, (nodeR[e.a] || hw) + SIDEWALK_W), rEnd(e, e.b, (nodeR[e.b] || hw) + SIDEWALK_W))
+    if (!e.inBlock && !e.bridge) {
+      const l0 = L.lamps.length
+      addStreetLamps(L.lamps, pts, hw + 0.8, rEnd(e, e.a, (nodeR[e.a] || hw) + SIDEWALK_W), rEnd(e, e.b, (nodeR[e.b] || hw) + SIDEWALK_W))
+      // Faroles de una calle que pasa por debajo de una elevada: ahí no (atravesaban el tablero); la luz la ponen las luces de abajo de la elevada
+      if (elevGrid.size) {
+        const keep = L.lamps.slice(l0).filter((m) => !underElevated(m.x, m.z, e.key))
+        L.lamps.length = l0
+        L.lamps.push(...keep)
+      }
+    }
     // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
     else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)
   }
@@ -1138,6 +1176,14 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
   if (!terrain) return false
   let up = false
   let acc = 0
+  // Luces debajo del tablero cada ~12 m (se prenden de noche con los faroles; iluminan la calle de abajo)
+  let lastLight = -99
+  const underLight = (x, z, my, sl, k) => {
+    const s = acc + sl * (k + 0.5)
+    if (s - lastLight < 12) return
+    lastLight = s
+    L.lamps.push({ x, y: my - 1.35 - 5.85, z, bare: true })
+  }
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]
     const b = pts[i + 1]
@@ -1170,6 +1216,7 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
         // Por arriba de una calle: tablero abierto (sin relleno ni muros), con barandas
         up = true
         L.boxes.push({ x: mx, y: my - 1.15, z: mz, w: hw * 2 + 0.6, d: sl + 0.05, h: 1.05, ry, color: '#a39f96', keep: true })
+        underLight(mx, mz, my, sl, k)
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.15) * sd
           const oz = -tx * (hw + 0.15) * sd
@@ -1193,6 +1240,7 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
           if (inOther?.(mx + ox, mz + oz)) continue
           L.boxes.push({ x: mx + ox, y: my - 1.2, z: mz + oz, w: 0.4, d: sl + 0.05, h: 2.2, ry, color: CONCRETE_W, keep: true })
         }
+        underLight(mx, mz, my, sl, k)
         // Pilares cada ~24 m
         if (Math.floor((acc + sl * (k + 0.5)) / 24) !== Math.floor((acc + sl * (k - 0.5)) / 24) && !under?.(mx, mz, 2.5)) {
           const ph = my - 1.2 - g
@@ -1393,7 +1441,12 @@ function addHighway(L, pts, hw, kind) {
 function strip(L, sp, off, w, y, h, color) {
   const mx = (sp.a.x + sp.b.x) / 2 + sp.rx * off
   const mz = (sp.a.z + sp.b.z) / 2 + sp.rz * off
-  L.boxes.push({ x: mx, y: (sp.a.y + sp.b.y) / 2 + y, z: mz, w, d: sp.l, h, ry: sp.ry, color, keep: true })
+  // En pendiente (rampas, lomas) la pieza se inclina con la calle (si no, quedaba en escalones: una punta enterrada y la otra en el aire)
+  const hl = Math.hypot(sp.b.x - sp.a.x, sp.b.z - sp.a.z) || sp.l
+  const dy = sp.b.y - sp.a.y
+  const tilt = Math.abs(dy) > 0.02 ? -Math.atan2(dy, hl) : 0
+  const by = (sp.a.y + sp.b.y) / 2 + y
+  L.boxes.push({ x: mx, y: by, z: mz, w, d: tilt ? Math.hypot(hl, dy) : sp.l, h, ry: sp.ry, ...(tilt ? { rx: tilt } : {}), color, keep: true })
 }
 
 // Catenaria: postes a un costado y cable sobre cada vía
@@ -4583,6 +4636,41 @@ function police(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 
+// Calle más cercana a (x, z) entre las ya dibujadas: medio ancho y altura del piso en cada punto
+function roadNear(L, x, z) {
+  let best = null
+  let bd = 40
+  for (const r of L.roads || []) {
+    if (r.rail) continue
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const A = r.pts[i]
+      const B = r.pts[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const dd = Math.hypot(A.x + dx * t - x, A.z + dz * t - z)
+      if (dd < bd) (bd = dd), (best = r)
+    }
+  }
+  if (!best) return null
+  const P = best.pts
+  const yAt = (qx, qz) => {
+    let by = P[0].y
+    let b2 = Infinity
+    for (let i = 0; i < P.length - 1; i++) {
+      const A = P[i]
+      const B = P[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((qx - A.x) * dx + (qz - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const dd = Math.hypot(A.x + dx * t - qx, A.z + dz * t - qz)
+      if (dd < b2) (b2 = dd), (by = A.y + (B.y - A.y) * t)
+    }
+    return by
+  }
+  return { half: best.half || 6, yAt, dist: bd }
+}
+
 function station(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
@@ -4679,6 +4767,43 @@ function station(rnd, p, L, id) {
     B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
     for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
     for (const s of [-1, 1]) glow((s * w) / 2 - s * 1.2, 0, 3.6)
+    // Sendas peatonales en las dos puntas del andén, de vereda a vereda, apoyadas en la calle (sigue la pendiente)
+    const road = roadNear(L, p.x, p.z)
+    if (!road || road.dist > road.half) {
+      // Parada sobre una vía suelta (en el pasto): caminito de baldosas a los dos lados en cada punta
+      for (const sx of [-1, 1]) {
+        const lx = sx * (w / 2 + 1.6)
+        for (const s of [-1, 1]) {
+          const C = T.W(lx, s * (d / 2 + 3))
+          L.boxes.push({ x: C.x, y: y - 0.2, z: C.z, w: 2.4, d: 6, h: 0.26, ry: p.ry, color: '#bdb8ad', keep: true })
+          const A = T.W(lx, (s * d) / 2)
+          const Bp = T.W(lx, s * (d / 2 + 6))
+          ;(L.walkLinks ||= []).push([
+            { x: A.x, y: y + 0.3, z: A.z },
+            { x: Bp.x, y: y + 0.06, z: Bp.z },
+          ])
+        }
+      }
+    } else {
+      const half = road.half
+      for (const sx of [-1, 1]) {
+        const lx = sx * (w / 2 + 2.2)
+        for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
+          if (Math.abs(o) < d / 2 + 0.2) continue
+          const P = T.W(lx, o)
+          L.boxes.push({ x: P.x, y: road.yAt(P.x, P.z) + 0.05, z: P.z, w: 0.55, d: 3.2, h: 0.03, ry: p.ry + Math.PI / 2, color: '#f2f0e8', keep: true })
+        }
+        // Por acá cruza la gente (People las suma a sus recorridos)
+        for (const s of [-1, 1]) {
+          const A = T.W(lx, (s * d) / 2)
+          const Bp = T.W(lx, s * (half + 1.4))
+          ;(L.walkLinks ||= []).push([
+            { x: A.x, y: y + 0.3, z: A.z },
+            { x: Bp.x, y: road.yAt(Bp.x, Bp.z) + SIDEWALK_H, z: Bp.z },
+          ])
+        }
+      }
+    }
     const t = p.name ? p.name.toUpperCase() : tram ? 'TRAM' : 'BUS'
     for (const s of [0, Math.PI]) L.signs.push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.7, ry: p.ry + Math.PI / 2 + s, w: Math.min(Math.max(1.4, t.length * 0.4), 6), h: 0.8, text: t, bg: tram ? '#c62828' : '#f9a825', fg: tram ? '#ffffff' : '#212121' })
   } else if (p.type === 'colectivo') {

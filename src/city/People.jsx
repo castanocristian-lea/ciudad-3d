@@ -42,6 +42,8 @@ export function buildWalkNet(doc, layout) {
     else if (r.bridge) for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half - 1), 0.05), kind: 'puente' })
     else for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
   }
+  // Sendas que salen de las paradas en el medio de la calle (andén ↔ vereda)
+  for (const pts of layout.walkLinks || []) lines.push({ pts, kind: 'senda' })
   for (const q of Object.values(doc.places || {})) {
     if (q.type === 'sendero') {
       let pts = q.pts?.length > 1 ? q.pts : null
