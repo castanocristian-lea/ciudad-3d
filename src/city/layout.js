@@ -1,4 +1,76 @@
 // Convierte los datos editables en listas de cosas para dibujar.
+
+// Isla de una rotonda según la época (ro.era): cordón + piso + lo del medio
+function roundIsland(L, ro, y, r) {
+  const { x, z } = ro
+  const era = ro.era || 'actual'
+  const top = y + 0.26
+  const C = (dx, dz, by, rr, h, color) => L.cyls.push({ x: x + dx, y: by, z: z + dz, r: rr, h, color })
+  const B = (dx, dz, by, w, d, h, color, ry = 0) => L.boxes.push({ x: x + dx, y: by, z: z + dz, w, d, h, ry, color, keep: true })
+  const ring = (n, rr, f) => {
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + 0.3
+      f(Math.cos(a) * rr, Math.sin(a) * rr, a, k)
+    }
+  }
+  const curb = era === 'medieval' ? '#7d776c' : era === 'ochenta' ? '#9a9790' : '#cfcabd'
+  C(0, 0, y - 0.2, r + 0.35, 0.42, curb)
+  const lawn = era === 'medieval' ? '#6b665e' : era === 'actual' ? '#6f8f4a' : '#5f8f4a'
+  C(0, 0, y - 0.2, r, era === 'ochenta' ? 0.9 : 0.46, era === 'ochenta' ? '#9a9790' : lawn)
+  if (era === 'ochenta') C(0, 0, y - 0.2, r - 0.4, 0.94, '#5f8f4a')
+  const flowers = (n, rr) => ring(n, rr, (dx, dz, a, k) => C(dx, dz, top - 0.1, 0.5, 0.6, ['#d94a64', '#f2c14e', '#e8e3f0', '#c45bd1'][k % 4]))
+  if (era === 'medieval') {
+    // Pozo de piedra con techito y mojones
+    C(0, 0, top, 1.5, 0.9, '#8d877b')
+    C(0, 0, top + 0.02, 1.15, 0.9, '#2a2826')
+    for (const s of [-1, 1]) B(s * 1.3, 0, top + 0.9, 0.2, 0.2, 2, '#5b3a22')
+    B(0, 0, top + 2.8, 3.2, 0.2, 0.2, '#5b3a22')
+    B(0, 0, top + 2.95, 3.4, 1.6, 0.12, '#6e4a2c')
+    ring(6, r - 1, (dx, dz) => C(dx, dz, top - 0.1, 0.3, 0.8, '#8d877b'))
+  } else if (era === 'austro') {
+    // Fuente imperial de dos tazas, flores y faroles
+    C(0, 0, top, Math.min(4, r * 0.4), 0.6, '#cfc6b0')
+    C(0, 0, top + 0.05, Math.min(3.7, r * 0.37), 0.6, '#5d8fa8')
+    C(0, 0, top, 0.45, 2.6, '#cfc6b0')
+    C(0, 0, top + 2.6, 1.3, 0.35, '#cfc6b0')
+    C(0, 0, top + 2.95, 0.25, 1, '#cfc6b0')
+    C(0, 0, top + 3.95, 0.55, 0.25, '#c9a83a')
+    flowers(10, r - 1.2)
+    ring(4, r - 2.2, (dx, dz) => L.lamps.push({ x: x + dx, y: top, z: z + dz }))
+  } else if (era === 'paris') {
+    // Estatua ecuestre de bronce sobre pedestal
+    B(0, 0, top, 3.2, 4.4, 3, '#d9d2c3')
+    B(0, 0, top + 3, 3.6, 4.8, 0.3, '#cdc5b3')
+    B(0, 0, top + 4.1, 0.9, 2.6, 1.1, '#4d5a4b')
+    for (const sx of [-0.3, 0.3]) for (const sz of [-0.9, 0.9]) B(sx, sz, top + 3.3, 0.2, 0.2, 0.9, '#4d5a4b')
+    B(0, 1.2, top + 4.7, 0.5, 0.7, 0.9, '#4d5a4b')
+    B(0, -0.2, top + 5.1, 0.5, 0.5, 1.2, '#4d5a4b')
+    C(0, -0.2, top + 6.3, 0.25, 0.4, '#4d5a4b')
+    flowers(12, r - 1.2)
+    ring(4, r - 2.5, (dx, dz) => L.lamps.push({ x: x + dx, y: top, z: z + dz }))
+  } else if (era === 'ochenta') {
+    // Escultura de hormigón: bloques apilados y girados
+    for (let k = 0; k < 4; k++) B(0, 0, top + 0.7 + k * 1.3, 2.4 - k * 0.35, 2.4 - k * 0.35, 1.3, k % 2 ? '#b5b1a8' : '#a39f96', k * 0.4)
+    ring(5, r - 1.5, (dx, dz) => L.trees.push({ x: x + dx, y: top + 0.5, z: z + dz, s: 0.6, kind: 'conifera' }))
+  } else if (era === 'noventa') {
+    // Flores de colores y palmeras
+    flowers(14, r - 1)
+    flowers(8, r * 0.5)
+    L.trees.push({ x, y: top, z, s: 1, kind: 'palmera' })
+    if (r > 6) ring(3, r * 0.55, (dx, dz) => L.trees.push({ x: x + dx, y: top, z: z + dz, s: 0.8, kind: 'palmera' }))
+  } else if (era === 'dosmil') {
+    // Escultura de acero alta y fina, con focos
+    for (let k = 0; k < 6; k++) B(0, 0, top + k * 1.6, 0.5, 2.2 - k * 0.25, 1.6, '#c9ced3', k * 0.35)
+    ring(4, 2.2, (dx, dz) => B(dx, dz, top, 0.3, 0.3, 0.2, '#2b2e31'))
+    ring(8, r - 0.9, (dx, dz) => C(dx, dz, top - 0.1, 0.35, 0.3, '#6f8f4a'))
+  } else {
+    // 2026: pradera de pastos nativos, abedules y balizas solares
+    ring(18, r * 0.75, (dx, dz, a, k) => C(dx * (0.6 + (k % 3) * 0.2), dz * (0.6 + (k % 3) * 0.2), top - 0.1, 0.5, 0.5 + (k % 2) * 0.3, k % 3 ? '#9aa85a' : '#c7b46a'))
+    L.trees.push({ x, y: top, z, s: 0.9, kind: 'abedul' })
+    if (r > 8) ring(3, r * 0.5, (dx, dz) => L.trees.push({ x: x + dx, y: top, z: z + dz, s: 0.7, kind: 'abedul' }))
+    ring(8, r - 0.5, (dx, dz) => B(dx, dz, top, 0.15, 0.15, 0.7, '#3a3d40'))
+  }
+}
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, edgeKey, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
@@ -180,6 +252,20 @@ export function buildLayout(doc) {
     }
   }
   const deriveEdgesCache = deriveEdges(doc)
+  // Rotondas: nodos del anillo (sin sendas ni semáforos) e isla verde en el medio
+  const roundNode = new Set()
+  for (const ro of Object.values(doc.roundabouts || {})) {
+    if (!ro.ring?.every((n) => doc.nodes[n])) continue
+    for (const n of ro.ring) roundNode.add(n)
+    const V = { calle: 3.5 + 1.5, avenida: 10 + 1.5, tranvia: 3.5 + 1, tren: 5.25 + 1 }[ro.variant] || 5
+    const r = ro.R - V
+    if (r < 2) continue
+    const y = Math.max(0, heightAt(doc.terrain, ro.x, ro.z))
+    if (ro.variant === 'calle' || ro.variant === 'avenida') {
+      roundIsland(L, ro, y, r)
+    }
+    // Bucle de vías: sin isla (adentro queda el terreno como está)
+  }
   const atNode = {}
   {
     const at = atNode
@@ -377,7 +463,7 @@ export function buildLayout(doc) {
           })
       : null
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
@@ -427,7 +513,8 @@ export function buildLayout(doc) {
       }
     }
     // En una junta cerrada no van sendas peatonales cruzando (la calle se está juntando con otra)
-    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB })
+    // En el anillo de una rotonda no van sendas ni semáforos
+    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a) }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b) })
     if (!e.inBlock && !e.bridge) addStreetLamps(L.lamps, pts, hw + 0.8, rEnd(e, e.a, (nodeR[e.a] || hw) + SIDEWALK_W), rEnd(e, e.b, (nodeR[e.b] || hw) + SIDEWALK_W))
     // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
     else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)

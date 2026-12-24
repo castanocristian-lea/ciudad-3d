@@ -263,6 +263,12 @@ export const VARIANTS = {
     { id: 'autopista', label: '🛣️ Autopista' },
     { id: 'autovia', label: '🛣️ Autovía' },
   ],
+  rotonda: [
+    { id: 'calle', label: '🛣️ Para calles (chica)' },
+    { id: 'avenida', label: '🏙️ Para avenidas (grande)' },
+    { id: 'tranvia', label: '🚋 Bucle de tranvía (para dar la vuelta)' },
+    { id: 'tren', label: '🚆 Bucle de tren (grande)' },
+  ],
   calle: [
     { id: 'calle', label: '🛣️ Calle' },
     { id: 'tranviaCalle', label: '🚋 Calle con tranvía' },
@@ -381,7 +387,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -470,6 +476,7 @@ const placeTool = (id, hint) => ({
 export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para moverte · clic derecho o Shift + arrastrar para girar · rueda o pellizco para acercar · flechas del teclado para moverte' },
   { id: 'manzanas', icon: '▦', label: 'Barrio nuevo', hint: 'Arrastrá sobre el terreno: se crea una cuadrícula de manzanas con sus calles. Después pintalas desde Zonas' },
+  { id: 'rotonda', icon: '⭕', label: 'Rotonda', variantKey: 'rotonda', hint: 'Clic en un cruce: lo cambia por una rotonda y engancha ahí las calles que llegaban (los autos giran en un solo sentido). Clic en la punta de una vía de tranvía o tren: le hace un bucle para que pegue la vuelta. Clic en el pasto: rotonda suelta.' },
   { id: 'calle', icon: '🛣️', label: 'Calle o vía', variantKey: 'calle', hint: 'Calle: clic donde empieza y clic donde termina (con Shift seguís). Vías: cuadra por cuadra, clic en cada esquina; la vía sigue hasta Esc o doble clic. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
   { id: 'calles', icon: '〰️', label: 'Esquinas y curvas', hint: 'Mové las esquinas (puntos blancos) · curvá las calles (puntos celestes) · doble clic en un celeste la endereza' },
@@ -532,7 +539,7 @@ export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 
 // Menú de abajo, agrupado
 export const GROUPS = [
-  { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Trazá barrios, calles, puentes y senderos', tools: ['manzanas', 'calle', 'puente', 'sendero', 'calles'] },
+  { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Trazá barrios, calles, puentes y senderos', tools: ['manzanas', 'calle', 'rotonda', 'puente', 'sendero', 'calles'] },
   { id: 'zonas', icon: '🏘️', label: 'Zonas', desc: 'Pintá las manzanas: casas, edificios o comercios', tools: ['casas', 'edificios', 'comercios', 'vacio'] },
   { id: 'servicios', icon: '🏛️', label: 'Servicios', desc: 'Escuelas, salud, seguridad y bomberos', tools: ['colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel'] },
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle', tools: ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },

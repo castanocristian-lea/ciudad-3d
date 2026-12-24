@@ -190,7 +190,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         c,
         ri: c.ri,
         d: c.d,
-        dir: c.side,
+        // Rotonda (mano única): siempre en su sentido
+        dir: net.R[c.ri].r.oneway || c.side,
         off: c.off,
         v: 0,
         vmax: (VMAX[net.R[c.ri].r.kind] || 12) * (0.85 + ((i * 37) % 10) / 33),
@@ -378,7 +379,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         if (s.d > x.total || s.d < 0) {
           const over = s.d > x.total ? s.d - x.total : -s.d
           // No entra a una calle con prohibido el paso, contramano para ese sentido o sentido único al revés
-          const opts = (at[node] || []).filter((i) => i !== s.ri && (s.em || !(R[i].signs || []).some((sg) => closedFor(sg, R[i].a === node ? 1 : -1))))
+          const opts = (at[node] || []).filter((i) => i !== s.ri && (!R[i].r.oneway || R[i].r.oneway === (R[i].a === node ? 1 : -1)) && (s.em || !(R[i].signs || []).some((sg) => closedFor(sg, R[i].a === node ? 1 : -1))))
           s.seed = (s.seed * 1103515245 + 12345) >>> 0
           const ni = opts.length ? opts[s.seed % opts.length] : s.ri
           const nx = R[ni]

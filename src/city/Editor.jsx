@@ -40,6 +40,8 @@ import {
   splitLine,
   joinAt,
   nodeNear,
+  addRoundabout,
+  ROUNDABOUT,
 } from './model'
 import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, lotSize, placeSize } from './constants'
 
@@ -1088,6 +1090,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       // Se pone al soltar: arrastrando arma una fila de varios iguales, alineados y separados por su tamaño
       drag.current = { type: 'row', start: p, pose0: pose, poses: [pose], finish: placeMany }
+    } else if (tool === 'rotonda') {
+      const p = groundPoint(e)
+      if (!p) return
+      const r = addRoundabout(docRef.current, p.x, p.z, variant || 'calle', options.roundEra || 'actual')
+      if (r.ok) {
+        checkpoint()
+        commit(r.doc)
+      }
     } else if (tool === 'unir') {
       const p = groundPoint(e)
       if (!p) return
@@ -1203,6 +1213,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (tool === 'medir') {
       const p = groundPoint(e)
       if (p) setMeasHover({ x: p.x, y: p.y, z: p.z })
+    }
+    if (tool === 'rotonda') {
+      const p = groundPoint(e)
+      const id = p && nodeNear(docRef.current, p.x, p.z, 15)
+      const n = id && docRef.current.nodes[id]
+      setJoinHover(p ? { x: n ? n.x : p.x, y: n ? n.y + (n.lv || 0) : p.y, z: n ? n.z : p.z, R: (ROUNDABOUT[variant] || ROUNDABOUT.calle).R } : null)
     }
     if (tool === 'unir') {
       const p = groundPoint(e)
@@ -1472,6 +1488,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
 
       {tool === 'medir' && <Measure pts={meas} hover={measHover} />}
       {tool === 'unir' && <JoinMarks from={joinFrom} hover={joinHover} />}
+      {tool === 'rotonda' && joinHover?.R && (
+        <mesh position={[joinHover.x, (joinHover.y || 0) + 0.8, joinHover.z]} rotation-x={-Math.PI / 2} scale={joinHover.R} renderOrder={6} raycast={() => null}>
+          <ringGeometry args={[0.95, 1, 72]} />
+          <meshBasicMaterial color="#facc15" depthTest={false} transparent opacity={0.9} />
+        </mesh>
+      )}
       {gridLines && (
         <lineSegments geometry={gridLines} raycast={() => null} renderOrder={5}>
           <lineBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />

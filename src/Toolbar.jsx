@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BRIDGE_USES, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { BRIDGE_USES, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, STYLE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
   // log: la barra avanza en escala logarítmica (fino en lo chico, rápido en lo grande)
@@ -133,6 +133,12 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                 <Title>Lote suelto</Title>
                 <p className="mb-1.5 text-xs text-white/60">Clic en el pasto (fuera de un barrio) = un lote sin calles; arrastrá para una hilera. Después trazá las calles entre los edificios.</p>
                 <Chips items={LOT_SCALES.map((s) => ({ ...s, label: `${s.label} ${lotSize(current.use, s.id).w}×${lotSize(current.use, s.id).d}` }))} value={options.lotScale || 'normal'} onPick={set('lotScale')} color="bg-emerald-500" />
+              </>
+            )}
+            {tool === 'rotonda' && (options.variants?.rotonda || 'calle') !== 'tranvia' && (options.variants?.rotonda || 'calle') !== 'tren' && (
+              <>
+                <Title>Época de la isla</Title>
+                <Chips items={STYLE_ERAS} value={options.roundEra || 'actual'} onPick={set('roundEra')} color="bg-amber-500" />
               </>
             )}
             {tool === 'unir' && onTidy && (
