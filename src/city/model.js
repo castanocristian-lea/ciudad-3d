@@ -23,6 +23,119 @@ export function emptyDoc() {
 }
 
 // Pone al día ciudades guardadas con versiones anteriores
+// Rotondas hechas con una versión vieja: el anillo era una avenida entera (estacionamiento, doble amarilla, cantero).
+// Se pasa al anillo nuevo: calzada de un solo sentido (antihorario) con su ancho, sin tipo de avenida.
+// Vía de tranvía/tren a nivel que quedó justo debajo de una elevada que la reemplaza (se trazó encima):
+// se saca la de abajo (vía suelta = se borra; carril = se le saca el carril), los cabos cortos que quedan
+// sueltos también, y la esquina que queda en el medio de la elevada sube con ella.
+function fixRailsUnderViaducts(doc) {
+  const N = doc.nodes
+  const S = doc.streets || {}
+  const lanes = doc.lanes || {}
+  const kindOf = (k, st) => st.rail || (lanes[k] === 'tranvia' || lanes[k] === 'tren' ? lanes[k] : null)
+  const up = (k, st) => !!(st.lv || N[st.a]?.lv > 0 || N[st.b]?.lv > 0)
+  const EL = []
+  for (const [k, st] of Object.entries(S)) if (N[st.a] && N[st.b] && kindOf(k, st) && up(k, st)) EL.push({ k, st, kind: kindOf(k, st), A: N[st.a], B: N[st.b] })
+  if (!EL.length) return doc
+  const segD = (p, A, B) => {
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+    return Math.hypot(p.x - A.x - dx * t, p.z - A.z - dz * t)
+  }
+  const elNodes = new Set(EL.flatMap((e) => [e.st.a, e.st.b]))
+  let streets = null
+  let lanes2 = null
+  const drop = (k, st) => {
+    if (st.rail) {
+      streets ||= { ...S }
+      delete streets[k]
+    } else {
+      lanes2 ||= { ...lanes }
+      delete lanes2[k]
+    }
+  }
+  const gone = new Set()
+  for (const [k, st] of Object.entries(S)) {
+    const kind = kindOf(k, st)
+    if (!kind || up(k, st) || !N[st.a] || !N[st.b]) continue
+    if (EL.some((e) => e.kind === kind && e.k !== k && segD(N[st.a], e.A, e.B) < 9 && segD(N[st.b], e.A, e.B) < 9)) {
+      drop(k, st)
+      gone.add(k)
+    }
+  }
+  if (!gone.size) return doc
+  const goneNodes = new Set([...gone].flatMap((k) => [S[k].a, S[k].b]))
+  // Cabos sueltos que quedaron (≤ 40 m, a nivel, una punta sin otra vía)
+  const live = () => Object.entries(streets || S).filter(([k, st]) => !gone.has(k) && kindOf(k, st))
+  for (let pass = 0; pass < 3; pass++) {
+    const deg = {}
+    for (const [, st] of live()) for (const n of [st.a, st.b]) deg[n] = (deg[n] || 0) + 1
+    let changed = false
+    for (const [k, st] of live()) {
+      if (up(k, st) || !N[st.a] || !N[st.b]) continue
+      const L = Math.hypot(N[st.a].x - N[st.b].x, N[st.a].z - N[st.b].z)
+      if (L > 40 || (deg[st.a] > 1 && deg[st.b] > 1)) continue
+      if (![st.a, st.b].some((n) => goneNodes.has(n))) continue
+      drop(k, st)
+      gone.add(k)
+      changed = true
+    }
+    if (!changed) break
+  }
+  // Esquina a nivel entre dos tramos elevados (y sin otra cosa) → sube
+  let nodes = null
+  const SS = streets || S
+  const at = {}
+  for (const [k, st] of Object.entries(SS)) for (const n of [st.a, st.b]) (at[n] ||= []).push([k, st])
+  for (const n of elNodes) {
+    if (!N[n] || N[n].lv > 0 || N[n].lot) continue
+    const list = at[n] || []
+    if (list.length !== 2 || !list.every(([k, st]) => kindOf(k, st) && up(k, st))) continue
+    if (Object.values(doc.blocks || {}).some((b) => b.n.includes(n))) continue
+    const lv = Math.max(...list.map(([, st]) => Math.max(N[st.a]?.lv || 0, N[st.b]?.lv || 0, st.lv || 0)))
+    nodes ||= { ...N }
+    nodes[n] = { ...N[n], lv }
+    for (const [k, st] of list) if (st.lv) {
+      streets ||= { ...S }
+      const c = { ...st }
+      delete c.lv
+      streets[k] = c
+    }
+  }
+  return { ...doc, ...(streets ? { streets } : {}), ...(lanes2 ? { lanes: lanes2 } : {}), ...(nodes ? { nodes } : {}) }
+}
+
+function fixOldRings(doc) {
+  // Rotondas cuyo anillo ya no existe entero (se borró o se pisó con otra): se olvidan (si no, bloqueaban poner otra)
+  const alive = Object.entries(doc.roundabouts || {}).filter(([, r]) => r.ring?.length && r.ring.every((n) => doc.nodes[n]))
+  if (alive.length !== Object.keys(doc.roundabouts || {}).length) doc = { ...doc, roundabouts: Object.fromEntries(alive) }
+  let streets = null
+  for (const r of Object.values(doc.roundabouts || {})) {
+    const V = ROUNDABOUT[r.variant]
+    if (!V || V.rail || !V.hw || !r.ring?.length) continue
+    const ring = new Set(r.ring)
+    const ang = (id) => {
+      const n = doc.nodes[id]
+      return Math.atan2(n.z - r.z, n.x - r.x)
+    }
+    for (const [k, st] of Object.entries(doc.streets || {})) {
+      if (!ring.has(st.a) || !ring.has(st.b) || !doc.nodes[st.a] || !doc.nodes[st.b]) continue
+      if (!st.kind && st.hw && st.oneway) continue
+      let dA = ang(st.b) - ang(st.a)
+      while (dA < 0) dA += Math.PI * 2
+      // p → q va en el sentido en que crece el ángulo
+      const q = dA < Math.PI ? st.b : st.a
+      const [x1] = k.split('|')
+      streets ||= { ...doc.streets }
+      const n = { ...st, hw: V.hw, oneway: x1 === q ? 1 : -1 }
+      delete n.kind
+      streets[k] = n
+    }
+  }
+  return streets ? { ...doc, streets } : doc
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -48,7 +161,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return absorbOverlaps({ ...doc, v: 2 })
+  return absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 })))
 }
 
 // ---------- Rotondas ----------
@@ -203,6 +316,9 @@ function clearRoundaboutArea(doc, x, z, R, center) {
 export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual', radius) {
   const V = ROUNDABOUT[variant] || ROUNDABOUT.calle
   const R = radius > 0 ? radius : V.R
+  // Encima de otra rotonda no (quedaban dos anillos encimados y los autos se enloquecían)
+  for (const o of Object.values(doc.roundabouts || {}))
+    if (Math.hypot(o.x - x, o.z - z) < (o.R + R) * 0.85) return { doc, ok: false, why: 'Ya hay una rotonda acá. Para cambiarla, borrala primero (Editar o Borrar sobre el anillo).' }
   let center = nodeNear(doc, x, z, 15)
   if (center && Object.values(doc.blocks).some((b) => !b.loose && b.n.includes(center))) return { doc, ok: false, why: 'Es una esquina de barrio: poné la rotonda en un cruce de calles sueltas.' }
   if (!V.rail) ({ doc, center } = clearRoundaboutArea(doc, x, z, R, center))
