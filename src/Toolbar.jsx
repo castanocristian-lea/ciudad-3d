@@ -59,7 +59,8 @@ const Title = ({ children }) => <div className="mt-3 text-[11px] font-semibold u
 // Atajos: 1…0 abren categorías, Esc vuelve a Mirar, ⌘Z deshace.
 export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra, onTidy }) {
   const current = TOOL_BY_ID[tool]
-  const turnable = !!(current?.place && PLACES[current.place] && !PLACES[current.place].line && !PLACES[current.place].free)
+  const lotTurn = !!(current?.use && LOT_SIZES[current.use])
+  const turnable = lotTurn || !!(current?.place && PLACES[current.place] && !PLACES[current.place].line && !PLACES[current.place].free)
   const toolGroup = GROUPS.find((g) => g.tools.includes(tool))
   const [open, setOpen] = useState(null)
   const last = useRef({})
@@ -178,7 +179,8 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                   <button onClick={() => setOptions((o) => ({ ...o, turn: ((o.turn || 0) + 45) % 360 }))} title="Girar 45° a la derecha (G)" className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">⟳ 45°</button>
                   <button onClick={() => setOptions((o) => ({ ...o, turn: 0 }))} title="Volver a la orientación automática" className={`rounded-lg px-2.5 py-1 text-sm ${options.turn ? 'bg-white/10 hover:bg-white/20' : 'bg-sky-500'}`}>{options.turn ? `${options.turn}° · Auto` : 'Auto'}</button>
                 </div>
-                <p className="mb-1 text-xs text-white/60">Tecla G gira 45° mientras ponés (Shift+G al revés). Auto = mira a la calle.</p>
+                <p className="mb-1 text-xs text-white/60">{lotTurn ? 'Elegí el giro antes de poner el primero (en el pasto); arrastrando, la hilera sale toda con ese giro. Tecla G = 45°.' : 'Tecla G gira 45° mientras ponés (Shift+G al revés). Auto = mira a la calle.'}</p>
+                {!lotTurn && <>
                 <Title>Alinear a cuadrícula</Title>
                 <Chips
                   items={[0, 2, 4, 6, 10, 20].map((n) => ({ id: n, label: n ? `${n} m` : 'Libre' }))}
@@ -186,6 +188,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                   onPick={(n) => setOptions((o) => ({ ...o, snap: { ...(o.snap || {}), [tool]: n } }))}
                   color="bg-emerald-500"
                 />
+                </>}
               </>
             )}
             {ERA_PLACES.includes(current.place) && (

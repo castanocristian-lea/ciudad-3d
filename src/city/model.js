@@ -879,25 +879,59 @@ export function createGrid(doc, plan) {
 
 // Lote suelto (sin barrio ni calles): se acomoda en una grilla invisible del tamaño del lote.
 // Si ya hay un lote en esa celda, se le cambia el uso; dentro de una manzana o pisando otro lote no hace nada.
-export function addLot(doc, x, z, size, use, variant = null, era, floors) {
-  const cx = (Math.floor(x / size.w) + 0.5) * size.w
-  const cz = (Math.floor(z / size.d) + 0.5) * size.d
+// Celda del lote suelto bajo (x, z): ang = giro (rad); origin = centro del primer lote de la hilera
+// (los siguientes quedan pegados en la misma grilla girada). Sin giro ni origen: grilla del mundo como antes.
+export function lotCell(x, z, size, ang = 0, origin = null) {
+  const c = Math.cos(ang)
+  const s = Math.sin(ang)
+  const o = origin || (ang ? { x, z } : { x: 0, z: 0 })
+  const dx = x - o.x
+  const dz = z - o.z
+  const lx = dx * c - dz * s
+  const lz = dx * s + dz * c
+  const fit = (v, w) => (origin || ang ? Math.round(v / w) * w : (Math.floor(v / w) + 0.5) * w)
+  const gx = fit(lx, size.w)
+  const gz = fit(lz, size.d)
+  const W = (u, v) => ({ x: o.x + u * c + v * s, z: o.z - u * s + v * c })
+  const C = W(gx, gz)
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => W(gx + (sx * size.w) / 2, gz + (sz * size.d) / 2))
+  return { x: C.x, z: C.z, ry: ang, corners }
+}
+// Dos cuadriláteros convexos se pisan (ejes separadores), con un margen
+function quadsOverlap(A, B, m = 0.5) {
+  for (const P of [A, B])
+    for (let i = 0; i < 4; i++) {
+      const p = P[i]
+      const q = P[(i + 1) % 4]
+      const nx = q.z - p.z
+      const nz = p.x - q.x
+      const l = Math.hypot(nx, nz) || 1
+      const pr = (Q) => Q.map((v) => (v.x * nx + v.z * nz) / l)
+      const a = pr(A)
+      const b = pr(B)
+      if (Math.max(...a) - m <= Math.min(...b) || Math.max(...b) - m <= Math.min(...a)) return false
+    }
+  return true
+}
+
+export function addLot(doc, x, z, size, use, variant = null, era, floors, ang = 0, origin = null) {
+  const cell = lotCell(x, z, size, ang, origin)
+  const cx = cell.x
+  const cz = cell.z
   for (const [id, b] of Object.entries(doc.blocks)) {
     const P = b.n.map((k) => doc.nodes[k])
     if (b.loose) {
       const bx = P.reduce((s, p) => s + p.x, 0) / 4
       const bz = P.reduce((s, p) => s + p.z, 0) / 4
       if (Math.abs(bx - cx) < 0.5 && Math.abs(bz - cz) < 0.5) return setUse(doc, id, use, variant, era, floors)
-      const hw = Math.abs(P[2].x - P[0].x) / 2
-      const hd = Math.abs(P[2].z - P[0].z) / 2
-      if (Math.abs(bx - cx) < hw + size.w / 2 - 0.5 && Math.abs(bz - cz) < hd + size.d / 2 - 0.5) return doc
-    } else if (pointInPoly(cx, cz, P)) return doc
+      if (quadsOverlap(P, cell.corners)) return doc
+    } else if (pointInPoly(cx, cz, P) || cell.corners.some((q) => pointInPoly(q.x, q.z, P))) return doc
   }
   const next = { ...doc, nodes: { ...doc.nodes }, blocks: { ...doc.blocks } }
-  const ids = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => {
+  const ids = cell.corners.map((q) => {
     const id = `n${next.nextId++}`
-    const nx = cx + (sx * size.w) / 2
-    const nz = cz + (sz * size.d) / 2
+    const nx = q.x
+    const nz = q.z
     next.nodes[id] = { x: nx, y: Math.max(0, heightAt(doc.terrain, cx, cz)), z: nz, lot: true }
     return id
   })

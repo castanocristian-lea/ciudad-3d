@@ -9,6 +9,7 @@ import { tramAt } from './Trams'
 import { geometries, materials } from './materials'
 import {
   addLot,
+  lotCell,
   updatePlace,
   nearestOnStreet,
   raiseArea,
@@ -818,7 +819,22 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const p = u.blockId ? { x: e.point.x, z: e.point.z } : rayTerrain(docRef.current.terrain, e.ray)
     if (!p) return
     const use = toolDef.use
-    const d = addLot(docRef.current, p.x, p.z, lotSize(use, options.lotScale), use, variant, ERA_USES.includes(use) ? options.era : undefined, FLOOR_CHOICES[use] ? options.floors?.[use] || 0 : undefined)
+    const ang = ((options.turn || 0) * Math.PI) / 180
+    const size = lotSize(use, options.lotScale)
+    // Hilera: el primer lote fija la grilla (girada); los siguientes quedan pegados y con la misma orientación
+    const dr = drag.current
+    if (dr && dr.type === 'lot' && !dr.origin && ang) dr.origin = lotCell(p.x, p.z, size, ang)
+    // Entre una lectura del mouse y la otra se rellenan los lotes del medio (si no, arrastrando rápido quedaban huecos)
+    const last = dr?.type === 'lot' ? dr.last : null
+    const step = Math.min(size.w, size.d) / 2
+    const n = last ? Math.min(80, Math.ceil(Math.hypot(p.x - last.x, p.z - last.z) / step)) : 0
+    let d = docRef.current
+    for (let i = n ? 1 : 0; i <= n; i++) {
+      const t = n ? i / n : 1
+      const q = last ? { x: last.x + (p.x - last.x) * t, z: last.z + (p.z - last.z) * t } : p
+      d = addLot(d, q.x, q.z, size, use, variant, ERA_USES.includes(use) ? options.era : undefined, FLOOR_CHOICES[use] ? options.floors?.[use] || 0 : undefined, ang, dr?.origin || null)
+    }
+    if (dr?.type === 'lot') dr.last = { x: p.x, z: p.z }
     if (d !== docRef.current) commit(d)
   }
 
@@ -1330,6 +1346,16 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       setJoinHover(id ? { id, ...docRef.current.nodes[id] } : p ? { x: p.x, y: p.y, z: p.z, free: true } : null)
     }
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
+    // Lote suelto (casas, edificios…): fantasma del lote con el giro elegido
+    if (blockTools && LOT_SIZES[toolDef.use] && !(u.blockId && !docRef.current.blocks[u.blockId]?.loose)) {
+      const p = u.blockId ? e.point : rayTerrain(docRef.current.terrain, e.ray)
+      if (p) {
+        const size = lotSize(toolDef.use, options.lotScale)
+        const ang = ((options.turn || 0) * Math.PI) / 180
+        const c = lotCell(p.x, p.z, size, ang, drag.current?.type === 'lot' ? drag.current.origin || null : null)
+        setGhost({ x: c.x, y: Math.max(0, heightAt(docRef.current.terrain, c.x, c.z)), z: c.z, w: size.w, d: size.d, h: 2, ry: ang })
+      }
+    } else if (blockTools && ghost) setGhost(null)
     if (placeDef) {
       const p0 = groundPoint(e)
       const p = p0 && snapPt(p0)
