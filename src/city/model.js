@@ -1260,6 +1260,79 @@ export function raiseArea(doc, r, dy) {
   return { ...doc, terrain: t, terrainRev: (doc.terrainRev || 0) + 1, nodes, places }
 }
 
+// ---------- Editar un lote suelto (casas, edificios… sin barrio) ----------
+function lotFrame(doc, id) {
+  const b = doc.blocks[id]
+  if (!b?.loose) return null
+  const P = b.n.map((k) => doc.nodes[k])
+  if (P.some((p) => !p)) return null
+  const cx = P.reduce((s, p) => s + p.x, 0) / 4
+  const cz = P.reduce((s, p) => s + p.z, 0) / 4
+  const ang = Math.atan2(-(P[1].z - P[0].z), P[1].x - P[0].x)
+  return { b, P, cx, cz, ang, w: Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z), d: Math.hypot(P[2].x - P[1].x, P[2].z - P[1].z) }
+}
+// Gira el lote (grados) alrededor de su centro
+export function rotateLot(doc, id, deg) {
+  const F = lotFrame(doc, id)
+  if (!F) return doc
+  const a = (deg * Math.PI) / 180
+  const nodes = { ...doc.nodes }
+  F.b.n.forEach((k, i) => {
+    const dx = F.P[i].x - F.cx
+    const dz = F.P[i].z - F.cz
+    nodes[k] = { ...nodes[k], x: +(F.cx + dx * Math.cos(a) + dz * Math.sin(a)).toFixed(2), z: +(F.cz - dx * Math.sin(a) + dz * Math.cos(a)).toFixed(2) }
+  })
+  return { ...doc, nodes }
+}
+// Nuevo tamaño (m), mismo centro y mismo giro
+export function resizeLot(doc, id, w, d) {
+  const F = lotFrame(doc, id)
+  if (!F) return doc
+  const c = Math.cos(F.ang)
+  const s = Math.sin(F.ang)
+  const nodes = { ...doc.nodes }
+  ;[[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sz], i) => {
+    const u = (sx * w) / 2
+    const v = (sz * d) / 2
+    const k = F.b.n[i]
+    nodes[k] = { ...nodes[k], x: +(F.cx + u * c + v * s).toFixed(2), z: +(F.cz - u * s + v * c).toFixed(2) }
+  })
+  return { ...doc, nodes }
+}
+export function lotInfo(doc, id) {
+  const F = lotFrame(doc, id)
+  return F && { w: F.w, d: F.d, ang: F.ang, x: F.cx, z: F.cz }
+}
+// Copia al lado (del lado libre: prueba a la derecha, izquierda, atrás y adelante)
+export function duplicateLot(doc, id) {
+  const F = lotFrame(doc, id)
+  if (!F) return { doc }
+  const c = Math.cos(F.ang)
+  const s = Math.sin(F.ang)
+  for (const [u, v] of [[F.w, 0], [-F.w, 0], [0, F.d], [0, -F.d]]) {
+    const x = F.cx + u * c + v * s
+    const z = F.cz - u * s + v * c
+    const next = addLot(doc, x, z, { w: F.w, d: F.d }, F.b.use, F.b.variant ?? null, F.b.era, F.b.floors, F.ang, { x, z })
+    if (next !== doc && Object.keys(next.blocks).length > Object.keys(doc.blocks).length) return { doc: next, id: Object.keys(next.blocks).find((k) => !doc.blocks[k]) }
+  }
+  return { doc }
+}
+// Copia de un lugar suelto, corrida al costado
+export function duplicatePlace(doc, id) {
+  const q = doc.places?.[id]
+  if (!q) return { doc }
+  const off = (q.w || PLACES[q.type]?.w || 6) + 2
+  const c = Math.cos(q.ry || 0)
+  const s = Math.sin(q.ry || 0)
+  const dx = c * off
+  const dz = -s * off
+  const copy = { ...q, x: q.x + dx, z: q.z + dz, name: undefined, ...(q.pts ? { pts: q.pts.map((p) => ({ x: +(p.x + dx).toFixed(2), z: +(p.z + dz).toFixed(2) })) } : {}) }
+  delete copy.sx
+  delete copy.sz
+  const nid = `p${doc.nextId}`
+  return { doc: addPlace(doc, copy), id: nid }
+}
+
 export function deleteBlock(doc, id) {
   if (!doc.blocks[id]) return doc
   const next = { ...doc, nodes: { ...doc.nodes }, blocks: { ...doc.blocks }, curves: { ...doc.curves } }

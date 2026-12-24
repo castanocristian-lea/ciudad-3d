@@ -540,7 +540,7 @@ export const TOOLS = [
   { id: 'playa', icon: '🏖️', label: 'Playa', hint: 'Pintá a la orilla del agua: queda arena con bajada suave. Con Shift (⇧) vuelve a pasto' },
   { id: 'montana', icon: '⛰️', label: 'Montaña', variantKey: 'montana', hint: 'Pintá para levantar montañas (rocosa = crestas y quebradas, con nieve arriba). Con Shift (⇧) las bajás' },
   { id: 'altura', icon: '↕️', label: 'Altura', hint: 'Arrastrá un rectángulo para levantar o hundir el terreno con todo lo que tenga encima; clic en una manzana = solo esa. Shift (⇧) invierte' },
-  { id: 'cambiar', icon: '🔄', label: 'Cambiar', hint: 'Clic en una manzana, un local, un parque o un puente y elegí abajo otro estilo. Murallas, senderos y barandas: arrastrá a lo largo para elegir solo ese tramo y cambiarlo (Supr lo borra; Shift+arrastrar mueve la línea entera)' },
+  { id: 'cambiar', icon: '✋', label: 'Editar', hint: 'Tocá cualquier cosa: a la derecha aparece todo su menú (nombre, girar, duplicar, borrar, tamaño, tipo, estilo, época, pisos). Arrastrándola la movés. Murallas, senderos y barandas: arrastrá a lo largo para elegir solo ese tramo y cambiarlo (Supr lo borra; Shift+arrastrar mueve la línea entera)' },
   { id: 'nombrar', icon: '🏷️', label: 'Nombrar', hint: 'Clic en una calle, una manzana, un lugar o una estación para ponerle nombre. Las calles ya tienen nombre automático (Praga y Buenos Aires): si lo borrás, vuelve el automático.' },
   { id: 'unir', icon: '🔗', label: 'Unir', hint: 'Clic en la punta de una calle o vía y después en la esquina, calle o vía donde la querés enganchar: quedan unidas en un cruce prolijo. El botón Ordenar todo une solo las puntas sueltas que quedaron cerca y funde las calles encimadas.' },
   { id: 'medir', icon: '📏', label: 'Medir', hint: 'Clic en un punto y después en otro: te muestra los metros. Seguí haciendo clic para medir un recorrido (muestra cada tramo y el total). Doble clic empieza de nuevo; Esc sale.' },
@@ -562,5 +562,5 @@ export const GROUPS = [
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, jardines de palacio, bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'costanera', 'montana', 'altura'] },
-  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'medir', 'borrar', 'borrarZona'] },
+  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Editar todo (mover, girar, cambiar, borrar), nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'medir', 'borrar', 'borrarZona'] },
 ]

@@ -584,6 +584,7 @@ export default function App() {
                 setDoc(fn(doc))
               }}
               onRepick={(id) => setPicked((p) => (p ? { ...p, id } : p))}
+              onSelect={(s) => setPicked(s)}
             />
           )
         }

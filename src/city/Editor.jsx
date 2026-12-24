@@ -385,6 +385,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setCutRange(null)
         d.finish(d)
       }
+      if (d?.type === 'moveLot' && d.moved) {
+        if (d.raf) cancelAnimationFrame(d.raf)
+        const base = docRef.current
+        const nodes = { ...base.nodes }
+        for (const [k, n] of d.orig) nodes[k] = { ...nodes[k], x: +(n.x + (d.dx || 0)).toFixed(2), z: +(n.z + (d.dz || 0)).toFixed(2) }
+        setDoc({ ...base, nodes })
+      }
       if (d?.type === 'move' && d.moved && d.patches) {
         if (d.raf) cancelAnimationFrame(d.raf)
         setDoc(applyPatches(docRef.current, d.patches))
@@ -1256,6 +1263,13 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           startMove([u.placeId], p)
         }
       }
+      else if (u.blockId && docRef.current.blocks[u.blockId]?.loose) {
+        // Lote suelto: tocarlo lo elige y arrastrarlo lo mueve entero
+        onPick({ kind: 'block', id: u.blockId })
+        const b = docRef.current.blocks[u.blockId]
+        const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+        if (p) drag.current = { type: 'moveLot', id: u.blockId, start: p, orig: b.n.map((k) => [k, docRef.current.nodes[k]]), moved: false }
+      }
       else if (key) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {
@@ -1379,6 +1393,32 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       d.poses = rowPoses(d, p)
       setRowGhosts(d.poses.length > 1 ? d.poses : null)
       if (d.poses.length > 1) setGhost(null)
+      return
+    }
+    if (d.type === 'moveLot') {
+      const p = rayTerrain(docRef.current.terrain, e.ray)
+      if (!p) return
+      const dx = p.x - d.start.x
+      const dz = p.z - d.start.z
+      if (!d.moved && Math.hypot(dx, dz) < 0.8) return
+      if (!d.moved) {
+        checkpoint()
+        d.moved = true
+      }
+      d.dx = dx
+      d.dz = dz
+      if (!d.raf)
+        d.raf = requestAnimationFrame(() => {
+          d.raf = 0
+          if (drag.current !== d) return
+          const base = docRef.current
+          const nodes = { ...base.nodes }
+          const cx = d.orig.reduce((s0, [, n]) => s0 + n.x, 0) / 4 + d.dx
+          const cz = d.orig.reduce((s0, [, n]) => s0 + n.z, 0) / 4 + d.dz
+          const gy = Math.max(0, heightAt(base.terrain, cx, cz))
+          for (const [k, n] of d.orig) nodes[k] = { ...n, x: +(n.x + d.dx).toFixed(2), z: +(n.z + d.dz).toFixed(2), y: gy }
+          setDoc({ ...base, nodes })
+        })
       return
     }
     if (d.type === 'move') {

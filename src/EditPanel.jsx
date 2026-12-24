@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
-import { setBridgeStyle, setEdgeLevel, setUse, updatePlace } from './city/model'
+import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
 const GREEN = ['parque', 'bosque', 'selva']
@@ -52,18 +52,97 @@ function ExtendButton({ onClick }) {
   )
 }
 
-export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
+const btn = 'rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20'
+
+// Lo mismo para todo: nombre + acciones (mover, girar, duplicar, borrar)
+function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelete }) {
+  return (
+    <div className="mb-1">
+      <div className="flex items-center gap-2 px-1 text-sm font-semibold">
+        <span className="text-lg">{icon}</span>
+        <span>{title}</span>
+      </div>
+      {onName && (
+        <input
+          key={title + (name || '')}
+          defaultValue={name || ''}
+          placeholder="Nombre (opcional)"
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          onBlur={(e) => e.currentTarget.value !== (name || '') && onName(e.currentTarget.value.trim())}
+          className="mt-1.5 w-full rounded-lg bg-white/10 px-2 py-1 text-sm placeholder:text-white/35 focus:bg-white/15 focus:outline-none"
+        />
+      )}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {onTurn && turns.map(([g, t]) => (
+          <button key={g} onClick={() => onTurn(g)} className={btn} title={`Girar ${g}°`}>
+            {t}
+          </button>
+        ))}
+        {onDup && (
+          <button onClick={onDup} className={btn} title="Hacer una copia al lado">
+            ⧉ Duplicar
+          </button>
+        )}
+        {onDelete && (
+          <button onClick={onDelete} className="rounded-lg bg-rose-500/80 px-2.5 py-1 text-sm hover:bg-rose-500" title="Borrar (⌘Z lo deshace)">
+            🗑 Borrar
+          </button>
+        )}
+      </div>
+      {move && <p className="mt-1 px-1 text-[11px] text-white/50">✋ {move}</p>}
+    </div>
+  )
+}
+const TURNS = [[-45, '⟲ 45°'], [45, '⟳ 45°'], [90, '⟳ 90°'], [180, '↻ 180°']]
+
+export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelect }) {
   const [levelNote, setLevelNote] = useState('')
-  if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Todavía no elegiste nada.</p>
+  if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Tocá cualquier cosa (casa, manzana, local, monumento, calle, puente…) para ver todo lo que se le puede cambiar. Arrastrándola la movés.</p>
   const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
+  const del = (fn) => {
+    apply(fn)
+    onSelect?.(null)
+  }
+  const dup = (fn, kind) => {
+    let id = null
+    apply((d) => {
+      const r = fn(d)
+      id = r.id
+      return r.doc
+    })
+    if (id) onSelect?.({ kind, id })
+  }
 
   if (sel.kind === 'block') {
     const b = doc.blocks[sel.id]
     if (!b) return null
     const uses = Object.entries(USES).map(([id, u]) => ({ id, ...u }))
+    const lot = b.loose ? lotInfo(doc, sel.id) : null
+    const base = lot && LOT_SIZES[b.use]
+    const scaleNow = base ? LOT_SCALES.reduce((best, s) => (Math.abs(base[0] * s.k - lot.w) < Math.abs(base[0] * best.k - lot.w) ? s : best), LOT_SCALES[0]).id : null
     return (
       <div className="px-1">
-        <div className={label}>Manzana</div>
+        <Header
+          icon={USES[b.use]?.icon || '🏘️'}
+          title={`${USES[b.use]?.label || 'Manzana'}${b.loose ? ' (lote suelto)' : ''}`}
+          name={b.name}
+          onName={(n) => apply((d) => setName(d, 'block', sel.id, n))}
+          move={b.loose ? 'Arrastralo con el mouse para moverlo.' : 'Para moverla, arrastrá sus esquinas.'}
+          turns={TURNS}
+          onTurn={lot ? (g) => apply((d) => rotateLot(d, sel.id, g)) : null}
+          onDup={lot ? () => dup((d) => duplicateLot(d, sel.id), 'block') : null}
+          onDelete={() => del((d) => deleteBlock(d, sel.id))}
+        />
+        {base && (
+          <>
+            <div className={label}>Tamaño del lote</div>
+            <Chips items={LOT_SCALES.map((s) => ({ id: s.id, label: `${s.label} ${Math.round(base[0] * s.k)}×${Math.round(base[1] * s.k)}` }))} value={scaleNow} onPick={(id) => {
+              const k = LOT_SCALES.find((s) => s.id === id).k
+              apply((d) => resizeLot(d, sel.id, base[0] * k, base[1] * k))
+            }} />
+          </>
+        )}
+        <div className={label}>Uso</div>
         <Chips items={uses} value={b.use || 'vacio'} onPick={(u) => apply((d) => setUse(d, sel.id, u, DEFAULT_VARIANTS[u] ?? null))} />
         {VARIANTS[b.use] && (
           <>
@@ -95,8 +174,32 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
     const shop = !GREEN.includes(q.type) && !MONUMENTS.includes(q.type) && !ROADWORKS.includes(q.type)
     const pickType = (t) =>
       apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null, doc.road) : { type: t }))
+    const line = PLACES[q.type]?.line
+    const turnable = !line && !PLACES[q.type]?.free
     return (
       <div className="px-1">
+        <Header
+          icon={PLACES[q.type]?.icon || '📍'}
+          title={(VARIANTS[q.type]?.find((v) => v.id === (q.variant || DEFAULT_VARIANTS[q.type]))?.label || PLACES[q.type]?.label || q.type).replace(/\s*\(.*\)\s*$/, '')}
+          name={q.name}
+          onName={(n) => apply((d) => setName(d, 'place', sel.id, n))}
+          move={line ? 'Shift + arrastrar mueve la línea entera; arrastrar a lo largo elige un tramo.' : 'Arrastralo con el mouse para moverlo. G gira 45°, Supr borra.'}
+          turns={TURNS}
+          onTurn={turnable ? (g) => apply((d) => updatePlace(d, sel.id, { ry: (q.ry || 0) + (g * Math.PI) / 180 })) : null}
+          onDup={() => dup((d) => duplicatePlace(d, sel.id), 'place')}
+          onDelete={() => del((d) => deletePlace(d, sel.id))}
+        />
+        {q.w && q.d && !line && PLACES[q.type]?.free !== undefined && (
+          <>
+            <div className={label}>Tamaño</div>
+            <div className="mb-1 flex gap-1.5">
+              {[[0.8, '− Más chico'], [1.25, '+ Más grande']].map(([k, t]) => (
+                <button key={k} className={btn} onClick={() => apply((d) => updatePlace(d, sel.id, { w: +(q.w * k).toFixed(1), d: +(q.d * k).toFixed(1) }))}>{t}</button>
+              ))}
+              <span className="self-center text-xs text-white/50">{Math.round(q.w)}×{Math.round(q.d)} m</span>
+            </div>
+          </>
+        )}
         <div className={label}>Tipo</div>
         <Chips items={types} value={q.type} onPick={pickType} />
         {VARIANTS[q.type] && (
@@ -113,18 +216,6 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
           <>
             <div className={label}>Estirar</div>
             <ExtendButton onClick={() => onExtend?.({ tool: q.type, variantKey: VARIANTS[q.type] ? q.type : null, variant: q.variant, placeId: sel.id })} />
-          </>
-        )}
-        {!PLACES[q.type]?.line && !PLACES[q.type]?.free && (
-          <>
-            <div className={label}>Girar</div>
-            <div className="mb-1 flex gap-1.5">
-              {[[-45, '⟲ 45°'], [45, '⟳ 45°'], [90, '⟳ 90°'], [180, '↻ 180°']].map(([g, t]) => (
-                <button key={g} onClick={() => apply((d) => updatePlace(d, sel.id, { ry: (q.ry || 0) + (g * Math.PI) / 180 }))} className="rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20">
-                  {t}
-                </button>
-              ))}
-            </div>
           </>
         )}
         {ERA_PLACES.includes(q.type) && (
@@ -144,6 +235,14 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick }) {
   const streetTool = st?.rail ? { tool: 'via', variantKey: 'via', variant: st.rail } : { tool: 'calle', variantKey: 'calle', variant: st?.kind && ['autopista', 'autovia', 'avenida', 'bulevar'].includes(st.kind) ? st.kind : doc.pave?.[sel.id] ? 'empedrado' : 'calle' }
   return (
     <div className="px-1">
+      <Header
+        icon={st?.rail ? (st.rail === 'tren' ? '🚆' : '🚋') : st?.bridge ? '🌉' : '🛣️'}
+        title={st?.rail ? `Vía de ${st.rail === 'tren' ? 'tren' : 'tranvía'}` : st?.bridge ? 'Puente' : st?.kind ? st.kind[0].toUpperCase() + st.kind.slice(1) : 'Calle'}
+        name={doc.streetNames?.[sel.id]}
+        onName={(n) => apply((d) => setName(d, 'street', sel.id, n))}
+        move="Para moverla, arrastrá sus esquinas (los círculos)."
+        onDelete={st ? () => del((d) => deleteStreet(d, sel.id)) : null}
+      />
       <div className={label}>Estirar</div>
       <ExtendButton onClick={() => onExtend?.({ ...streetTool, key: sel.id })} />
       <div className={label}>Nivel de esta cuadra</div>
