@@ -376,7 +376,7 @@ export function buildLayout(doc) {
             return along > -0.3 && along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
           })
       : null
-    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther)
+    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv))
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
@@ -980,7 +980,8 @@ const CONCRETE_W = '#a9a59c'
 
 // Recorre la calle: donde va bajo tierra abre la trinchera (muros + hueco en el terreno);
 // donde va en el aire pone pilares y barandas. Devuelve true si algún tramo quedó elevado.
-function levelWork(L, pts, hw, terrain, inOther = null) {
+// leveled = la cuadra sube o baja de nivel a propósito (elevada / bajo nivel): solo ahí van terraplén y muros de rampa
+function levelWork(L, pts, hw, terrain, inOther = null, leveled = false) {
   if (!terrain) return false
   let up = false
   let acc = 0
@@ -1012,7 +1013,7 @@ function levelWork(L, pts, hw, terrain, inOther = null) {
           L.boxes.push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
           L.boxes.push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
         }
-      } else if (my > g + 0.3 && my < g + 6.5) {
+      } else if (leveled && my > g + 0.3 && my < g + 6.5) {
         // Rampa baja: terraplén lleno con muros de contención (si no, se veía por debajo y quedaban barandas en el aire)
         if (my > g + 2.2) up = true
         L.boxes.push({ x: mx, y: g - 0.3, z: mz, w: hw * 2 + 0.2, d: sl + 0.05, h: Math.max(0.2, my - g - 0.3), ry, color: CONCRETE_W, keep: true })
@@ -1022,7 +1023,7 @@ function levelWork(L, pts, hw, terrain, inOther = null) {
           if (inOther?.(mx + ox, mz + oz)) continue
           L.boxes.push({ x: mx + ox, y: g - 0.3, z: mz + oz, w: 0.4, d: sl + 0.05, h: my - g + 1.3, ry, color: CONCRETE_W, keep: true })
         }
-      } else if (my >= g + 6.5) {
+      } else if (my >= g + (leveled ? 6.5 : 2.2)) {
         up = true
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.15) * sd
@@ -4006,6 +4007,8 @@ const SIGNS = {
   velocidad: { text: '40', bg: '#ffffff', fg: '#111111', w: 0.7, h: 0.7, ring: '#c62828' },
   noEstacionar: { text: 'E', bg: '#1e4f9a', fg: '#ffffff', w: 0.7, h: 0.7, ring: '#c62828' },
   unico: { text: '→ ÚNICO', bg: '#111111', fg: '#ffffff', w: 1.1, h: 0.4 },
+  contramano: { text: '—', bg: '#c62828', fg: '#ffffff', w: 0.75, h: 0.75 },
+  prohibido: { text: '', bg: '#ffffff', fg: '#c62828', w: 0.75, h: 0.75, ring: '#c62828' },
   peatonal: { text: 'PEATONES', bg: '#1e4f9a', fg: '#ffffff', w: 0.8, h: 0.8 },
   escuela: { text: 'ESCUELA', bg: '#fbc02d', fg: '#111111', w: 0.8, h: 0.8 },
 }

@@ -827,6 +827,17 @@ function euroTexture(kind, text, back) {
       g.textAlign = 'center'
       g.textBaseline = 'middle'
       g.fillText(text || '40', 128, 136)
+    } else if (kind === 'contramano') {
+      // Prohibido ingresar: disco rojo con barra blanca
+      g.fillStyle = R
+      g.fill()
+      g.fillStyle = '#ffffff'
+      g.fillRect(40, 108, 176, 40)
+    } else if (kind === 'prohibido') {
+      // Prohibido el paso de vehículos: aro rojo y centro blanco
+      g.fillStyle = R
+      g.fill()
+      fillIn('#ffffff', 0.78)
     } else if (kind === 'noEstacionar') {
       g.fillStyle = R
       g.fill()

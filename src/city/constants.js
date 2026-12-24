@@ -222,6 +222,8 @@ export const VARIANTS = {
     { id: 'ceda', label: 'Ceda el paso' },
     { id: 'velocidad', label: 'Velocidad máxima' },
     { id: 'noEstacionar', label: 'Prohibido estacionar' },
+    { id: 'contramano', label: 'Prohibido ingresar (contramano)' },
+    { id: 'prohibido', label: 'Prohibido el paso de vehículos' },
     { id: 'unico', label: 'Sentido único' },
     { id: 'peatonal', label: 'Paso de peatones' },
     { id: 'escuela', label: 'Zona escolar' },

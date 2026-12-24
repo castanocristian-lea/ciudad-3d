@@ -83,6 +83,9 @@ const poolTex = (() => {
 export const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 })
 export const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 
+// ¿Esta señal le cierra el paso a quien va en el sentido dir? (dir de la señal = sentido que la tiene a la derecha)
+const closedFor = (sg, dir) => sg.kind === 'prohibido' || (sg.kind === 'contramano' && sg.dir === dir) || (sg.kind === 'unico' && sg.dir !== dir)
+
 export function Traffic({ roads, cars, hide, signs = [] }) {
   // Red de calles: cada calle con sus puntos y distancias; en cada esquina, qué calles salen
   const net = useMemo(() => {
@@ -267,6 +270,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         }
         // Señales de esta calle para este sentido
         for (const sg of x.signs || []) {
+          // No se puede seguir por acá (prohibido el paso, contramano o sentido único al revés): frena y pega la vuelta
+          if (!s.em && closedFor(sg, s.dir)) {
+            const rem = (sg.d - s.d) * s.dir
+            if (rem > -0.5 && rem < 25) {
+              want = Math.min(want, Math.max(0, rem - 4) * 0.8)
+              if (rem < 7 && s.v < 0.6) (s.dir = -s.dir), (s.offT = laneOff(x.r))
+            }
+            continue
+          }
           // Semáforo suelto: vale para los dos sentidos (tiene luces para cada lado)
           if ((sg.dir !== s.dir && sg.kind !== 'semaforo') || s.em) continue
           const rem = (sg.d - s.d) * s.dir
@@ -365,7 +377,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         // Fin de la calle: sigue por otra que salga de esa esquina
         if (s.d > x.total || s.d < 0) {
           const over = s.d > x.total ? s.d - x.total : -s.d
-          const opts = (at[node] || []).filter((i) => i !== s.ri)
+          // No entra a una calle con prohibido el paso, contramano para ese sentido o sentido único al revés
+          const opts = (at[node] || []).filter((i) => i !== s.ri && (s.em || !(R[i].signs || []).some((sg) => closedFor(sg, R[i].a === node ? 1 : -1))))
           s.seed = (s.seed * 1103515245 + 12345) >>> 0
           const ni = opts.length ? opts[s.seed % opts.length] : s.ri
           const nx = R[ni]
