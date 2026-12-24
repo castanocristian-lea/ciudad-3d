@@ -137,6 +137,92 @@ function fixRailsUnderViaducts(doc) {
   return { ...doc, ...(streets ? { streets } : {}), ...(lanes2 ? { lanes: lanes2 } : {}), ...(nodes ? { nodes } : {}) }
 }
 
+// Recorrido del tranvía/tren cortado (avenidas trazadas encima, esquinas fundidas):
+// a) cuadra con vía y tipo de calle a la vez → calle con carril de esa vía
+// b) punta de vía muerta en una esquina donde sigue derecho una calle sin carril y más adelante (≤ 250 m) vuelve la
+//    vía → esas cuadras llevan carril
+// c) punta muerta a ≤ 10 m de otra esquina con vía del mismo tipo → se juntan
+export function repairTramNet(doc) {
+  let d = doc
+  const N = () => d.nodes
+  // a)
+  for (const [k, st] of Object.entries(d.streets || {})) {
+    if (!st.rail || !st.kind || st.kind === 'peatonal') continue
+    const s2 = { ...st }
+    delete s2.rail
+    d = { ...d, streets: { ...d.streets, [k]: s2 }, lanes: { ...(d.lanes || {}), [k]: d.lanes?.[k] || (st.rail === 'tren' ? 'tren' : 'tranvia') } }
+  }
+  for (const kind of ['tranvia', 'tren']) {
+    for (let pass = 0; pass < 40; pass++) {
+      const E = [...deriveEdges(d).values()]
+      const isK = (e) => e.rail === kind || (!e.rail && d.lanes?.[e.key] === kind)
+      const at = {}
+      for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+      const kdeg = (n) => (at[n] || []).filter(isK).length
+      const dirAway = (n, e) => {
+        const P = N()[n]
+        const Q = N()[e.a === n ? e.b : e.a]
+        const l = Math.hypot(Q.x - P.x, Q.z - P.z) || 1
+        return { x: (Q.x - P.x) / l, z: (Q.z - P.z) / l, l }
+      }
+      let fixed = false
+      for (const n of Object.keys(at)) {
+        if (kdeg(n) !== 1) continue
+        const te = at[n].find(isK)
+        const din = dirAway(n, te)
+        // b) seguir derecho por calles sin carril hasta volver a encontrar la vía
+        let cur = n
+        let dir = { x: -din.x, z: -din.z }
+        let path = []
+        let dist = 0
+        let found = false
+        for (let step = 0; step < 8 && dist < 250; step++) {
+          let best = null
+          for (const e of at[cur] || []) {
+            if (isK(e) || e.rail || e.bridge || e.kind === 'peatonal' || path.some((p) => p.key === e.key)) continue
+            const v = dirAway(cur, e)
+            const dot = v.x * dir.x + v.z * dir.z
+            if (dot > 0.82 && (!best || dot > best.dot)) best = { e, v, dot }
+          }
+          if (!best) break
+          path.push(best.e)
+          dist += best.v.l
+          cur = best.e.a === cur ? best.e.b : best.e.a
+          dir = { x: best.v.x, z: best.v.z }
+          if (kdeg(cur) >= 1) {
+            found = true
+            break
+          }
+        }
+        if (found && path.length) {
+          const lanes = { ...(d.lanes || {}) }
+          for (const e of path) if (!lanes[e.key]) lanes[e.key] = kind
+          d = { ...d, lanes }
+          fixed = true
+          break
+        }
+        // c) otra esquina con la misma vía muy cerca
+        const P = N()[n]
+        let near = null
+        for (const m of Object.keys(at)) {
+          if (m === n || !kdeg(m) || (te.a === m || te.b === m)) continue
+          const Q = N()[m]
+          if ((Q.lv || 0) !== (P.lv || 0)) continue
+          const dd = Math.hypot(Q.x - P.x, Q.z - P.z)
+          if (dd < 10 && (!near || dd < near.dd)) near = { m, dd }
+        }
+        if (near && !Object.values(d.blocks || {}).some((b) => b.n.includes(n))) {
+          d = mergeNodes(d, n, near.m)
+          fixed = true
+          break
+        }
+      }
+      if (!fixed) break
+    }
+  }
+  return d
+}
+
 function fixOldRings(doc) {
   // Rotondas cuyo anillo ya no existe entero (se borró o se pisó con otra): se olvidan (si no, bloqueaban poner otra)
   const alive = Object.entries(doc.roundabouts || {}).filter(([, r]) => r.ring?.length && r.ring.every((n) => doc.nodes[n]))
@@ -192,7 +278,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 })))
+  return repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 }))))
 }
 
 // ---------- Rotondas ----------
@@ -484,16 +570,26 @@ export function mergeNodes(doc, from, to) {
     }
     return out
   }
+  const railLane = {}
   const streets = re(doc.streets, (s, old, a, b) => {
-    const [x1, x2] = edgeKey(a, b).split('|')
+    const k2 = edgeKey(a, b)
+    const [x1, x2] = k2.split('|')
     if (!old) return { ...s, a: x1, b: x2 }
+    // Una calle y una vía que quedan en la misma cuadra: gana la calle y la vía pasa a ser su carril (no se pierde)
+    if (!!s.rail !== !!old.rail) {
+      const road = s.rail ? old : s
+      railLane[k2] = (s.rail || old.rail) === 'tren' ? 'tren' : 'tranvia'
+      return { ...road, a: x1, b: x2 }
+    }
     return (KIND_RANK[s.kind] || 0) > (KIND_RANK[old.kind] || 0) ? { ...s, a: x1, b: x2 } : old
   })
   const blocks = {}
   for (const [id, b] of Object.entries(doc.blocks)) blocks[id] = b.n.includes(from) ? { ...b, n: b.n.map((n) => (n === from ? to : n)) } : b
   const nodes = { ...doc.nodes }
   delete nodes[from]
-  return { ...doc, nodes, blocks, streets, lanes: re(doc.lanes), pave: re(doc.pave), curves: re(doc.curves), streetNames: re(doc.streetNames) }
+  const lanes = re(doc.lanes) || {}
+  for (const [k, v] of Object.entries(railLane)) if (!lanes[k]) lanes[k] = v
+  return { ...doc, nodes, blocks, streets, lanes, pave: re(doc.pave), curves: re(doc.curves), streetNames: re(doc.streetNames) }
 }
 
 // Parte una calle suelta recta en el punto (x, z) y devuelve el nodo nuevo
@@ -699,6 +795,10 @@ export function absorbOverlaps(doc) {
         const kind = (KIND_RANK[s.kind] || 0) >= (KIND_RANK[old?.kind] || 0) ? s.kind : old.kind
         next.streets[k2] = { ...(old || {}), ...s, a: x1, b: x2, bridge: old?.bridge || false, ...(kind ? { kind } : {}) }
         if (!kind) delete next.streets[k2].kind
+        if (old?.rail && !s.rail) {
+          delete next.streets[k2].rail
+          if (!next.lanes[k2]) next.lanes[k2] = old.rail === 'tren' ? 'tren' : 'tranvia'
+        }
         if (next.lanes[key] && !next.lanes[k2]) next.lanes[k2] = next.lanes[key]
         if (next.pave[key] && !next.pave[k2]) next.pave[k2] = next.pave[key]
         if (next.streetNames[key] && !next.streetNames[k2]) next.streetNames[k2] = next.streetNames[key]
@@ -1215,7 +1315,15 @@ export function addStreet(doc, p, q, bridge, rail, extra = {}) {
   const key = edgeKey(a, b)
   // Elevada / bajo nivel con las dos puntas enganchadas a calles o vías que ya estaban (a nivel): sube por el medio
   const hump = extra.lv && !A.lv && !B.lv ? { lv: extra.lv } : {}
+  const prev = doc.streets?.[key]
   next.streets[key] = { a, b, bridge: bridge || false, ...(rail ? { rail } : {}), ...(extra.kind ? { kind: extra.kind } : {}), ...(extra.foot ? { foot: true } : {}), ...hump }
+  // Calle trazada encima de una vía suelta (o vía encima de una calle): la vía queda como carril, no se borra
+  if (prev && !!prev.rail !== !!rail && !bridge && !prev.bridge) {
+    const rk = (prev.rail || rail) === 'tren' ? 'tren' : 'tranvia'
+    if (rail) next.streets[key] = { ...prev }
+    else if (!next.lanes?.[key]) next.lanes = { ...(next.lanes || {}), [key]: rk }
+    if (rail && !next.lanes?.[key]) next.lanes = { ...(next.lanes || {}), [key]: rk }
+  }
   // Trazada encima de calles que ya estaban: se funde con ellas (y si cambia, la clave final es la última cuadra)
   const merged = absorbOverlaps(next)
   if (merged !== next) {
