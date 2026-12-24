@@ -2197,17 +2197,106 @@ function cityWall(p, L, id, terrain, gates = []) {
   for (const q of posts) if (!gates.some((G) => inRect({ ...G, w: G.w + 8, d: G.d + 3 }, q.x, q.z))) wallPost(L, v, q, ground(q.x, q.z))
 }
 
+// Muralla medieval vieja: piedra de tonos distintos (remiendos), cima gastada y a veces derrumbada,
+// almenas rotas o caídas, grietas escalonadas, huecos de piedras que faltan, manchas de humedad,
+// musgo y hiedra, y piedras caídas al pie. Todo con azar fijo por lugar (no cambia al redibujar).
+const OLD_STONE = ['#8f8a7f', '#857f73', '#99927f', '#7f7a70', '#948b78', '#8a8274']
+function medievalWallPiece(L, T, y0, top, len) {
+  const c = T.W(0, 0)
+  const rnd = mulberry32((Math.floor(c.x * 7.13) * 73856093) ^ (Math.floor(c.z * 5.71) * 19349663))
+  const box = (lx, lz, w, d, y, h, color) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
+  const H = 8
+  // Tramo derrumbado de vez en cuando: la cima baja 1,5–3,5 m en el medio
+  const breach = rnd() < 0.08 ? range(rnd, 1.5, 3.5) : 0
+  // Cuerpo en 3 bloques a lo largo (remiendos de otra piedra, cima despareja)
+  const parts = 3
+  const pl = len / parts
+  const crest = []
+  for (let k = 0; k < parts; k++) {
+    const z = -len / 2 + (k + 0.5) * pl
+    const drop = (breach && k === 1 ? breach : 0) + rnd() * 0.45
+    crest.push(drop)
+    box(0, z, 2.8, pl + 0.04, y0, top - y0 + H - drop, pick(rnd, OLD_STONE))
+    // Cornisa gastada: falta en algunos bloques
+    if (rnd() < 0.75 && !(breach && k === 1)) box(rnd() * 0.15, z, 3.1 + rnd() * 0.25, pl * range(rnd, 0.6, 1.02), top + H - drop, 0.3, '#77726a')
+  }
+  // Almenas: algunas caídas, otras rotas más bajas; de tono distinto
+  const n = Math.max(1, Math.round(len / 2.2))
+  for (let k = 0; k < n; k++) {
+    const z = -len / 2 + ((k + 0.5) * len) / n
+    const part = Math.min(parts - 1, Math.floor(((z + len / 2) / len) * parts))
+    if (breach && part === 1) continue
+    const r = rnd()
+    if (r < 0.18) continue
+    const h = r < 0.38 ? range(rnd, 0.4, 0.9) : 1.3
+    box(1.35, z, 0.6, range(rnd, 0.9, 1.15), top + H + 0.3 - crest[part], h, pick(rnd, OLD_STONE))
+  }
+  if (!breach) box(-1.35, 0, 0.5, len * range(rnd, 0.7, 1), top + H + 0.3 - Math.max(...crest), range(rnd, 0.5, 0.8), pick(rnd, OLD_STONE))
+  // Grietas escalonadas (siguen las juntas de las piedras) en las dos caras
+  for (const sd of [-1, 1]) {
+    const fx = sd * 1.42
+    const cracks = Math.floor(rnd() * 3)
+    for (let q = 0; q < cracks; q++) {
+      let z = range(rnd, -len / 2 + 0.6, len / 2 - 0.6)
+      let y = top + H - range(rnd, 0.4, 2)
+      const steps = 3 + Math.floor(rnd() * 5)
+      for (let st = 0; st < steps; st++) {
+        const hy = range(rnd, 0.35, 0.8)
+        box(fx, z, 0.05, 0.06, y - hy, hy, '#3b3731')
+        const dz = range(rnd, -0.45, 0.45)
+        box(fx, z + dz / 2, 0.05, Math.abs(dz) + 0.06, y - hy - 0.04, 0.05, '#3b3731')
+        z = Math.max(-len / 2 + 0.2, Math.min(len / 2 - 0.2, z + dz))
+        y -= hy
+        if (y < top + 0.5) break
+      }
+    }
+    // Huecos de piedras que faltan (más oscuros y apenas hundidos)
+    const holes = Math.floor(rnd() * 3)
+    for (let q = 0; q < holes; q++) box(sd * 1.38, range(rnd, -len / 2 + 0.5, len / 2 - 0.5), 0.08, range(rnd, 0.4, 0.9), top + range(rnd, 0.8, H - 1.5), range(rnd, 0.25, 0.45), '#4d483f')
+    // Manchas de humedad que chorrean desde la cima
+    // (angostas y que se van afinando hacia abajo, del color de la piedra apenas más oscuro)
+    const streaks = Math.floor(rnd() * 3)
+    for (let q = 0; q < streaks; q++) {
+      const sz = range(rnd, -len / 2 + 0.4, len / 2 - 0.4)
+      let w = range(rnd, 0.18, 0.4)
+      let y = top + H - 0.4
+      const col = rnd() < 0.5 ? '#7a7468' : '#737267'
+      for (let st = 0; st < 3; st++) {
+        const hh = range(rnd, 0.7, 1.6)
+        box(sd * 1.412, sz + range(rnd, -0.05, 0.05), 0.02, w, y - hh, hh, col)
+        y -= hh
+        w *= 0.6
+      }
+    }
+    // Musgo al pie y hiedra que trepa
+    if (rnd() < 0.7) box(sd * 1.44, range(rnd, -len / 4, len / 4), 0.1, range(rnd, 1.5, len * 0.6), top - 0.2, range(rnd, 0.4, 1.2), pick(rnd, ['#55663f', '#4c5e3a', '#62704a']))
+    if (rnd() < 0.22) {
+      // Hiedra: muchas hojitas chicas que suben en zigzag y se abren arriba
+      let iz = range(rnd, -len / 2 + 1, len / 2 - 1)
+      const ih = range(rnd, 3, H - 0.5)
+      for (let q = 0; q < 14; q++) {
+        const f = q / 14
+        iz = Math.max(-len / 2 + 0.3, Math.min(len / 2 - 0.3, iz + range(rnd, -0.35, 0.35)))
+        const sp = 0.3 + f * 1.1
+        const leaf = range(rnd, 0.25, 0.5)
+        box(sd * (1.44 + rnd() * 0.06), iz + range(rnd, -sp, sp), 0.1, leaf, top + ih * f + range(rnd, -0.2, 0.2), leaf * 0.9, pick(rnd, ['#2f4524', '#3a5229', '#2a3d20', '#44592f']))
+      }
+    }
+  }
+  // Piedras caídas al pie (más si la cima está derrumbada)
+  const rubble = (breach ? 6 : 0) + Math.floor(rnd() * 3)
+  for (let q = 0; q < rubble; q++) {
+    const sd = rnd() < 0.6 ? 1 : -1
+    const sz = range(rnd, 0.3, 0.75)
+    L.boxes.push({ ...T.box(sd * range(rnd, 1.8, 3.6), range(rnd, -len / 2, len / 2), sz, sz * range(rnd, 0.8, 1.5), top - 0.15, sz * 0.7, pick(rnd, OLD_STONE)), ry: rnd() * 3, keep: true })
+  }
+}
+
 function wallPiece(L, T, v, y0, top, len) {
   const B = (lx, w, y, h, color, d = len + 0.04) => L.boxes.push({ ...T.box(lx, 0, w, d, y, h, color), keep: true })
   const H = top - y0
   if (v === 'medieval') {
-    const ST = '#8f8a7f'
-    B(0, 2.8, y0, H + 8, ST)
-    B(0, 3.3, top + 8, 0.35, '#7d786d')
-    // Almenas del lado de afuera y parapeto bajo del lado de adentro
-    const n = Math.max(1, Math.round(len / 2.2))
-    for (let k = 0; k < n; k++) L.boxes.push({ ...T.box(1.35, -len / 2 + ((k + 0.5) * len) / n, 0.6, 1.1, top + 8.35, 1.3, ST), keep: true })
-    B(-1.35, 0.5, top + 8.35, 0.8, ST)
+    medievalWallPiece(L, T, y0, top, len)
   } else if (v === 'austro') {
     // Muralla de fortaleza: ladrillo en talud, cordón de piedra y parapeto de pasto
     B(0, 6, y0, H + 2.6, '#9c513b')
@@ -2269,9 +2358,25 @@ function wallPost(L, v, q, g) {
   const T = placeFrame(q)
   const B = (w, d, y, h, color) => L.boxes.push({ ...T.box(0, 0, w, d, y, h, color), keep: true })
   if (v === 'medieval') {
-    L.cyls.push({ x: q.x, z: q.z, y: g - 1.2, r: 3.6, h: 14.2, color: '#958f83' })
-    L.cyls.push({ x: q.x, z: q.z, y: g + 13, r: 4.1, h: 0.8, color: '#7d786d' })
-    cylCone(L, q.x, q.z, g + 13.8, 4.3, 7, '#5b3a2e')
+    const rnd = mulberry32((Math.floor(q.x * 3.7) * 73856093) ^ (Math.floor(q.z * 2.9) * 19349663))
+    // Torre vieja: anillos de piedra de tonos distintos, cornisa gastada, techo a veces caído (solo la cima rota)
+    for (let k = 0; k < 3; k++) L.cyls.push({ x: q.x, z: q.z, y: g - 1.2 + k * 4.75, r: 3.6 - k * 0.04, h: 4.8, color: pick(rnd, OLD_STONE) })
+    L.cyls.push({ x: q.x, z: q.z, y: g + 13, r: 4.1, h: 0.8, color: '#77726a' })
+    if (rnd() < 0.15) {
+      // Sin techo: almenas rotas alrededor
+      for (let k = 0; k < 10; k++) {
+        if (rnd() < 0.35) continue
+        const a = (k / 10) * Math.PI * 2
+        L.boxes.push({ x: q.x + Math.sin(a) * 3.7, y: g + 13.8, z: q.z + Math.cos(a) * 3.7, w: 1.1, d: 0.6, h: range(rnd, 0.4, 1.3), ry: a, color: pick(rnd, OLD_STONE), keep: true })
+      }
+    } else cylCone(L, q.x, q.z, g + 13.8, 4.3, 7, pick(rnd, ['#5b3a2e', '#4f3a30', '#5e4436']))
+    // Grietas y musgo en la torre
+    for (let k = 0; k < 3; k++) {
+      const a = rnd() * Math.PI * 2
+      const h = range(rnd, 2, 6)
+      L.boxes.push({ x: q.x + Math.sin(a) * 3.62, y: g + range(rnd, 2, 12 - h), z: q.z + Math.cos(a) * 3.62, w: 0.06, d: 0.05, h, ry: a + Math.PI / 2, color: '#3b3731', keep: true })
+    }
+    if (rnd() < 0.6) L.cyls.push({ x: q.x, z: q.z, y: g, r: 3.64, h: range(rnd, 0.4, 0.9), color: pick(rnd, ['#66724a', '#5f6c46']) })
   } else if (v === 'austro') {
     // Garita barroca en la punta del baluarte
     const o = T.W(3, 0)
