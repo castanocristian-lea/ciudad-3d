@@ -49,6 +49,7 @@ export const PLACES = {
   estatua: { label: 'Monumento', icon: '🗿', w: 12, d: 12, h: 10, spot: true },
   fuente: { label: 'Fuente', icon: '⛲', w: 14, d: 14, h: 5, spot: true },
   sendero: { label: 'Sendero peatonal', icon: '🚶', w: 3, d: 2, h: 1, spot: true, line: true },
+  costanera: { label: 'Costanera', icon: '⚓', w: 10, d: 2, h: 2, spot: true, line: true },
   muralla: { label: 'Muralla', icon: '🧱', w: 3, d: 2, h: 8, spot: true, line: true },
   castillo: { label: 'Castillo / palacio', icon: '👑', w: 210, d: 100, h: 90, spot: true },
   senal: { label: 'Señales', icon: '🛑', w: 0.9, d: 0.5, h: 3, walk: true },
@@ -189,6 +190,15 @@ export const VARIANTS = {
     { id: 'imperialObelisco', label: '⚜️ Imperial con obelisco sobre rocas (30 m)', w: 34, d: 34, h: 24 },
     { id: 'imperialCascada', label: '🏛️ Imperial en cascada con fachada (44 m)', w: 46, d: 34, h: 26 },
     ...STYLE_ERAS,
+  ],
+  costanera: [
+    { id: 'medieval', label: '🏰 Medieval (muelle de piedra con postes de madera)' },
+    { id: 'austro', label: '👑 Austrohúngara (granito, baranda de hierro y tilos)' },
+    { id: 'paris', label: '⚜️ París (muro de piedra, plátanos y bancos)' },
+    { id: 'ochenta', label: '▦ Años 80 (hormigón y baranda de caño)' },
+    { id: 'noventa', label: '🧱 Años 90 (ladrillo, palmeras y baranda azul)' },
+    { id: 'dosmil', label: '🪵 2000 (deck de madera, vidrio y pontones)' },
+    { id: 'actual', label: '✨ 2026 (deck ancho, canteros, gradas y pontones)' },
   ],
   sendero: [
     { id: 'medieval', label: '🏰 Medieval (tierra y lajas de piedra)' },
@@ -387,7 +397,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -416,6 +426,8 @@ export const lotSize = (use, scale) => {
 }
 
 // Ancho de cada muralla (vista previa y huella)
+// Ancho de cada costanera (de la baranda al cordón de tierra)
+export const COSTA_W = { medieval: 7, austro: 10, paris: 12, ochenta: 9, noventa: 10, dosmil: 9, actual: 14 }
 // Ancho de cada sendero peatonal
 export const PATH_W = { medieval: 3, austro: 4, paris: 6, ochenta: 3, noventa: 3.5, dosmil: 2.8, actual: 3.5 }
 
@@ -503,6 +515,7 @@ export const TOOLS = [
   placeTool('estatua', 'Austrohúngara: estatua ecuestre · 80: escultura de hormigón · 2026: escultura de acero'),
   placeTool('fuente', 'Elegí la época y hacé clic en una plaza o una manzana'),
   placeTool('sendero', 'Clic donde empieza y clic donde termina (Shift sigue desde ahí). Sigue el terreno; solo para peatones'),
+  placeTool('costanera', 'Trazala por la orilla de un río, lago o laguna: clic donde empieza y clic donde termina (Shift sigue). Tapa la playa y tiene bitas para amarrar barcos'),
   placeTool('muralla', 'Clic donde empieza y clic donde termina (Shift sigue desde ahí). Sigue el terreno: sirve para rodear un pueblo o un castillo'),
   placeTool('castillo', 'Elegí el tipo y hacé clic donde quieras (lucen sobre una loma o junto al río): castillo-palacio con catedral gótica, castillo medieval amurallado o palacio barroco con jardín'),
   placeTool('bomberos', 'Elegí el tamaño y hacé clic en una manzana: los portones miran a la calle'),
@@ -548,6 +561,6 @@ export const GROUPS = [
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, puertas, estatuas, fuentes, castillos, palacios y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, plazas, jardines de palacio, bosques por especie y zoológico', tools: ['parque', 'parqueLibre', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'industria', icon: '🏭', label: 'Industria', desc: 'Fábricas y parques industriales', tools: ['industria', 'parqueIndustrial'] },
-  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
+  { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'costanera', 'montana', 'altura'] },
   { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Cambiar estilos, poner nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'medir', 'borrar', 'borrarZona'] },
 ]

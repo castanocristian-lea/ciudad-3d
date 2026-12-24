@@ -86,7 +86,7 @@ function roundIsland(L, ro, y, r) {
 import { mulberry32, pick, range } from './random'
 import { deriveEdges, edgeKey, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
+import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
 const MID_COLORS = ['#c9a27e', '#b5866a', '#d8c3a5', '#a3a3a3', '#c2b8a3', '#9e7b65', '#d6cfc4', '#b9a48c']
@@ -768,6 +768,7 @@ export function buildLayout(doc) {
       L.trees.push({ x: p.x, y: p.y, z: p.z, s: range(rnd, 0.9, 1.15), color: pick(rnd, ['#4f7f38', '#5a8a3c', '#467535', '#63913f']), kind })
       L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: 2.5, d: 2.5, h: 8, ry: 0 })
     } else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
+    else if (p.type === 'costanera') waterfront(p, L, doc.terrain)
     else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, gateRects(places))
     else if (p.type === 'baranda') {
       GATE_RECTS = gateRects(places)
@@ -1919,7 +1920,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero') return null
+  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero' || p.type === 'costanera') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
@@ -2433,6 +2434,124 @@ function extendPaths(lines) {
     const E = end ? o.pts[o.pts.length - 1] : o.pts[0]
     E.x += x
     E.z += z
+  }
+}
+
+// ---------- Costanera ----------
+// Muelle sobre la orilla: el lado del agua se elige solo (el más bajo); el piso tapa la playa,
+// borde de piedra hacia el agua, baranda con huecos donde están las bitas para amarrar, faroles,
+// árboles y bancos del lado de tierra; pontones en las modernas. Estilo por época.
+const COSTA = {
+  medieval: { body: '#77716a', top: '#8a8479', cap: '#6d675f', rail: null, post: 'madera', trees: null, bench: false, lamp: 30, pave: true },
+  austro: { body: '#9c968c', top: '#a9a397', cap: '#c9c3b6', rail: 'hierro', trees: 'redondo', bench: true, lamp: 16, pave: true },
+  paris: { body: '#c2b59c', top: '#d8ccb2', cap: '#e0d6c2', rail: 'muro', trees: 'copa', bench: true, lamp: 18, pave: false },
+  ochenta: { body: '#9a9790', top: '#b3b0a8', cap: '#a8a59d', rail: 'cano', trees: 'conifera', bench: true, lamp: 22, pave: false },
+  noventa: { body: '#8d4f3a', top: '#b0634a', cap: '#c9c3b6', rail: 'azul', trees: 'palmera', bench: true, lamp: 20, pave: false },
+  dosmil: { body: '#8a8a86', top: '#8b6a48', cap: '#bfc4c8', rail: 'vidrio', trees: null, bench: true, lamp: 18, pave: false, pontoon: true },
+  actual: { body: '#a8a59d', top: '#c9c6bc', cap: '#d9d6cc', rail: 'vidrio', trees: 'abedul', bench: true, lamp: 15, pave: false, pontoon: true, steps: true },
+}
+function waterfront(p, L, terrain) {
+  const v = COSTA[p.variant] ? p.variant : 'paris'
+  const S = COSTA[v]
+  const W = COSTA_W[v] || 10
+  if (!terrain) return
+  let pts = p.pts?.length > 1 ? p.pts : null
+  if (!pts) {
+    const T0 = placeFrame(p)
+    pts = [T0.W(0, -(p.d || 2) / 2), T0.W(0, (p.d || 2) / 2)]
+  }
+  // Lado del agua: el que queda más bajo a lo largo de toda la costanera
+  let sum = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    const nx = (B.z - A.z) / l
+    const nz = -(B.x - A.x) / l
+    const mx = (A.x + B.x) / 2
+    const mz = (A.z + B.z) / 2
+    sum += heightAt(terrain, mx + nx * (W / 2 + 6), mz + nz * (W / 2 + 6)) - heightAt(terrain, mx - nx * (W / 2 + 6), mz - nz * (W / 2 + 6))
+  }
+  // ws = lado del agua en x local (placeFrame: +x local = derecha del sentido de avance)
+  const ws = sum < 0 ? 1 : -1
+  const bottom = WATER_Y - 3
+  let run = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 0.05) continue
+    const ry = Math.atan2(B.x - A.x, B.z - A.z)
+    const n = Math.max(1, Math.ceil(len / 4))
+    const sl = len / n
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const T = placeFrame({ x: A.x + (B.x - A.x) * t, z: A.z + (B.z - A.z) * t, ry })
+      const land = T.W(-ws * (W / 2 + 1), 0)
+      const top = Math.max(WATER_Y + 1.3, Math.max(0, heightAt(terrain, land.x, land.z)) + 0.05)
+      const box = (lx, w, y, h, color, d = sl + 0.06, lz = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
+      const at = run + sl * (k + 0.5)
+      const every = (m, o = 0) => Math.floor((at - sl / 2 + o) / m) !== Math.floor((at + sl / 2 + o) / m)
+      // Cuerpo del muelle (tapa la playa) y piso
+      box(0, W, bottom, top - 0.12 - bottom, S.body)
+      if (S.pave) L.paved.push({ ...T.box(0, 0, W - 0.6, sl + 0.06, top - 0.12, 0.12, S.top), keep: true })
+      else box(0, W - 0.6, top - 0.12, 0.12, S.top)
+      // Borde hacia el agua y cordón del lado de tierra
+      box(ws * (W / 2 - 0.35), 0.7, top - 0.12, 0.3, S.cap)
+      box(-ws * (W / 2 - 0.2), 0.4, top - 0.12, 0.2, S.cap)
+      // Bitas para amarrar cada 12 m (la baranda deja hueco ahí)
+      const moor = every(12)
+      const ex = ws * (W / 2 - 0.45)
+      if (moor) {
+        if (S.post === 'madera') box(ex, 0.4, top - 0.1, 1.3, '#5b4029', 0.4)
+        else {
+          L.cyls.push({ ...T.W(ex, 0), y: top + 0.15, r: 0.22, h: 0.5, color: '#2e2f31' })
+          L.cyls.push({ ...T.W(ex, 0), y: top + 0.62, r: 0.32, h: 0.1, color: '#2e2f31' })
+        }
+        // Escalerita al agua
+        if (every(48)) for (let s = 0; s < 4; s++) box(ws * (W / 2 + 0.05), 0.5, top - 0.5 - s * 0.45, 0.06, '#3a3c3e', 0.8)
+      }
+      // Baranda
+      const rx = ws * (W / 2 - 1.0)
+      if (S.rail && !moor) {
+        if (S.rail === 'muro') {
+          box(rx, 0.5, top, 0.85, '#cfc3a8')
+          box(rx, 0.62, top + 0.85, 0.1, '#e0d6c2')
+        } else if (S.rail === 'vidrio') {
+          box(rx, 0.05, top, 1.05, '#9fd3f0')
+          box(rx, 0.12, top + 1.05, 0.06, '#c9ced3')
+        } else {
+          const col = S.rail === 'azul' ? '#2d5fa0' : S.rail === 'cano' ? '#9aa0a6' : '#2f3a33'
+          box(rx, 0.07, top + 1.0, 0.07, col)
+          box(rx, 0.05, top + 0.5, 0.05, col)
+          for (const lz of [-sl / 4, sl / 4]) box(rx, 0.08, top, 1.05, col, 0.08, lz)
+        }
+      }
+      // Faroles del lado de tierra
+      if (every(S.lamp)) L.lamps.push({ ...T.W(-ws * (W / 2 - 1.2), 0), y: top })
+      if (v === 'medieval' && every(S.lamp, 15)) L.lamps.push({ ...T.W(rx, 0), y: top })
+      // Árboles y bancos del lado de tierra (mirando al agua)
+      if (S.trees && W >= 9 && every(14, 7)) L.trees.push({ ...T.W(-ws * (W / 2 - 2.6), 0), y: top, s: S.trees === 'palmera' ? 0.9 : 0.8, kind: S.trees })
+      if (S.bench && every(22, 11)) {
+        const bx = -ws * (W / 2 - (S.trees && W >= 9 ? 4.4 : 1.6))
+        box(bx, 0.5, top + 0.4, 0.08, v === 'ochenta' ? '#8c8a85' : '#6d4c33', 1.8)
+        box(bx - ws * 0.25, 0.08, top + 0.45, 0.45, v === 'ochenta' ? '#8c8a85' : '#6d4c33', 1.8)
+        for (const lz of [-0.7, 0.7]) box(bx, 0.45, top, 0.4, '#3a3c3e', 0.1, lz)
+      }
+      // Canteros (2026)
+      if (v === 'actual' && every(30, 4)) {
+        box(-ws * (W / 2 - 2.2), 2.4, top, 0.5, '#bdb9ae', 5)
+        box(-ws * (W / 2 - 2.2), 2.1, top + 0.5, 0.06, '#6f8f4a', 4.7)
+      }
+      // Gradas al agua (2026) y pontones flotantes para amarrar (2000 y 2026)
+      if (S.steps && every(60, 30)) for (let s = 0; s < 3; s++) box(ws * (W / 2 + 0.8 + s * 0.9), 0.9, WATER_Y - 0.2, top - WATER_Y + 0.08 - (s + 1) * 0.42, S.top, 6)
+      if (S.pontoon && every(70, 20)) {
+        box(ws * (W / 2 + 4), 3, WATER_Y - 0.2, 0.55, '#8b6a48', 12)
+        box(ws * (W / 2 + 1.2), 1.4, WATER_Y + 0.2, top - WATER_Y - 0.1, '#7a5c3e', 1.6)
+        for (const lz of [-5, 0, 5]) L.cyls.push({ ...T.W(ws * (W / 2 + 5.4), lz), y: WATER_Y + 0.3, r: 0.16, h: 0.45, color: '#2e2f31' })
+      }
+    }
+    run += len
   }
 }
 

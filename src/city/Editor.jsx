@@ -44,7 +44,7 @@ import {
   addRoundabout,
   ROUNDABOUT,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, lotSize, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, lotSize, placeSize } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -1153,7 +1153,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const l = Math.hypot(dx, dz)
       if (l < 0.5) return
       checkpoint()
-      const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : toolDef.place === 'sendero' ? { type: 'sendero', variant: variant || 'austro', w: PATH_W[variant || 'austro'] } : { type: 'baranda', w: 0.4 }
+      const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : toolDef.place === 'sendero' ? { type: 'sendero', variant: variant || 'austro', w: PATH_W[variant || 'austro'] } : toolDef.place === 'costanera' ? { type: 'costanera', variant: variant || 'paris', w: COSTA_W[variant || 'paris'] } : { type: 'baranda', w: 0.4 }
       const curve = railAlongStreet(docRef.current, ch, p)
       if (X) {
         // Estirar la misma línea: se agregan puntos en la punta elegida
@@ -1526,7 +1526,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     else if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
     if (railPath) for (const k of railPath.keys) out.push(...stripBoxes(sampleEdge(doc, ...k.split('|')), doc.road + 1))
-    else if (chain && lineEnd && placeDef?.line) out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], tool === 'muralla' ? WALL_W[variant || 'medieval'] : tool === 'sendero' ? PATH_W[variant || 'austro'] : 0.5))
+    else if (chain && lineEnd && placeDef?.line) out.push(...stripBoxes(railAlongStreet(doc, chain, lineEnd) || [chain, lineEnd], tool === 'muralla' ? WALL_W[variant || 'medieval'] : tool === 'sendero' ? PATH_W[variant || 'austro'] : tool === 'costanera' ? COSTA_W[variant || 'paris'] : 0.5))
     else if (chain && lineEnd) out.push(...stripBoxes([chain, lineEnd], doc.road))
     if (chain) out.push({ x: chain.x, y: chain.y, z: chain.z, w: doc.road, d: doc.road, h: 0.6 })
     if (dragDoc) {
