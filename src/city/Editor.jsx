@@ -509,9 +509,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const streetSegs = useMemo(() => {
     if (!placeDef) return []
     const segs = []
+    const HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10, peatonal: 3 }
     for (const e of deriveEdges(doc).values()) {
       const pts = sampleEdge(doc, e.a, e.b)
-      for (let i = 0; i < pts.length - 1; i++) segs.push([pts[i], pts[i + 1]])
+      // info: medio ancho real, mano única (1 = de a hacia b, que es el sentido de los puntos) y si es solo vía
+      const info = { hw: e.hw || HW[e.kind] || (e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : doc.road / 2), oneway: e.oneway || 0, rail: !!e.rail }
+      for (let i = 0; i < pts.length - 1; i++) segs.push([pts[i], pts[i + 1], info])
     }
     return segs
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -534,6 +537,40 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Dónde y de qué tamaño queda un local: dentro de la manzana, mirando a la calle más cercana
   const placePose = (pt, blockId, size) => {
     const d = docRef.current
+    if (tool === 'semaforo') {
+      // Semáforo: sobre la vereda de la calle más cercana (según su ancho real), mirando a los autos
+      // que llegan por ese lado (se maneja por la derecha; en mano única, contra el sentido)
+      let best = null
+      let bd = Infinity
+      for (const [a, b, info] of streetSegs) {
+        if (!info || info.rail) continue
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const l2 = dx * dx + dz * dz || 1
+        const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / l2))
+        const sx = a.x + dx * t
+        const sz = a.z + dz * t
+        const dd = Math.hypot(pt.x - sx, pt.z - sz) - info.hw
+        if (dd < bd) {
+          bd = dd
+          best = { sx, sz, dx, dz, info }
+        }
+      }
+      if (best && bd < 25) {
+        const l = Math.hypot(best.dx, best.dz) || 1
+        const tx = best.dx / l
+        const tz = best.dz / l
+        let nx = -tz
+        let nz = tx
+        if ((pt.x - best.sx) * nx + (pt.z - best.sz) * nz < 0) (nx = -nx), (nz = -nz)
+        const off = best.info.hw + SIDEWALK_W / 2
+        const ry = Math.atan2(-nx, -nz)
+        // Sentido de los autos que pasan junto a este poste
+        const vx = best.info.oneway ? tx * best.info.oneway : nz
+        const vz = best.info.oneway ? tz * best.info.oneway : -nx
+        return { x: best.sx + nx * off, z: best.sz + nz * off, ry, faceRel: Math.atan2(-vx, -vz) - ry, ...size }
+      }
+    }
     if (size.spot) {
       // Monumento: queda donde se hace clic, mirando a la calle más cercana
       let ry = 0

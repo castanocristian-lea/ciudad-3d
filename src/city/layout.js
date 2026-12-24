@@ -4189,14 +4189,14 @@ const tlStyle = (era) => TL[era] || TL.original
 // Eje de un semáforo (0 = norte-sur, 1 = este-oeste) según hacia dónde mira
 export const signalAxis = (ry) => Math.round((((ry % Math.PI) + Math.PI) % Math.PI) / (Math.PI / 2)) % 2
 
-function trafficHead(L, x, y, z, ry, small = false, era) {
+function trafficHead(L, x, y, z, ry, small = false, era, oneSide = false) {
   const S = tlStyle(era)
   const s = small ? 0.7 : 1
   if (S.back) L.boxes.push({ x, y: y - 0.12 * s, z, w: 0.8 * s, d: 0.08, h: 1.5 * s, ry, color: S.back })
   L.boxes.push({ x, y, z, w: 0.45 * s, d: 0.4 * s, h: 1.25 * s, ry, color: S.head })
   ;['#e53935', '#fbc02d', '#43a047'].forEach((c, i) => {
     if (small && i === 1) return
-    for (const sd of [1, -1]) {
+    for (const sd of oneSide ? [1] : [1, -1]) {
       const ox = Math.sin(ry) * 0.21 * s * sd
       const oz = Math.cos(ry) * 0.21 * s * sd
       L.signals.push({ x: x + ox, y: y + (1.0 - i * 0.38) * s, z: z + oz, w: 0.26 * s, h: 0.24 * s, ry, slot: i, axis: signalAxis(ry) })
@@ -4302,6 +4302,9 @@ const ROADWORKS = {
     const era = p.era
     const S = tlStyle(era)
     const ry = p.ry
+    // Hacia dónde miran las luces: a los autos que llegan (faceRel lo calcula el editor; los viejos, a los dos lados)
+    const one = p.faceRel != null
+    const hry = one ? ry + p.faceRel : ry + Math.PI / 2
     const q = T.W(0, 0)
     // Los autos y tranvías que pasan por al lado lo respetan (eje = el de la calle que controla)
     ;(L.trafficSigns ||= []).push({ x: q.x, z: q.z, kind: 'semaforo', axis: signalAxis(ry + Math.PI / 2) })
@@ -4316,15 +4319,15 @@ const ROADWORKS = {
       L.boxes.push({ ...T.W(0.3, 0), y: y + 1.1, w: 0.15, d: 0.2, h: 0.25, ry, color: era === 'ochenta' ? '#d9a400' : '#fbc02d' })
     } else if (p.variant === 'poste' || !S.arm) {
       trafficPost(L, q.x, y, q.z, ry, 0, 0, era, 3.2)
-      trafficHead(L, q.x, y + 3.2, q.z, ry + Math.PI / 2, false, era)
+      trafficHead(L, q.x, y + 3.2, q.z, hry, false, era, one)
     } else {
       // Con brazo sobre la calle (hacia el frente del lugar)
       const fx = Math.sin(p.ry)
       const fz = Math.cos(p.ry)
       const arm = trafficPost(L, q.x, y, q.z, ry, fx, fz, era, 6)
       const h = T.W(0, arm - 0.3)
-      trafficHead(L, h.x, y + 4.5, h.z, ry + Math.PI / 2, false, era)
-      trafficHead(L, q.x, y + 2.6, q.z, ry + Math.PI / 2, true, era)
+      trafficHead(L, h.x, y + 4.5, h.z, hry, false, era, one)
+      trafficHead(L, q.x, y + 2.6, q.z, hry, true, era, one)
     }
     addPlaceMeta(L, id, p, T, 1, 1, 5)
   },
