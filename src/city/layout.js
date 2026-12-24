@@ -421,6 +421,14 @@ export function buildLayout(doc) {
   const isTram = (e) => e.rail === 'tranvia' || (!e.rail && e.lane === 'tranvia')
   const tramDeg = {}
   for (const e of deriveEdges(doc).values()) if (isTram(e)) for (const n of [e.a, e.b]) tramDeg[n] = (tramDeg[n] || 0) + 1
+  // Radio de la plataforma de una esquina elevada solo de vías de tranvía (las curvas salen a 6 m de la esquina)
+  const railCornerR = (n) => {
+    const N = doc.nodes[n]
+    if (!(N?.lv > 0) || (tramDeg[n] || 0) < 2) return 0
+    const list = atNode[n] || []
+    if (list.length < 2 || !list.every((o) => deriveEdgesCache.get(o.key)?.rail)) return 0
+    return Math.max(...list.map((o) => o.hw)) + 2.5
+  }
   // Vías de tren por esquina (punta con una sola = fin de vía: lleva paragolpes)
   const trainDeg = {}
   for (const e of deriveEdges(doc).values()) if (e.rail === 'tren') for (const n of [e.a, e.b]) trainDeg[n] = (trainDeg[n] || 0) + 1
@@ -548,8 +556,16 @@ export function buildLayout(doc) {
     // En una esquina elevada o bajo nivel, el muro de una calle no se mete en la otra que llega ahí
     const others = []
     for (const n of [e.a, e.b]) if (doc.nodes[n].lv) for (const o of atNode[n] || []) if (o.key !== e.key) others.push({ n: doc.nodes[n], d: o.d, hw: o.hw })
-    const inOther = others.length
+    // Esquina elevada solo de vías: las curvas del tranvía/tren cortan el codo, así que los muros de cada tramo
+    // terminan en el borde de la plataforma redonda de la esquina (si no, cruzaban por encima de las vías)
+    const rounds = []
+    for (const n of [e.a, e.b]) {
+      const R = railCornerR(n)
+      if (R) rounds.push({ n: doc.nodes[n], R })
+    }
+    const inOther = others.length || rounds.length
       ? (x, z) =>
+          rounds.some((o) => Math.hypot(x - o.n.x, z - o.n.z) < o.R - 0.2) ||
           others.some((o) => {
             const dx = x - o.n.x
             const dz = z - o.n.z
@@ -630,7 +646,7 @@ export function buildLayout(doc) {
     const y = nodeY(n)
     const g = Math.max(WATER_Y, heightAt(doc.terrain, n.x, n.z))
     const list = atNode[k]
-    const Rr = Math.max(...list.map((o) => o.hw))
+    let Rr = Math.max(...list.map((o) => o.hw))
     const covered = (x, z, pad) =>
       list.some((o) => {
         const dx = x - n.x
@@ -644,7 +660,13 @@ export function buildLayout(doc) {
     if (up) {
       // Esquina solo de vías: piso de adoquín como las curvas del tranvía (no asfalto)
       const railOnly = list.every((o) => deriveEdgesCache.get(o.key)?.rail || deriveEdgesCache.get(o.key)?.lane === 'tranvia')
-      L.discs.push({ x: n.x, y: y - 0.12, z: n.z, r: Rr + 0.1, pave: railOnly, top: 1.1 })
+      const RC = railCornerR(k)
+      if (RC) Rr = RC
+      // Cuerpo de hormigón (el adoquín solo arriba, finito: de costado se veía una torta de adoquines)
+      L.cyls.push({ x: n.x, y: y - 1.2, z: n.z, r: Rr + 0.1, h: RC ? 1.17 : 1.04, color: CONCRETE_W })
+      // Esquina de vías: pasto como el resto de la vía (los rieles de las curvas van encima)
+      if (RC) L.cyls.push({ x: n.x, y: y - 0.03, z: n.z, r: Rr, h: 0.02, color: '#6f8f4a' })
+      else L.discs.push({ x: n.x, y: y - 0.1, z: n.z, r: Rr + 0.05, pave: railOnly, top: 0.08 })
       // Pilar debajo de la esquina
       L.boxes.push({ x: n.x, y: g, z: n.z, w: Math.min(Rr * 1.2, 9), d: Math.min(Rr * 1.2, 9), h: y - 1.2 - g, ry: 0, color: '#b7b3aa', keep: true })
     } else L.cuts.push({ x: n.x, z: n.z, w: Rr * 2 + 1.6, d: Rr * 2 + 1.6, ry: 0 })
@@ -1232,7 +1254,7 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
       } else if (leveled && my > g + 0.3 && my < g + 6.5) {
         // Rampa baja: terraplén lleno con muros de contención (si no, se veía por debajo y quedaban barandas en el aire)
         if (my > g + 2.2) up = true
-        push({ x: mx, y: g - 0.9, z: mz, w: hw * 2 + 0.2, d: sl + 0.05, h: Math.max(0.2, my - g + 0.3), ry, color: CONCRETE_W, keep: true })
+        push({ x: mx, y: g - 0.9, z: mz, w: hw * 2 + 0.2, d: sl + 0.05, h: Math.max(0.2, my - g + 0.75), ry, color: CONCRETE_W, keep: true })
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.15) * sd
           const oz = -tx * (hw + 0.15) * sd

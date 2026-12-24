@@ -769,6 +769,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
   // Punto del mouse sobre el piso (manzana, calle o terreno)
+  // Lo que se tocó de verdad: si es algo elevado (tablero, esquina en el aire), ese punto y no el pasto de abajo
+  const hitPoint = (e) => {
+    if (e.point && e.point.y > Math.max(0, heightAt(docRef.current.terrain, e.point.x, e.point.z)) + 1.5) return { x: e.point.x, y: e.point.y, z: e.point.z }
+    return groundPoint(e)
+  }
   const groundPoint = (e) => {
     const u = e.object.userData
     if (u.blockId || u.road) return { x: e.point.x, y: e.point.y, z: e.point.z }
@@ -1266,7 +1271,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         commit(r.doc)
       }
     } else if (tool === 'unir') {
-      const p = groundPoint(e)
+      const p = hitPoint(e)
       if (!p) return
       if (!joinFrom) {
         const id = nodeNear(docRef.current, p.x, p.z, 15)
@@ -1395,7 +1400,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       setJoinHover(p ? { x: n ? n.x : p.x, y: n ? n.y + (n.lv || 0) : p.y, z: n ? n.z : p.z, R: options.roundR?.[variant || 'calle'] || (ROUNDABOUT[variant] || ROUNDABOUT.calle).R } : null)
     }
     if (tool === 'unir') {
-      const p = groundPoint(e)
+      const p = hitPoint(e)
       const id = p && nodeNear(docRef.current, p.x, p.z, joinFrom ? 10 : 15, joinFrom?.id)
       setJoinHover(id ? { id, ...docRef.current.nodes[id] } : p ? { x: p.x, y: p.y, z: p.z, free: true } : null)
     }
