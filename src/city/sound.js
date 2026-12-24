@@ -145,3 +145,99 @@ export function tramBell(times = 2) {
     }
   }
 }
+
+// Tranvía: zumbido del compresor siempre, silbido del motor eléctrico que sube con la velocidad,
+// rodar de las ruedas (ruido grave) y el "taca-taca" de las juntas de los rieles cada 15 m. set(v m/s, acelerando) cada cuadro.
+export function makeTramSound() {
+  let n = null
+  let nextClack = 0
+  let side = 0
+  const clack = (a, t, v) => {
+    // Golpe seco grave en la junta (las dos ruedas del bogie, una atrás de la otra)
+    for (const dt of [0, 2.2 / Math.max(v, 1)]) {
+      const o = a.createOscillator()
+      const g = a.createGain()
+      o.type = 'triangle'
+      o.frequency.setValueAtTime(150, t + dt)
+      o.frequency.exponentialRampToValueAtTime(60, t + dt + 0.08)
+      g.gain.setValueAtTime(0.0001, t + dt)
+      g.gain.exponentialRampToValueAtTime(Math.min(0.35, 0.08 + v * 0.02), t + dt + 0.005)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.12)
+      o.connect(g).connect(n.out)
+      o.start(t + dt)
+      o.stop(t + dt + 0.15)
+    }
+  }
+  return {
+    set(v, gas, vol = 1) {
+      const a = ctx
+      if (!a || a.state !== 'running') return
+      if (!n) {
+        const out = a.createGain()
+        out.gain.value = 1
+        out.connect(a.destination)
+        // Compresor / ventilación: zumbido grave constante
+        const hum = a.createOscillator()
+        hum.type = 'sawtooth'
+        hum.frequency.value = 98
+        const humF = a.createBiquadFilter()
+        humF.type = 'lowpass'
+        humF.frequency.value = 260
+        const humG = a.createGain()
+        humG.gain.value = 0.025
+        hum.connect(humF).connect(humG).connect(out)
+        // Motor eléctrico: silbido que sube con la velocidad
+        const whine = a.createOscillator()
+        whine.type = 'sine'
+        const whine2 = a.createOscillator()
+        whine2.type = 'triangle'
+        const wG = a.createGain()
+        wG.gain.value = 0
+        whine.connect(wG)
+        whine2.connect(wG)
+        wG.connect(out)
+        // Rodar: ruido filtrado grave
+        const buf = a.createBuffer(1, a.sampleRate * 2, a.sampleRate)
+        const d = buf.getChannelData(0)
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+        const noise = a.createBufferSource()
+        noise.buffer = buf
+        noise.loop = true
+        const nF = a.createBiquadFilter()
+        nF.type = 'lowpass'
+        nF.frequency.value = 400
+        const nG = a.createGain()
+        nG.gain.value = 0
+        noise.connect(nF).connect(nG).connect(out)
+        hum.start()
+        whine.start()
+        whine2.start()
+        noise.start()
+        n = { out, hum, whine, whine2, wG, noise, nF, nG }
+      }
+      const t = a.currentTime
+      n.out.gain.setTargetAtTime(vol, t, 0.1)
+      n.whine.frequency.setTargetAtTime(180 + v * 55, t, 0.1)
+      n.whine2.frequency.setTargetAtTime(90 + v * 27, t, 0.1)
+      n.wG.gain.setTargetAtTime(v > 0.2 ? (gas ? 0.05 : 0.02) * Math.min(1, v / 4) : 0, t, 0.15)
+      n.nG.gain.setTargetAtTime(Math.min(0.12, v * 0.009), t, 0.15)
+      n.nF.frequency.setTargetAtTime(250 + v * 25, t, 0.15)
+      if (v > 1 && vol > 0) {
+        if (!nextClack || nextClack < t - 1) nextClack = t + 15 / v
+        if (t >= nextClack) {
+          clack(a, t, v)
+          side ^= 1
+          // Juntas cada 15 m: pasa el bogie de adelante y, 9,4 m después, el del módulo siguiente
+          nextClack = t + (side ? 9.4 : 5.6) / v
+        }
+      } else nextClack = 0
+    },
+    stop() {
+      if (!n) return
+      const m = n
+      n = null
+      m.out.gain.setTargetAtTime(0, ctx.currentTime, 0.05)
+      setTimeout(() => [m.hum, m.whine, m.whine2, m.noise].forEach((o) => o.stop()), 300)
+    },
+  }
+}

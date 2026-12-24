@@ -100,6 +100,21 @@ function hitsGrid(g, x, y, z, yaw) {
       if (Math.hypot(lx - qx, lz - qz) < 0.95) return true
     }
   }
+  // Tranvías (cada módulo: 2,5 × 9,4 m)
+  for (const m of live.tramSecs || []) {
+    const dx = m.x - x
+    const dz = m.z - z
+    if (dx * dx + dz * dz > 100) continue
+    const c = Math.cos(m.ry)
+    const sn = Math.sin(m.ry)
+    for (const k of [-1.5, 0, 1.5]) {
+      const lx = (x + fx * k - m.x) * c - (z + fz * k - m.z) * sn
+      const lz = (x + fx * k - m.x) * sn + (z + fz * k - m.z) * c
+      const qx = Math.max(-1.25, Math.min(1.25, lx))
+      const qz = Math.max(-4.7, Math.min(4.7, lz))
+      if (Math.hypot(lx - qx, lz - qz) < 0.95) return true
+    }
+  }
   // Autos que circulan
   for (const m of live.cars) {
     const dx = m.x - x

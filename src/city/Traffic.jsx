@@ -302,6 +302,28 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
                 const lat = Math.abs(ox * fz - oz * fx)
                 if (along > 0 && along < look && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
               }
+          // Tranvía (o por donde está por pasar): siempre se lo espera, nunca se lo atraviesa.
+          let inTram = false
+          for (const m of live.tramSecs || []) {
+            const dx = s.x - m.x
+            const dz = s.z - m.z
+            if (dx * dx + dz * dz > 64) continue
+            const c = Math.cos(m.ry)
+            const sn = Math.sin(m.ry)
+            if (Math.abs(dx * c - dz * sn) < 2.2 && Math.abs(dx * sn + dz * c) < 5.5) inTram = true
+          }
+          const lookT = look + 12
+          // Encimado (apareció ahí o se le metió): se queda quieto y el tranvía pasa
+          if (inTram) want = 0
+          else
+            for (const q of live.tramPts || []) {
+              const ox = q.x - s.x
+              const oz = q.z - s.z
+              if (Math.abs(ox) > lookT || Math.abs(oz) > lookT) continue
+              const along = ox * fx + oz * fz
+              const lat = Math.abs(ox * fz - oz * fx)
+              if (along > 0 && along < lookT && lat < 2.6) want = Math.min(want, Math.max(0, along - myL - 3.5) * 0.7)
+            }
           if (block < Infinity) {
             s.blockT = (s.blockT || 0) + k
             // Si quedan trabados más de 5 s (cara a cara), el de menor número pasa

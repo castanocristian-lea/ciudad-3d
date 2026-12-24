@@ -7,12 +7,12 @@ import { cityUniforms, materials, waterUniforms } from './materials'
 // Momentos del día: el cielo, el sol y las luces pasan suave de uno a otro
 const C = (h) => new THREE.Color(h)
 const PRESETS = {
-  dia: { top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#ffeccc'), sunI: 4.3, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.5, env: 0.5, night: 0, lamps: 0 },
+  dia: { top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#ffeccc'), sunI: 4.3, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.58, env: 0.5, night: 0, lamps: 0 },
   atardecer: { top: C('#2c3f78'), mid: C('#d98c6a'), hor: C('#ffc67a'), sun: C('#ffb873'), sunI: 4.2, dir: new THREE.Vector3(0.85, 0.32, 0.5), hemi: 0.62, env: 0.5, night: 0.22, lamps: 0.5 },
   noche: { top: C('#03060f'), mid: C('#0b1430'), hor: C('#25304f'), sun: C('#9fb4ff'), sunI: 0.35, dir: new THREE.Vector3(-0.4, 0.75, 0.3), hemi: 0.16, env: 0.06, night: 1, lamps: 1 },
 }
 const cur = {
-  top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#ffeccc'), sunI: 4.3, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.5, env: 0.5, night: 0, lamps: 0,
+  top: C('#3f7fd0'), mid: C('#9cc9ef'), hor: C('#f3e6cf'), sun: C('#ffeccc'), sunI: 4.3, dir: new THREE.Vector3(0.62, 0.55, 0.42), hemi: 0.58, env: 0.5, night: 0, lamps: 0,
 }
 const _r = new THREE.Vector3()
 const _u = new THREE.Vector3()

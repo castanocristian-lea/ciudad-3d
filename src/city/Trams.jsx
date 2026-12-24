@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { live } from './Traffic'
-import { tramBell } from './sound'
+import { makeTramSound, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
@@ -279,7 +279,7 @@ export function Trams({ tramNet, stops = [] }) {
           const l2 = ex * ex + ez * ez || 1
           const u = Math.max(0, Math.min(1, ((s.x - A.x) * ex + (s.z - A.z) * ez) / l2))
           const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
-          if (dd < 16 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
+          if (dd < 22 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
         }
         if (best) t.stops.push(best.d)
       }
@@ -320,33 +320,44 @@ export function Trams({ tramNet, stops = [] }) {
       const fx = Math.sin(h.ry)
       const fz = Math.cos(h.ry)
       let gap = Infinity
-      const look = (x, z, extra) => {
+      const look = (x, z, extra, wide) => {
         const dx = x - h.x
         const dz = z - h.z
         const ahead = dx * fx + dz * fz
-        if (ahead <= 0 || ahead > 60) return
-        if (Math.abs(dx * fz - dz * fx) < 1.8) gap = Math.min(gap, ahead - extra)
+        // Autos: también los que se cruzan justo delante o al lado de la trompa
+        if (ahead <= (wide ? -0.5 : 0) || ahead > 60) return
+        if (Math.abs(dx * fz - dz * fx) < (wide ? 2.4 : 1.8)) gap = Math.min(gap, Math.max(0, ahead) - extra)
       }
       for (const o2 of trams) if (o2 !== tr && o2.secs) for (const s of o2.secs) look(s.x, s.z, SEC / 2)
-      for (const c of live.cars) look(c.x, c.z, 2.5)
-      if (live.player) look(live.player.x, live.player.z, 2.5)
-      // Parada: frena y espera unos segundos
+      for (const c of live.cars) look(c.x, c.z, 2.5, true)
+      if (live.player) look(live.player.x, live.player.z, 2.5, true)
+      // Parada: frena con el tranvía centrado en la parada (la cabeza medio tranvía más allá) y espera unos segundos
       let toStop = Infinity
-      for (const sd of onLink ? [] : t.stops || []) {
-        const dd = (sd - tr.d) * tr.dir
-        if (dd > -1 && dd < 40 && !(tr.lastStop === tr.ti * 10000 + Math.round(sd))) toStop = Math.min(toStop, Math.max(0, dd))
-      }
+      let stopKey = null
+      if (!onLink)
+        for (const sd of t.stops || []) {
+          const key = `${tr.ti}|${Math.round(sd)}|${tr.dir}`
+          if (tr.lastStop === key) continue
+          const aim = Math.max(t.cuts[0], Math.min(t.total - t.cuts[1], sd + (tr.dir * LEN) / 2))
+          const dd = (aim - tr.d) * tr.dir
+          if (dd > -2 && dd < 60 && dd < toStop) {
+            toStop = dd
+            stopKey = key
+          }
+        }
       if (tr.pause > 0) {
         tr.pause -= k
         tr.v = 0
       } else {
-        const room = Math.min(gap - 4, toStop + 0.5)
-        const vSafe = Math.sqrt(Math.max(0, 2 * DEC * Math.max(0, room)))
-        const target = Math.min(tr.vmax, vSafe)
+        const room = Math.min(gap - 4, toStop)
+        // Frena justo para llegar (y se arrima despacio los últimos metros, sin quedarse a mitad de camino)
+        let target = Math.min(tr.vmax, Math.sqrt(2 * DEC * Math.max(0, room)))
+        if (toStop < Infinity && toStop > 1 && gap - 4 > toStop) target = Math.max(target, 1.2)
         tr.v = target > tr.v ? Math.min(target, tr.v + ACC * k) : Math.max(target, tr.v - DEC * 2.5 * k)
-        if (toStop < 0.8 && tr.v < 0.3) {
-          tr.pause = 6 + rnd() * 6
-          tr.lastStop = tr.ti * 10000 + Math.round((t.stops || []).find((sd) => Math.abs(sd - tr.d) < 2) ?? -1)
+        if (toStop < 1) {
+          tr.v = 0
+          tr.pause = 10 + rnd() * 8
+          tr.lastStop = stopKey
         }
       }
       if (tr.v > 0) {
@@ -363,6 +374,26 @@ export function Trams({ tramNet, stops = [] }) {
     if (tramLive.driven) pushTrail(tramLive.driven, headOf(tramLive.driven, net))
     // Dibujo
     for (const tr of trams) tr.secs = sections(tr)
+    // Para el tránsito: cada módulo (choques) y puntos por donde está por pasar (los autos y motos lo esperan)
+    const secs = []
+    const pts = []
+    for (const tr of trams) {
+      for (const sc of tr.secs) {
+        secs.push(sc)
+        const fx = Math.sin(sc.ry)
+        const fz = Math.cos(sc.ry)
+        for (const o of [-SEC / 2 - 0.2, -SEC / 4, 0, SEC / 4, SEC / 2 + 0.2]) pts.push({ x: sc.x + fx * o, z: sc.z + fz * o })
+      }
+      const v = Math.abs(tr.v)
+      if (v > 0.3 || (tr.pause > 0 && tr.pause < 2)) {
+        const h = tr.secs[0]
+        const fx = Math.sin(h.ry)
+        const fz = Math.cos(h.ry)
+        for (let a = SEC / 2 + 3; a < SEC / 2 + 6 + v * 2.2; a += 3) pts.push({ x: h.x + fx * a, z: h.z + fz * a })
+      }
+    }
+    live.tramSecs = secs
+    live.tramPts = pts
     for (const { key, p, per } of parts) {
       const m = refs.current[key]
       if (!m) continue
@@ -413,12 +444,16 @@ export function TramDrive({ tram, onExit }) {
   const keys = useRef(new Set())
   const view = useRef('adentro')
   const cam = useRef(null)
+  const sound = useMemo(() => makeTramSound(), [tram])
+  useEffect(() => () => sound.stop(), [sound])
 
   useEffect(() => {
     if (!tram || !controls) return
     tramLive.driven = tram
     tramLive.ctl = { pref: 0, v: tram.v, stop: '' }
     tram.pause = 0
+    // Al subir: la campana de siempre
+    tramBell(1)
     const saved = { fov: camera.fov, near: camera.near, far: camera.far }
     controls.enabled = false
     camera.fov = 70
@@ -495,6 +530,15 @@ export function TramDrive({ tram, onExit }) {
       }
     }
     tramLive.ctl.v = tram.v
+    sound.set(tram.v, gas, document.hidden ? 0 : 1)
+    // Próxima parada adelante (para frenar a tiempo)
+    let nx = null
+    if (tram.li === undefined || tram.li === null)
+      for (const sd of net.T[tram.ti].stops || []) {
+        const dd = (sd - tram.d) * tram.dir
+        if (dd > -LEN / 2 && dd < 150 && (nx === null || dd < nx)) nx = dd
+      }
+    tramLive.ctl.next = nx === null ? null : Math.max(0, Math.round(nx))
     const h = headOf(tram, net)
     live.player = { x: h.x, z: h.z }
     // Cámara: en la cabina (adelante) o atrás y arriba
@@ -545,6 +589,7 @@ export function TramHud({ onExit }) {
       <div className="text-xs leading-5 text-white/80">
         <div>Próximo desvío: <b>{pref}</b> (←/→)</div>
         <div className="text-white/55">↑ acelera · ↓ frena · Shift emergencia · Espacio campana · R cambia de cabina · C cámara</div>
+        {c.next !== null && c.next !== undefined && <div className="text-sky-300">🚏 {c.next < 8 ? 'Parada: ¡acá!' : `Parada en ${c.next} m`}</div>}
         {c.stop && <div className="text-amber-300">{c.stop}</div>}
       </div>
       <button onClick={() => tramBell(2)} title="Campana (Espacio)" className="rounded-full bg-white/15 px-2.5 py-1 text-lg hover:bg-white/25">🔔</button>

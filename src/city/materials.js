@@ -191,7 +191,7 @@ const GRASS_GLSL = (mask) => `{
   vec3 gc = mix(vec3(0.062, 0.13, 0.028), vec3(0.11, 0.19, 0.045), m1);
   gc = mix(gc, vec3(0.2, 0.19, 0.08), smoothstep(0.58, 0.85, m2) * 0.55);
   gc = mix(gc, vec3(0.045, 0.095, 0.024), smoothstep(0.62, 0.9, 1.0 - m2) * 0.45);
-  gc *= 0.86 + m3 * 0.28;
+  gc *= (0.86 + m3 * 0.28) * 1.3;
   float bl = gNoise(gq * 3.2) * 0.5 + gNoise(gq * 8.5 + 2.0) * 0.5;
   gc *= mix(1.0, 0.78 + bl * 0.44, GF(8.5));
   float gk = clamp(dot(diffuseColor.rgb, vec3(0.3333)) / 0.18, 0.6, 1.35);
