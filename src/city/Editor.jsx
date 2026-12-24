@@ -21,6 +21,7 @@ import {
   deletePlace,
   deleteStreet,
   deriveEdges,
+  nodeY,
   edgeMidpoint,
   heightAt,
   moveNode,
@@ -968,9 +969,75 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     return out
   }
 
+  // Semáforo cerca de un cruce: arma la esquina entera (uno por cada calle que llega, a la derecha de
+  // quien llega, y peatonales a los dos lados de cada senda). null si no hay cruce cerca.
+  const cornerSet = (pose) => {
+    const d = docRef.current
+    if (variant === 'peatonal') return null
+    const HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10, peatonal: 3 }
+    const at = {}
+    for (const e of deriveEdges(d).values()) {
+      if (e.rail || e.kind === 'peatonal' || e.bridge) continue
+      for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+    }
+    let node = null
+    let bd = Infinity
+    for (const [n, list] of Object.entries(at)) {
+      if (list.length < 3) continue
+      const N = d.nodes[n]
+      const big = Math.max(...list.map((e) => e.hw || HW[e.kind] || d.road / 2))
+      const dd = Math.hypot(N.x - pose.x, N.z - pose.z)
+      if (dd < big + 14 && dd < bd) (bd = dd), (node = n)
+    }
+    if (!node) return null
+    const N = d.nodes[node]
+    const list = at[node]
+    const hwOf = (e) => e.hw || HW[e.kind] || d.road / 2
+    const big = Math.max(...list.map(hwOf))
+    const yAt = (x, z) => (N.lv ? nodeY(N) : Math.max(0, heightAt(d.terrain, x, z)))
+    const out = []
+    const put = (x, z, ry, v, faceRel) => out.push({ x, z, y: yAt(x, z), ry, variant: v, ...placeSize('semaforo', v), ...(faceRel != null ? { faceRel } : {}) })
+    for (const e of list) {
+      const P = sampleEdge(d, e.a, e.b)
+      const Q = e.a === node ? P : [...P].reverse()
+      const l = Math.hypot(Q[1].x - Q[0].x, Q[1].z - Q[0].z) || 1
+      const ux = (Q[1].x - Q[0].x) / l
+      const uz = (Q[1].z - Q[0].z) / l
+      // Derecha de quien llega al cruce por esta calle
+      const rx = uz
+      const rz = -ux
+      const hw = hwOf(e)
+      const total = P.reduce((s, p, i) => (i ? s + Math.hypot(p.x - P[i - 1].x, p.z - P[i - 1].z) : 0), 0)
+      const inOk = !e.oneway || (e.oneway === 1 ? e.b === node : e.a === node)
+      if (inOk) {
+        const x = N.x + ux * (big + 0.8) + rx * (hw + 1.2)
+        const z = N.z + uz * (big + 0.8) + rz * (hw + 1.2)
+        const ry = Math.atan2(-rx, -rz)
+        put(x, z, ry, variant || 'brazo', Math.atan2(ux, uz) - ry)
+      }
+      // Peatonales en las dos puntas de la senda (si la cuadra es larga como para que haya senda)
+      if (total >= big * 2 + 8)
+        for (const s of [1, -1]) {
+          const x = N.x + ux * (big + 2.6) + rx * s * (hw + 1.2)
+          const z = N.z + uz * (big + 2.6) + rz * s * (hw + 1.2)
+          put(x, z, Math.atan2(-rx * s, -rz * s), 'peatonal')
+        }
+    }
+    return { node, poses: out, r: big + 14 }
+  }
+
   const placeMany = (poses) => {
     checkpoint()
     let d = docRef.current
+    if (toolDef.place === 'semaforo' && poses.length === 1) {
+      const set = cornerSet(poses[0])
+      if (set) {
+        // Los semáforos que ya había en esa esquina se reemplazan por el juego completo
+        const N = d.nodes[set.node]
+        for (const [id, q] of Object.entries(d.places || {})) if (q.type === 'semaforo' && Math.hypot(q.x - N.x, q.z - N.z) < set.r) d = deletePlace(d, id)
+        poses = set.poses
+      }
+    }
     let newId = null
     const ids = []
     for (const pose of poses) {
