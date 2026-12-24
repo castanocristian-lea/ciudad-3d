@@ -208,6 +208,35 @@ export function repairTramNet(doc) {
     delete s2.rail
     d = { ...d, streets: { ...d.streets, [k]: s2 }, lanes: { ...(d.lanes || {}), [k]: d.lanes?.[k] || (st.rail === 'tren' ? 'tren' : 'tranvia') } }
   }
+  // e) tramitos de vía muy cortos (< 14 m) entre dos esquinas: las curvas no entran y la vía quedaba cortada con
+  //    paragolpes en las dos puntas → las dos esquinas se juntan en una
+  {
+    const ring = new Set(Object.values(d.roundabouts || {}).flatMap((r) => r.ring || []))
+    for (let pass = 0; pass < 60; pass++) {
+      const inBlock = new Set(Object.values(d.blocks || {}).flatMap((b) => b.n))
+      const E = [...deriveEdges(d).values()]
+      const deg = {}
+      for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+      let hit = null
+      for (const e of E) {
+        const isTr = e.rail || d.lanes?.[e.key] === 'tranvia' || d.lanes?.[e.key] === 'tren'
+        if (!isTr || e.bridge || d.curves?.[e.key]) continue
+        const A = N()[e.a]
+        const B = N()[e.b]
+        if (!A || !B || (A.lv || 0) !== (B.lv || 0) || d.streets?.[e.key]?.lv) continue
+        if (ring.has(e.a) || ring.has(e.b) || String(e.a).startsWith('dep') || String(e.b).startsWith('dep')) continue
+        const l = Math.hypot(A.x - B.x, A.z - B.z)
+        if (l >= 14) continue
+        if (inBlock.has(e.a) && inBlock.has(e.b)) continue
+        // queda la que está en una manzana o la de más calles
+        const keepA = inBlock.has(e.a) || (!inBlock.has(e.b) && deg[e.a] >= deg[e.b])
+        hit = keepA ? [e.b, e.a] : [e.a, e.b]
+        break
+      }
+      if (!hit) break
+      d = mergeNodes(d, hit[0], hit[1])
+    }
+  }
   for (const kind of ['tranvia', 'tren']) {
     for (let pass = 0; pass < 40; pass++) {
       const E = [...deriveEdges(d).values()]
