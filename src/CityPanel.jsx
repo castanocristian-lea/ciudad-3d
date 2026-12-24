@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
+import BackupBar from './BackupBar'
 
 const btn = 'rounded-lg bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25 disabled:opacity-40'
 const input =
   'w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400'
 
-export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames, onReset }) {
+export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames, onReset, doc, onImport }) {
   const [confirmReset, setConfirmReset] = useState(false)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -109,6 +110,7 @@ export default function CityPanel({ cities, current, night, time, onCreate, onOp
           )}
         </div>
       )}
+      {!creating && !renaming && onImport && <BackupBar doc={doc} name={current?.name} onImport={onImport} />}
       {/* En un portal: el panel tiene blur y dentro de él "fixed" quedaría encerrado */}
       {confirmReset &&
         createPortal(

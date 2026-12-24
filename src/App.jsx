@@ -484,6 +484,15 @@ export default function App() {
             onToggleNight={() => setTime((t) => (t === 'dia' ? 'atardecer' : t === 'atardecer' ? 'noche' : 'dia'))}
             onCollapse={() => setMenuOpen(false)}
             showNames={showNames}
+            doc={doc}
+            onImport={
+              doc
+                ? (d) => {
+                    checkpoint()
+                    setDoc(upgradeDoc(d))
+                  }
+                : null
+            }
             onReset={
               doc
                 ? () => {
