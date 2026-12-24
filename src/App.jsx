@@ -1,4 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+// Al recargar, la cámara vuelve al último lugar donde estabas en esa ciudad (localStorage)
+function CameraMemory({ id, paused }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls)
+  const loaded = useRef(null)
+  useEffect(() => {
+    if (!controls || loaded.current === id) return
+    loaded.current = id
+    try {
+      const v = JSON.parse(localStorage.getItem('ciudad3d.camara.' + id) || 'null')
+      if (v?.p?.length === 3 && v?.t?.length === 3 && v.p.every(Number.isFinite) && v.t.every(Number.isFinite)) {
+        camera.position.set(...v.p)
+        controls.target.set(...v.t)
+        controls.update()
+      }
+    } catch {
+      // nada guardado
+    }
+  }, [id, camera, controls])
+  useEffect(() => {
+    if (!controls || paused) return
+    let last = ''
+    const save = () => {
+      if (loaded.current !== id) return
+      const r = (n) => Math.round(n * 10) / 10
+      const v = JSON.stringify({ p: camera.position.toArray().map(r), t: controls.target.toArray().map(r) })
+      if (v !== last) localStorage.setItem('ciudad3d.camara.' + id, (last = v))
+    }
+    const t = setInterval(save, 1500)
+    window.addEventListener('pagehide', save)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [id, camera, controls, paused])
+  return null
+}
 import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -358,6 +396,7 @@ export default function App() {
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
           </Editor>
         )}
+        <CameraMemory id={currentId} paused={walking || !!driving} />
         <OrbitControls
           makeDefault
           enableDamping

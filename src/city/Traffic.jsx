@@ -470,14 +470,20 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         groups[kind].length ? (
           <group key={`${kind}-${groups[kind].length}`}>
             <instancedMesh
-              ref={(m) => m && ((refs.current[kind] ||= {}).body = m)}
+              ref={(m) => {
+                if (m) (refs.current[kind] ||= {}).body = m
+              }}
               args={[carGeos[kind].body, materials.carBody, groups[kind].length]}
               castShadow
               frustumCulled={false}
               raycast={() => null}
             />
-            <instancedMesh ref={(m) => m && ((refs.current[kind] ||= {}).detail = m)} args={[carGeos[kind].detail, materials.carDetail, groups[kind].length]} frustumCulled={false} raycast={() => null} />
-            {carGeos[kind].glass && <instancedMesh ref={(m) => m && ((refs.current[kind] ||= {}).glass = m)} args={[carGeos[kind].glass, materials.carGlass, groups[kind].length]} frustumCulled={false} raycast={() => null} />}
+            <instancedMesh ref={(m) => {
+              if (m) (refs.current[kind] ||= {}).detail = m
+            }} args={[carGeos[kind].detail, materials.carDetail, groups[kind].length]} frustumCulled={false} raycast={() => null} />
+            {carGeos[kind].glass && <instancedMesh ref={(m) => {
+              if (m) (refs.current[kind] ||= {}).glass = m
+            }} args={[carGeos[kind].glass, materials.carGlass, groups[kind].length]} frustumCulled={false} raycast={() => null} />}
           </group>
         ) : null,
       )}

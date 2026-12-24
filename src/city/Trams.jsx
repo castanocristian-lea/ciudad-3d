@@ -506,7 +506,9 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
       {parts.map(({ key, p, per }) => (
         <instancedMesh
           key={key}
-          ref={(m) => (refs.current[key] = m)}
+          ref={(m) => {
+            refs.current[key] = m
+          }}
           args={[box, M[p[0]], n * (per === 'all' ? NSEC : 1)]}
           castShadow={per === 'all'}
           frustumCulled={false}

@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)
-GH_PAGES=1 node_modules/.bin/vite build --outDir "$D" --emptyOutDir --logLevel error
+node scripts/patch-r3f.mjs >/dev/null && GH_PAGES=1 node_modules/.bin/vite build --outDir "$D" --emptyOutDir --logLevel error
 touch "$D/.nojekyll"
 cd "$D"
 git init -q -b gh-pages
