@@ -4463,7 +4463,7 @@ const ROADWORKS = {
       // Señal europea: chapa con su forma (octógono, triángulo, círculo…) delante del poste, nunca atravesada
       const ry = p.ry + Math.PI / 2
       const v = SIGNS[p.variant] ? p.variant : 'pare'
-      ;(L.trafficSigns ||= []).push({ x: p.x, z: p.z, kind: v, limit: v === 'velocidad' ? (parseInt(p.name, 10) || 40) / 3.6 : 0 })
+      ;(L.trafficSigns ||= []).push({ x: p.x, z: p.z, fy: ry, kind: v, limit: v === 'velocidad' ? (parseInt(p.name, 10) || 40) / 3.6 : 0 })
       const sz = v === 'unico' ? [1.0, 0.45] : v === 'ceda' || v === 'escuela' ? [0.9, 0.8] : [0.75, 0.75]
       const top = y + 2.1 + sz[1]
       L.signs.push({ ...T.W(0.07, 0), y: y + 2.1 + sz[1] / 2, ry, w: sz[0], h: sz[1], euro: v, text: p.name && v === 'velocidad' ? p.name : v === 'velocidad' ? '40' : '' })

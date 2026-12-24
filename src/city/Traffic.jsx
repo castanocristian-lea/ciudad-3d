@@ -168,8 +168,11 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const t = Math.max(0, Math.min(1, ((sg.x - A.x) * ex + (sg.z - A.z) * ez) / (l * l)))
           const dx = sg.x - A.x - ex * t
           const dz = sg.z - A.z - ez * t
-          const dd = Math.hypot(dx, dz)
-          if (dd < x.r.half + 8 && (!best || dd < best.dd)) best = { dd, i, d: x.acc[a - 1] + l * t }
+          let dd = Math.hypot(dx, dz)
+          if (dd >= x.r.half + 8) continue
+          // En una esquina la señal es de la calle a la que mira la chapa (paralela a la calle), no de la que cruza
+          if (sg.fy != null && Math.abs(Math.sin(sg.fy) * ex + Math.cos(sg.fy) * ez) / l < 0.5) dd += 9
+          if (!best || dd < best.dd) best = { dd, i, d: x.acc[a - 1] + l * t }
           if (best && best.i === i && best.dd === dd) {
             // Derecha del sentido a→b (con +x a la izquierda mirando hacia +z): (-tz, tx)
             const rx = -ez / l
