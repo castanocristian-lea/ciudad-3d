@@ -38,6 +38,8 @@ import {
   lineSlice,
   placeLinePts,
   splitLine,
+  joinAt,
+  nodeNear,
 } from './model'
 import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, lotSize, placeSize } from './constants'
 
@@ -291,6 +293,25 @@ const applyPatches = (doc, patches) => {
   return { ...doc, places }
 }
 
+// Unir: anillo en la punta elegida, otro bajo el mouse y la línea entre los dos
+function JoinMarks({ from, hover }) {
+  const ring = (p, color, r) => (
+    <mesh position={[p.x, (p.y || 0) + (p.lv || 0) + 0.6, p.z]} rotation-x={-Math.PI / 2} raycast={() => null} renderOrder={6}>
+      <ringGeometry args={[r * 0.75, r, 32]} />
+      <meshBasicMaterial color={color} transparent opacity={0.9} depthTest={false} />
+    </mesh>
+  )
+  return (
+    <>
+      {from && ring(from, '#facc15', 4)}
+      {hover && !hover.free && ring(hover, from ? '#22c55e' : '#facc15', 3)}
+      {from && hover && (
+        <Line points={[[from.x, (from.y || 0) + 0.7, from.z], [hover.x, (hover.y || 0) + 0.7, hover.z]]} color="#facc15" lineWidth={3} dashed dashSize={2} gapSize={1.2} depthTest={false} />
+      )}
+    </>
+  )
+}
+
 export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, onPerson, extend, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
@@ -311,6 +332,19 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [sel, setSel] = useState([])
   // Medir: puntos del recorrido y punto bajo el mouse
   const [meas, setMeas] = useState([])
+  // Unir: primera punta elegida (y la esquina bajo el mouse)
+  const [joinFrom, setJoinFrom] = useState(null)
+  const [joinHover, setJoinHover] = useState(null)
+  useEffect(() => {
+    setJoinFrom(null)
+    setJoinHover(null)
+  }, [tool])
+  useEffect(() => {
+    if (tool !== 'unir') return
+    const k = (e) => e.key === 'Escape' && setJoinFrom(null)
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [tool])
   const [measHover, setMeasHover] = useState(null)
   const selRef = useRef(sel)
   selRef.current = sel
@@ -1054,6 +1088,20 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const pose = turned({ y: p.y, ...placePose(p, u.blockId ?? blockAt(p), placeSize(toolDef.place, variant)) })
       // Se pone al soltar: arrastrando arma una fila de varios iguales, alineados y separados por su tamaño
       drag.current = { type: 'row', start: p, pose0: pose, poses: [pose], finish: placeMany }
+    } else if (tool === 'unir') {
+      const p = groundPoint(e)
+      if (!p) return
+      if (!joinFrom) {
+        const id = nodeNear(docRef.current, p.x, p.z, 15)
+        if (id) setJoinFrom({ id, ...docRef.current.nodes[id] })
+      } else {
+        const r = joinAt(docRef.current, joinFrom, p)
+        if (r.ok) {
+          checkpoint()
+          commit(r.doc)
+        }
+        setJoinFrom(null)
+      }
     } else if (tool === 'medir') {
       const p = groundPoint(e)
       if (p) setMeas((m) => [...m, { x: p.x, y: p.y, z: p.z }])
@@ -1155,6 +1203,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     if (tool === 'medir') {
       const p = groundPoint(e)
       if (p) setMeasHover({ x: p.x, y: p.y, z: p.z })
+    }
+    if (tool === 'unir') {
+      const p = groundPoint(e)
+      const id = p && nodeNear(docRef.current, p.x, p.z, joinFrom ? 10 : 15, joinFrom?.id)
+      setJoinHover(id ? { id, ...docRef.current.nodes[id] } : p ? { x: p.x, y: p.y, z: p.z, free: true } : null)
     }
     if (tool === 'agua' || tool === 'montana' || tool === 'playa') setCursor(rayTerrain(docRef.current.terrain, e.ray))
     if (placeDef) {
@@ -1418,6 +1471,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       </mesh>
 
       {tool === 'medir' && <Measure pts={meas} hover={measHover} />}
+      {tool === 'unir' && <JoinMarks from={joinFrom} hover={joinHover} />}
       {gridLines && (
         <lineSegments geometry={gridLines} raycast={() => null} renderOrder={5}>
           <lineBasicMaterial color="#ffffff" transparent opacity={0.55} depthWrite={false} />

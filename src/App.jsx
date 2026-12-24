@@ -7,7 +7,7 @@ import Environment from './city/Environment'
 import Editor from './city/Editor'
 import { CityView, MountainTrees, Terrain, Water } from './city/CityView'
 import { buildLayout } from './city/layout'
-import { emptyDoc, setName, streetLines, upgradeDoc } from './city/model'
+import { emptyDoc, setName, streetLines, tidyNetwork, upgradeDoc } from './city/model'
 import { fromSeed } from './city/fromSeed'
 import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
@@ -513,6 +513,14 @@ export default function App() {
         canRedo={history.current.future.length > 0}
         onUndo={undo}
         onRedo={redo}
+        onTidy={() => {
+          const r = tidyNetwork(doc)
+          if (r.doc !== doc) {
+            checkpoint()
+            setDoc(r.doc)
+          }
+          setOptions((o) => ({ ...o, tidyMsg: r.count ? `Listo: ${r.count} ${r.count === 1 ? 'unión' : 'uniones'}.` : 'No había nada para unir.' }))
+        }}
         extra={
           doc && (
             <EditPanel

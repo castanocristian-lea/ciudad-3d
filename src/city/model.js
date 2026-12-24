@@ -51,6 +51,155 @@ export function upgradeDoc(d) {
   return absorbOverlaps({ ...doc, v: 2 })
 }
 
+// ---------- Unir (herramienta de Transporte) ----------
+const nodeDeg = (doc) => {
+  const deg = {}
+  for (const e of deriveEdges(doc).values()) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+  return deg
+}
+const hwKind = (s) => (s?.kind === 'peatonal' ? 3 : KIND_HW[s?.kind] || (s?.rail === 'tren' ? 5.25 : s?.rail === 'tranvia' ? 3.5 : 0))
+
+// Junta la esquina "from" con "to": todo lo que llegaba a from ahora llega a to (sin repetir cuadras)
+export function mergeNodes(doc, from, to) {
+  if (from === to || !doc.nodes[from] || !doc.nodes[to]) return doc
+  const sw = (k) => k.split('|').map((n) => (n === from ? to : n))
+  const re = (obj, fn) => {
+    if (!obj) return obj
+    const out = {}
+    for (const [k, v] of Object.entries(obj)) {
+      const [a, b] = sw(k)
+      if (a === b) continue
+      const k2 = edgeKey(a, b)
+      if (out[k2] && !fn) continue
+      out[k2] = fn ? fn(v, out[k2], a, b) : v
+    }
+    return out
+  }
+  const streets = re(doc.streets, (s, old, a, b) => {
+    const [x1, x2] = edgeKey(a, b).split('|')
+    if (!old) return { ...s, a: x1, b: x2 }
+    return (KIND_RANK[s.kind] || 0) > (KIND_RANK[old.kind] || 0) ? { ...s, a: x1, b: x2 } : old
+  })
+  const blocks = {}
+  for (const [id, b] of Object.entries(doc.blocks)) blocks[id] = b.n.includes(from) ? { ...b, n: b.n.map((n) => (n === from ? to : n)) } : b
+  const nodes = { ...doc.nodes }
+  delete nodes[from]
+  return { ...doc, nodes, blocks, streets, lanes: re(doc.lanes), pave: re(doc.pave), curves: re(doc.curves), streetNames: re(doc.streetNames) }
+}
+
+// Parte una calle suelta recta en el punto (x, z) y devuelve el nodo nuevo
+function splitStreetAt(doc, h) {
+  const old = doc.streets[h.key]
+  if (!old || !h.straight) return null
+  const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets }, lanes: { ...(doc.lanes || {}) }, pave: { ...(doc.pave || {}) }, streetNames: { ...(doc.streetNames || {}) } }
+  const id = `n${next.nextId++}`
+  const A = next.nodes[h.a]
+  const B = next.nodes[h.b]
+  const t = Math.hypot(h.x - A.x, h.z - A.z) / (Math.hypot(B.x - A.x, B.z - A.z) || 1)
+  next.nodes[id] = { x: h.x, y: A.y + (B.y - A.y) * t, z: h.z, ...(A.lv && A.lv === B.lv ? { lv: A.lv } : {}) }
+  delete next.streets[h.key]
+  for (const k2 of [edgeKey(h.a, id), edgeKey(id, h.b)]) {
+    const [x1, x2] = k2.split('|')
+    next.streets[k2] = { ...old, a: x1, b: x2 }
+    for (const m of ['lanes', 'pave', 'streetNames']) if (doc[m]?.[h.key]) next[m][k2] = doc[m][h.key]
+  }
+  for (const m of ['lanes', 'pave', 'streetNames']) delete next[m][h.key]
+  return { doc: next, id }
+}
+
+// Esquina o punta más cercana a (x, z)
+export function nodeNear(doc, x, z, maxD = 15, skip) {
+  const deg = nodeDeg(doc)
+  let best = null
+  for (const [id, n] of Object.entries(doc.nodes)) {
+    if (n.lot || !deg[id] || id === skip) continue
+    const d = Math.hypot(n.x - x, n.z - z)
+    if (d < maxD && (!best || d < best.d)) best = { id, d }
+  }
+  return best?.id || null
+}
+
+// Une la punta que está cerca de p con lo que esté cerca de q (otra esquina, o el medio de una calle/vía)
+export function joinAt(doc, p, q) {
+  const from = nodeNear(doc, p.x, p.z, 15)
+  if (!from) return { doc, ok: false }
+  let to = nodeNear(doc, q.x, q.z, 10, from)
+  let next = doc
+  if (!to) {
+    const others = { ...doc, streets: Object.fromEntries(Object.entries(doc.streets || {}).filter(([k]) => !k.split('|').includes(from))) }
+    const h = nearestOnStreet(others, q.x, q.z, 16)
+    if (h && h.d <= Math.max(6, hwKind(doc.streets[h.key]) + 2)) {
+      const A = doc.nodes[h.a]
+      const B = doc.nodes[h.b]
+      // Muy cerca de una punta de esa calle: va a la esquina
+      if (Math.hypot(h.x - A.x, h.z - A.z) < 6) to = h.a
+      else if (Math.hypot(h.x - B.x, h.z - B.z) < 6) to = h.b
+      else {
+        const r = splitStreetAt(doc, h)
+        if (r) (next = r.doc), (to = r.id)
+      }
+    }
+  }
+  if (!to || to === from) return { doc, ok: false }
+  return { doc: absorbOverlaps(mergeNodes(next, from, to)), ok: true }
+}
+
+// Ordenar todo: cada punta suelta que quedó cerca de otra esquina o de una calle se engancha ahí;
+// esquinas casi encimadas se juntan; calles encimadas se funden
+export function tidyNetwork(doc) {
+  let next = doc
+  let count = 0
+  for (let pass = 0; pass < 400; pass++) {
+    const E = deriveEdges(next)
+    const deg = nodeDeg(next)
+    let did = false
+    for (const [id, n] of Object.entries(next.nodes)) {
+      if (n.lot || !deg[id]) continue
+      const mine = [...E.values()].filter((e) => e.a === id || e.b === id)
+      const nb = new Set(mine.flatMap((e) => [e.a, e.b]))
+      // Esquinas casi encimadas (< 2,5 m) o punta suelta cerca (< 9 m) de otra esquina
+      let best = null
+      for (const [id2, m] of Object.entries(next.nodes)) {
+        if (id2 === id || m.lot || !deg[id2] || nb.has(id2) || (m.lv || 0) !== (n.lv || 0)) continue
+        const d = Math.hypot(m.x - n.x, m.z - n.z)
+        const lim = deg[id] === 1 ? 9 : 2.5
+        if (d < lim && (!best || d < best.d)) best = { id: id2, d }
+      }
+      if (best) {
+        // La que se mueve es la que no es esquina de manzana
+        const inB = (k) => Object.values(next.blocks).some((b) => b.n.includes(k))
+        const [f, t] = inB(id) && !inB(best.id) ? [best.id, id] : [id, best.id]
+        next = mergeNodes(next, f, t)
+        did = true
+        break
+      }
+      // Punta suelta que quedó sobre una calle o vía (o muy cerca de su borde): cruce real
+      if (deg[id] === 1 && !Object.values(next.blocks).some((b) => b.n.includes(id))) {
+        const others = { ...next, streets: Object.fromEntries(Object.entries(next.streets || {}).filter(([k]) => !k.split('|').includes(id))) }
+        const h = nearestOnStreet(others, n.x, n.z, 16)
+        if (h && h.d <= Math.max(4, hwKind(next.streets[h.key]) + 1.5) && !nb.has(h.a) && !nb.has(h.b)) {
+          const A = next.nodes[h.a]
+          const B = next.nodes[h.b]
+          let to = Math.hypot(h.x - A.x, h.z - A.z) < 6 ? h.a : Math.hypot(h.x - B.x, h.z - B.z) < 6 ? h.b : null
+          if (!to) {
+            const r = splitStreetAt(next, h)
+            if (r) (next = r.doc), (to = r.id)
+          }
+          if (to) {
+            next = mergeNodes(next, id, to)
+            did = true
+            break
+          }
+        }
+      }
+    }
+    if (!did) break
+    count++
+  }
+  const merged = absorbOverlaps(next)
+  return { doc: merged, count: count + (merged !== next ? 1 : 0) }
+}
+
 // Ancho (medio) de cada tipo de calle, para enganchar la punta de una calle nueva en una avenida ancha
 const KIND_HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10 }
 const KIND_RANK = { autopista: 5, autovia: 4, bulevar: 3, avenida: 2 }
@@ -61,13 +210,13 @@ const KIND_RANK = { autopista: 5, autovia: 4, bulevar: 3, avenida: 2 }
 export function absorbOverlaps(doc) {
   let changed = false
   let next = doc
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 300; pass++) {
     const E = deriveEdges(next)
     const used = new Set()
     for (const e of E.values()) used.add(e.a).add(e.b)
     let did = false
     for (const [key, s] of Object.entries(next.streets || {})) {
-      if (s.rail || s.bridge || s.kind === 'peatonal' || next.curves?.[key]) continue
+      if (s.rail || s.bridge || s.kind === 'peatonal' || next.curves?.[key] || E.get(key)?.inBlock) continue
       const A = next.nodes[s.a]
       const B = next.nodes[s.b]
       if (!A || !B) continue
@@ -107,10 +256,81 @@ export function absorbOverlaps(doc) {
       delete next.streetNames[key]
       break // las aristas cambiaron: se vuelve a mirar todo
     }
+    if (!did) did = absorbIntoBlocks()
     if (!did) break
     changed = true
   }
   return changed ? next : doc
+
+  // Avenida trazada sobre el borde de un barrio: ese borde pasa a ser la avenida (y lo que sobra afuera queda suelto)
+  function absorbIntoBlocks() {
+    const E = deriveEdges(next)
+    const blockE = [...E.values()].filter((e) => e.inBlock && !next.curves?.[e.key])
+    for (const [key, s] of Object.entries(next.streets || {})) {
+      if (!s.kind || s.kind === 'peatonal' || s.rail || s.bridge || next.curves?.[key] || E.get(key)?.inBlock) continue
+      const A = next.nodes[s.a]
+      const B = next.nodes[s.b]
+      if (!A || !B || A.lv || B.lv) continue
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const l = Math.hypot(dx, dz)
+      if (l < 3) continue
+      const onS = (N) => {
+        const t = ((N.x - A.x) * dx + (N.z - A.z) * dz) / (l * l)
+        return { t, d: Math.abs((N.x - A.x) * dz - (N.z - A.z) * dx) / l }
+      }
+      for (const be of blockE) {
+        const P = next.nodes[be.a]
+        const Q = next.nodes[be.b]
+        const ex = Q.x - P.x
+        const ez = Q.z - P.z
+        const el = Math.hypot(ex, ez)
+        if (el < 3 || Math.abs(dx * ex + dz * ez) / (l * el) < 0.97) continue // no es paralela
+        const inE = (x, z) => {
+          const t = ((x - P.x) * ex + (z - P.z) * ez) / (el * el)
+          return t > -0.02 && t < 1.02 && Math.abs((x - P.x) * ez - (z - P.z) * ex) / el < 4
+        }
+        const cuts = []
+        for (const id of [be.a, be.b]) {
+          const r = onS(next.nodes[id])
+          if (r.d < 4 && r.t > 0.01 && r.t < 0.99) cuts.push({ id, t: r.t })
+        }
+        cuts.sort((p, q) => p.t - q.t)
+        const chain = [{ id: s.a, t: 0 }, ...cuts, { id: s.b, t: 1 }]
+        const pieces = []
+        let covered = 0
+        for (let i = 0; i < chain.length - 1; i++) {
+          const u = chain[i]
+          const v = chain[i + 1]
+          if (u.id === v.id || (v.t - u.t) * l < 0.5) continue
+          const tm = (u.t + v.t) / 2
+          const cov = inE(A.x + dx * tm, A.z + dz * tm)
+          if (cov) covered += (v.t - u.t) * l
+          pieces.push({ u: u.id, v: v.id, cov })
+        }
+        if (covered < 3) continue
+        next = { ...next, streets: { ...next.streets }, lanes: { ...(next.lanes || {}) }, pave: { ...(next.pave || {}) }, streetNames: { ...(next.streetNames || {}) } }
+        delete next.streets[key]
+        const old = next.streets[be.key]
+        const kind = (KIND_RANK[s.kind] || 0) >= (KIND_RANK[old?.kind] || 0) ? s.kind : old.kind
+        next.streets[be.key] = { ...(old || {}), a: be.a, b: be.b, bridge: old?.bridge || false, kind }
+        for (const pc of pieces) {
+          const k2 = pc.cov ? be.key : edgeKey(pc.u, pc.v)
+          if (!pc.cov) {
+            const [x1, x2] = k2.split('|')
+            next.streets[k2] = { ...s, a: x1, b: x2 }
+          }
+          if (next.lanes[key] && !next.lanes[k2]) next.lanes[k2] = next.lanes[key]
+          if (next.streetNames[key] && !next.streetNames[k2]) next.streetNames[k2] = next.streetNames[key]
+        }
+        delete next.lanes[key]
+        delete next.pave[key]
+        delete next.streetNames[key]
+        return true
+      }
+    }
+    return false
+  }
 }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
@@ -263,8 +483,11 @@ export function deriveEdges(doc) {
   }
   for (const [key, s] of Object.entries(doc.streets || {})) {
     const e = edges.get(key)
-    if (e) e.bridge = s.bridge || e.bridge
-    else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind })
+    if (e) {
+      e.bridge = s.bridge || e.bridge
+      // Borde de barrio convertido en avenida (o autopista…): toma el tipo
+      if (s.kind && s.kind !== 'peatonal') e.kind = s.kind
+    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind })
   }
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)

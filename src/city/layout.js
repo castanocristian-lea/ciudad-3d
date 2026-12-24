@@ -1,6 +1,6 @@
 // Convierte los datos editables en listas de cosas para dibujar.
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, heightAt, nodeY, sampleEdge, streetLines } from './model'
+import { deriveEdges, edgeKey, heightAt, nodeY, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
@@ -48,8 +48,37 @@ function signedArea(p) {
 }
 
 // Achica un polígono hacia adentro una distancia d (el polígono debe venir en sentido antihorario)
-function inset(pts, d) {
+// extra[i] = cuánto más hay que entrar en el tramo i → i+1 (lado sobre una avenida: es más ancha que la calle)
+function inset(pts, d, extra) {
   const n = pts.length
+  if (extra) {
+    const out = []
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n]
+      const p1 = pts[i]
+      const p2 = pts[(i + 1) % n]
+      const l1 = Math.hypot(p1.x - p0.x, p1.z - p0.z) || 1
+      const l2 = Math.hypot(p2.x - p1.x, p2.z - p1.z) || 1
+      const e1 = { x: (p1.x - p0.x) / l1, z: (p1.z - p0.z) / l1 }
+      const e2 = { x: (p2.x - p1.x) / l2, z: (p2.z - p1.z) / l2 }
+      const n1 = { x: -e1.z, z: e1.x }
+      const n2 = { x: -e2.z, z: e2.x }
+      const d1 = d + (extra[(i - 1 + n) % n] || 0)
+      const d2 = d + (extra[i] || 0)
+      const cr = e1.x * e2.z - e1.z * e2.x
+      if (Math.abs(cr) < 0.05) {
+        const dm = Math.max(d1, d2)
+        out.push({ x: p1.x + n2.x * dm, y: p1.y, z: p1.z + n2.z * dm })
+        continue
+      }
+      // Cruce de las dos rectas corridas: n1·d1 + t·e1 = n2·d2 + u·e2
+      const wx = n2.x * d2 - n1.x * d1
+      const wz = n2.z * d2 - n1.z * d1
+      const t = Math.max(-3 * Math.max(d1, d2), Math.min(3 * Math.max(d1, d2), (wx * e2.z - wz * e2.x) / cr))
+      out.push({ x: p1.x + n1.x * d1 + e1.x * t, y: p1.y, z: p1.z + n1.z * d1 + e1.z * t })
+    }
+    return out
+  }
   const out = []
   for (let i = 0; i < n; i++) {
     const p0 = pts[(i - 1 + n) % n]
@@ -138,6 +167,18 @@ export function buildLayout(doc) {
   // del radio de la esquina: endR[clave@esquina] = desde dónde cada una ya va sola (ahí empiezan canteros, líneas y sendas)
   const endR = {}
   // Calles que llegan a cada esquina (rumbo y ancho): sirve también para las esquinas elevadas / bajo nivel
+  // Cuántas manzanas usan cada borde (1 = borde del barrio) y el centro de esa manzana
+  const blockUse = {}
+  const blockCenter = {}
+  for (const b of Object.values(doc.blocks)) {
+    if (b.loose) continue
+    const c = { x: b.n.reduce((s, n) => s + doc.nodes[n].x, 0) / 4, z: b.n.reduce((s, n) => s + doc.nodes[n].z, 0) / 4 }
+    for (let i = 0; i < 4; i++) {
+      const k = edgeKey(b.n[i], b.n[(i + 1) % 4])
+      blockUse[k] = (blockUse[k] || 0) + 1
+      blockCenter[k] = c
+    }
+  }
   const atNode = {}
   {
     const at = atNode
@@ -236,6 +277,19 @@ export function buildLayout(doc) {
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
     const hw = e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
+    // Borde de barrio hecho avenida: si del otro lado no hay manzana, se corre hacia afuera lo que tiene de más ancho
+    // (la vereda y los edificios quedan donde estaban); si hay manzanas de los dos lados, cada una se achica la mitad
+    if (e.inBlock && (AVE_W[e.kind] || ROAD_W[e.kind]) && blockUse[e.key] === 1) {
+      const sh = Math.max(0, hw - half)
+      const c = blockCenter[e.key]
+      const P0 = pts[0]
+      const P1 = pts[pts.length - 1]
+      const l = Math.hypot(P1.x - P0.x, P1.z - P0.z) || 1
+      let nx = -(P1.z - P0.z) / l
+      let nz = (P1.x - P0.x) / l
+      if ((c.x - P0.x) * nx + (c.z - P0.z) * nz > 0) (nx = -nx), (nz = -nz)
+      pts = pts.map((p) => ({ ...p, x: p.x + nx * sh, z: p.z + nz * sh }))
+    }
     if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, doc.streets?.[e.key]?.lv || 0, !!cont[e.key + '@' + e.a], !!cont[e.key + '@' + e.b])
     if (e.bridge) {
       // Las puntas del puente bajan (o suben) hasta el suelo real que hay ahí, así se puede subir caminando o en auto
@@ -381,9 +435,38 @@ export function buildLayout(doc) {
   for (const [id, block] of Object.entries(doc.blocks)) {
     const { ring, corners } = blockRing(doc, block)
     const top = block.n.reduce((s, n) => s + doc.nodes[n].y, 0) / 4 + SIDEWALK_H
+    // Lado del barrio que es avenida (o autopista): la manzana se achica de ese lado
+    let ext = null
+    if (!block.loose) {
+      const sides = block.n.map((a, i) => {
+        const b = block.n[(i + 1) % 4]
+        const k = doc.streets?.[edgeKey(a, b)]?.kind
+        const w = AVE_W[k] || ROAD_W[k]
+        // Si del otro lado no hay barrio, la avenida se corre hacia afuera (la manzana queda igual)
+        return { A: doc.nodes[a], B: doc.nodes[b], x: w && blockUse[edgeKey(a, b)] > 1 ? Math.max(0, w / 2 - half) : 0 }
+      })
+      if (sides.some((s) => s.x > 0)) {
+        ext = ring.map((p, i) => {
+          const q = ring[(i + 1) % ring.length]
+          const mx = (p.x + q.x) / 2
+          const mz = (p.z + q.z) / 2
+          let best = 0
+          let bd = Infinity
+          for (const s of sides) {
+            const ex = s.B.x - s.A.x
+            const ez = s.B.z - s.A.z
+            const l2 = ex * ex + ez * ez || 1
+            const t = Math.max(0, Math.min(1, ((mx - s.A.x) * ex + (mz - s.A.z) * ez) / l2))
+            const dd = Math.hypot(s.A.x + ex * t - mx, s.A.z + ez * t - mz)
+            if (dd < bd) (bd = dd), (best = s.x)
+          }
+          return best
+        })
+      }
+    }
     // Lote suelto: sin calle alrededor, el terreno entero es el lote (con un borde chico)
-    const slab = block.loose ? ring : inset(ring, half)
-    const innerRing = block.loose ? inset(ring, 0.6) : inset(ring, half + SIDEWALK_W)
+    const slab = block.loose ? ring : inset(ring, half, ext)
+    const innerRing = block.loose ? inset(ring, 0.6) : inset(ring, half + SIDEWALK_W, ext)
     const C = corners.map((i) => innerRing[i])
     L.slabs.push({
       id,
@@ -392,8 +475,8 @@ export function buildLayout(doc) {
       patch: PATCH_COLORS[block.use] ? { ring: innerRing, color: PATCH_COLORS[block.use] } : null,
       sig: `${block.use}|${top.toFixed(2)}|${slab.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(';')}`,
     })
-    if (!block.loose) addLamps(L.lamps, inset(ring, half + 0.8), top)
-    if (!block.loose && SIDEWALK_LIFE[block.use]) addSidewalkLife(L, inset(ring, half + 2.1), corners, top, block, mulberry32(block.seed + 21))
+    if (!block.loose) addLamps(L.lamps, inset(ring, half + 0.8, ext), top)
+    if (!block.loose && SIDEWALK_LIFE[block.use]) addSidewalkLife(L, inset(ring, half + 2.1, ext), corners, top, block, mulberry32(block.seed + 21))
     const rnd = mulberry32(block.seed)
     const F = makeFrame(C, top)
     const mark = LISTS.map((k) => L[k].length)

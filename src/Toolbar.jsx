@@ -57,7 +57,7 @@ const Title = ({ children }) => <div className="mt-3 text-[11px] font-semibold u
 // Menú abajo, como en los juegos de ciudades:
 //   barra de categorías → fila de herramientas de la categoría → panel de opciones a la derecha.
 // Atajos: 1…0 abren categorías, Esc vuelve a Mirar, ⌘Z deshace.
-export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra }) {
+export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra, onTidy }) {
   const current = TOOL_BY_ID[tool]
   const turnable = !!(current?.place && PLACES[current.place] && !PLACES[current.place].line && !PLACES[current.place].free)
   const toolGroup = GROUPS.find((g) => g.tools.includes(tool))
@@ -133,6 +133,16 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                 <Title>Lote suelto</Title>
                 <p className="mb-1.5 text-xs text-white/60">Clic en el pasto (fuera de un barrio) = un lote sin calles; arrastrá para una hilera. Después trazá las calles entre los edificios.</p>
                 <Chips items={LOT_SCALES.map((s) => ({ ...s, label: `${s.label} ${lotSize(current.use, s.id).w}×${lotSize(current.use, s.id).d}` }))} value={options.lotScale || 'normal'} onPick={set('lotScale')} color="bg-emerald-500" />
+              </>
+            )}
+            {tool === 'unir' && onTidy && (
+              <>
+                <Title>Ordenar</Title>
+                <p className="mb-1.5 text-xs text-white/60">Une solas las puntas sueltas que quedaron cerca de una esquina, calle o vía, junta esquinas encimadas y funde calles repetidas. Se deshace con ⌘Z.</p>
+                <button className="rounded-lg bg-amber-500 px-3 py-1.5 text-sm font-medium text-black hover:bg-amber-400" onClick={onTidy}>
+                  🔗 Ordenar todo
+                </button>
+                {options.tidyMsg && <p className="mt-1.5 text-xs text-white/70">{options.tidyMsg}</p>}
               </>
             )}
             {(tool === 'calle' || tool === 'via') && (
