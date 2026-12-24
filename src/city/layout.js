@@ -14,6 +14,18 @@ function roundIsland(L, ro, y, r) {
     }
   }
   const curb = era === 'medieval' ? '#7d776c' : era === 'ochenta' ? '#9a9790' : '#cfcabd'
+  if (ro.through) {
+    // Con vía por el medio: isla baja (la vía pasa por arriba) y árboles a los costados de la vía
+    C(0, 0, y - 0.3, r + 0.35, 0.33, curb)
+    C(0, 0, y - 0.3, r, 0.34, '#5f8f4a')
+    const dirs = (ro.throughDirs || []).map((a) => [Math.cos(a), Math.sin(a)])
+    ring(8, r * 0.62, (dx, dz) => {
+      const l = Math.hypot(dx, dz)
+      if (dirs.some(([ux, uz]) => Math.abs(dx * uz - dz * ux) < 4.5 && dx * ux + dz * uz > -l)) return
+      L.trees.push({ x: x + dx, y: y + 0.05, z: z + dz, s: 0.6, kind: era === 'noventa' ? 'palmera' : era === 'actual' ? 'abedul' : 'redondo' })
+    })
+    return
+  }
   C(0, 0, y - 0.2, r + 0.35, 0.42, curb)
   const lawn = era === 'medieval' ? '#6b665e' : era === 'actual' ? '#6f8f4a' : '#5f8f4a'
   C(0, 0, y - 0.2, r, era === 'ochenta' ? 0.9 : 0.46, era === 'ochenta' ? '#9a9790' : lawn)
@@ -231,7 +243,7 @@ export function buildLayout(doc) {
   const plainNodes = new Set()
   const nodeR = {}
   L.cuts = []
-  const hwOf = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
+  const hwOf = (e) => (e.hw ? e.hw : e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half)
   // Primero: el ancho de cada esquina (la calle más ancha que llega), para no meter faroles ni autos adentro del cruce
   for (const e of deriveEdges(doc).values()) for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hwOf(e))
   L.nodeR = nodeR
@@ -257,12 +269,18 @@ export function buildLayout(doc) {
   for (const ro of Object.values(doc.roundabouts || {})) {
     if (!ro.ring?.every((n) => doc.nodes[n])) continue
     for (const n of ro.ring) roundNode.add(n)
-    const V = { calle: 3.5 + 1.5, avenida: 10 + 1.5, tranvia: 3.5 + 1, tren: 5.25 + 1 }[ro.variant] || 5
+    const V = { calle: 4.5 + 0.4, avenida: 7.5 + 0.4, tranvia: 3.5 + 1, tren: 5.25 + 1 }[ro.variant] || 5
     const r = ro.R - V
     if (r < 2) continue
     const y = Math.max(0, heightAt(doc.terrain, ro.x, ro.z))
     if (ro.variant === 'calle' || ro.variant === 'avenida') {
-      roundIsland(L, ro, y, r)
+      // Rumbos de las vías que cruzan por el medio (para no poner árboles encima)
+      const throughDirs = (ro.through || []).flatMap((k) => {
+        const s = doc.streets[k]
+        if (!s) return []
+        return [s.a, s.b].filter((n) => doc.nodes[n] && Math.hypot(doc.nodes[n].x - ro.x, doc.nodes[n].z - ro.z) > 1).map((n) => Math.atan2(doc.nodes[n].z - ro.z, doc.nodes[n].x - ro.x))
+      })
+      roundIsland(L, { ...ro, throughDirs }, y, r)
     }
     // Bucle de vías: sin isla (adentro queda el terreno como está)
   }
@@ -411,7 +429,7 @@ export function buildLayout(doc) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
-    const hw = e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
+    const hw = e.hw ? e.hw : e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
     // Borde de barrio hecho avenida: si del otro lado no hay manzana, se corre hacia afuera lo que tiene de más ancho
     // (la vereda y los edificios quedan donde estaban); si hay manzanas de los dos lados, cada una se achica la mitad
@@ -562,7 +580,7 @@ export function buildLayout(doc) {
   addTramDepots(L, doc)
   addTramJunctions(L)
   // En un codo de la misma calle el disco queda apenas por debajo de las líneas pintadas (si no, las tapaba)
-  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0)) L.discs.push({ x: n.x, y: nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
+  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0) && !roundNode.has(k)) L.discs.push({ x: n.x, y: nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}

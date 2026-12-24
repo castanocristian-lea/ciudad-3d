@@ -53,20 +53,160 @@ export function upgradeDoc(d) {
 
 // ---------- Rotondas ----------
 export const ROUNDABOUT = {
-  calle: { R: 16, kind: undefined },
-  avenida: { R: 30, kind: 'avenida' },
+  // hw = medio ancho del anillo (calzada de un solo sentido, sin estacionamiento ni cantero)
+  calle: { R: 16, hw: 4.5 },
+  avenida: { R: 30, hw: 7.5 },
   tranvia: { R: 22, rail: 'tranvia' },
   tren: { R: 75, rail: 'tren' },
 }
 
 // Rotonda (o bucle de vías) con centro en (x, z): si hay una esquina cerca, la reemplaza y engancha ahí lo que llegaba.
 // El anillo va en sentido antihorario visto desde arriba (los autos giran por la derecha) y se marca oneway.
+// Corre lo que quede encima de una rotonda: lotes sueltos enteros, esquinas de barrio
+// (la manzana se achica de ese lado, como con las avenidas) y locales/monumentos sueltos
+function pushOutOfCircle(next, doc, cx, cz, clearR, skip) {
+  const mv = (n, x, z) => (next.nodes[n] = { ...next.nodes[n], x, z, y: Math.max(0, heightAt(doc.terrain, x, z)) })
+  const moved = new Set()
+  const distPoly = (ns) => {
+    const P = ns.map((n) => next.nodes[n])
+    let inside = false
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++)
+      if (P[i].z > cz !== P[j].z > cz && cx < ((P[j].x - P[i].x) * (cz - P[i].z)) / (P[j].z - P[i].z) + P[i].x) inside = !inside
+    if (inside) return 0
+    let d = Infinity
+    for (let i = 0; i < P.length; i++) {
+      const A = P[i]
+      const B = P[(i + 1) % P.length]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((cx - A.x) * dx + (cz - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      d = Math.min(d, Math.hypot(A.x + dx * t - cx, A.z + dz * t - cz))
+    }
+    return d
+  }
+  for (const b of Object.values(doc.blocks)) {
+    if (!b.loose) continue
+    // Lote suelto: se corre entero hacia afuera
+    for (let it = 0; it < 8; it++) {
+      const d = distPoly(b.n)
+      if (d >= clearR - 0.05) break
+      let gx = 0
+      let gz = 0
+      for (const n of b.n) (gx += next.nodes[n].x / b.n.length), (gz += next.nodes[n].z / b.n.length)
+      let ux = gx - cx
+      let uz = gz - cz
+      const l = Math.hypot(ux, uz) || 1
+      ;(ux /= l), (uz /= l)
+      const s = clearR - d + 0.5
+      for (const n of b.n) mv(n, next.nodes[n].x + ux * s, next.nodes[n].z + uz * s)
+      for (const n of b.n) moved.add(n)
+    }
+  }
+  for (const b of Object.values(doc.blocks)) {
+    if (b.loose) continue
+    for (const n of b.n) {
+      if (skip.has(n) || moved.has(n)) continue
+      const N = next.nodes[n]
+      const d = Math.hypot(N.x - cx, N.z - cz)
+      if (d >= clearR || d < 0.5) continue
+      mv(n, cx + ((N.x - cx) / d) * clearR, cz + ((N.z - cz) / d) * clearR)
+      moved.add(n)
+    }
+  }
+  // Puntas de calles sueltas a nivel que quedaron pegadas al anillo (no puentes ni elevadas)
+  const raisedN = new Set()
+  for (const s of Object.values(next.streets)) if (s.bridge || s.lv) raisedN.add(s.a), raisedN.add(s.b)
+  const used = new Set(Object.values(next.streets).flatMap((s) => [s.a, s.b]))
+  for (const n of used) {
+    const N = next.nodes[n]
+    if (!N || skip.has(n) || moved.has(n) || N.lv || N.lot || raisedN.has(n)) continue
+    const d = Math.hypot(N.x - cx, N.z - cz)
+    if (d >= clearR || d < 0.5) continue
+    if (Object.values(doc.blocks).some((b) => b.n.includes(n))) continue
+    mv(n, cx + ((N.x - cx) / d) * clearR, cz + ((N.z - cz) / d) * clearR)
+  }
+  let places = null
+  for (const [id, p] of Object.entries(doc.places || {})) {
+    if (p.pts || p.mid || p.x == null) continue
+    const r = Math.hypot(p.w || 8, p.d || 8) * 0.4
+    const d = Math.hypot(p.x - cx, p.z - cz)
+    if (d >= clearR + r || d < 0.01) continue
+    const k = (clearR + r) / d
+    const x = cx + (p.x - cx) * k
+    const z = cz + (p.z - cz) * k
+    places ||= { ...doc.places }
+    places[id] = { ...p, x, z, y: Math.max(0, heightAt(doc.terrain, x, z)), ...(p.sx != null ? { sx: p.sx + x - p.x, sz: p.sz + z - p.z } : {}) }
+  }
+  if (places) next.places = places
+}
+
+// Limpia el lugar de una rotonda de autos: las calles a nivel que pasan por el medio se
+// cortan ahí y todo lo que queda adentro se junta en la esquina del centro (lo de adentro
+// desaparece). Puentes, elevadas y pasos bajo nivel no se tocan.
+function clearRoundaboutArea(doc, x, z, R, center) {
+  let w = doc
+  let cid = center
+  const cx = center ? doc.nodes[center].x : x
+  const cz = center ? doc.nodes[center].z : z
+  const blockNode = new Set(Object.values(doc.blocks).filter((b) => !b.loose).flatMap((b) => b.n))
+  const raised = (s) => s.bridge || s.lv || w.nodes[s.a]?.lv || w.nodes[s.b]?.lv
+  const join = (id) => {
+    if (!cid) {
+      cid = id
+      return
+    }
+    w = mergeNodes(w, id, cid)
+  }
+  // 1) Calles rectas que cruzan el círculo sin esquina adentro
+  for (let pass = 0; pass < 12; pass++) {
+    let hit = null
+    for (const [k, s] of Object.entries(w.streets)) {
+      if (raised(s) || w.curves?.[k] || s.a === cid || s.b === cid) continue
+      const A = w.nodes[s.a]
+      const B = w.nodes[s.b]
+      if (!A || !B) continue
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const L2 = dx * dx + dz * dz
+      const t = ((cx - A.x) * dx + (cz - A.z) * dz) / (L2 || 1)
+      if (t <= 0.02 || t >= 0.98) continue
+      const px = A.x + dx * t
+      const pz = A.z + dz * t
+      if (Math.hypot(px - cx, pz - cz) > R * 0.6) continue
+      if (Math.hypot(A.x - cx, A.z - cz) < R * 0.85 || Math.hypot(B.x - cx, B.z - cz) < R * 0.85) continue
+      hit = { key: k, a: s.a, b: s.b, x: px, z: pz, straight: true }
+      break
+    }
+    if (!hit) break
+    const r = splitStreetAt(w, hit)
+    if (!r) break
+    w = r.doc
+    join(r.id)
+  }
+  // 2) Esquinas y puntas a nivel adentro del círculo → al centro
+  const deg = nodeDeg(w)
+  for (const [id, n] of Object.entries(w.nodes)) {
+    if (id === cid || !deg[id] || n.lot || n.lv || blockNode.has(id)) continue
+    if (Math.hypot(n.x - cx, n.z - cz) > R * 0.85) continue
+    // Si toca un puente o una elevada, se queda
+    if (Object.values(w.streets).some((s) => (s.a === id || s.b === id) && raised(s))) continue
+    join(id)
+  }
+  if (cid && w !== doc) {
+    // El centro queda en el centro del círculo
+    w = { ...w, nodes: { ...w.nodes, [cid]: { ...w.nodes[cid], x: cx, z: cz, y: Math.max(0, heightAt(w.terrain, cx, cz)) } } }
+    w = absorbOverlaps(w)
+  }
+  return { doc: w, center: cid }
+}
+
 export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual') {
   const V = ROUNDABOUT[variant] || ROUNDABOUT.calle
   const R = V.R
-  const E = deriveEdges(doc)
-  const center = nodeNear(doc, x, z, 15)
+  let center = nodeNear(doc, x, z, 15)
   if (center && Object.values(doc.blocks).some((b) => !b.loose && b.n.includes(center))) return { doc, ok: false, why: 'Es una esquina de barrio: poné la rotonda en un cruce de calles sueltas.' }
+  if (!V.rail) ({ doc, center } = clearRoundaboutArea(doc, x, z, R, center))
+  const E = deriveEdges(doc)
   const C = center ? doc.nodes[center] : { x, z, y: Math.max(0, heightAt(doc.terrain, x, z)) }
   const lv = center ? doc.nodes[center].lv || 0 : 0
   const att = center ? [...E.values()].filter((e) => e.a === center || e.b === center) : []
@@ -85,9 +225,13 @@ export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual') {
   const next = { ...doc, nodes: { ...doc.nodes }, streets: { ...doc.streets }, curves: { ...doc.curves }, lanes: { ...(doc.lanes || {}) }, pave: { ...(doc.pave || {}) }, streetNames: { ...(doc.streetNames || {}) }, roundabouts: { ...(doc.roundabouts || {}) } }
   const ang = []
   // Ángulo donde cada calle que llega toca el anillo
+  // Vía de tranvía/tren que cruzaba: sigue por el medio de la rotonda (solo rotondas de autos)
+  const railThrough = !V.rail ? att.filter((e) => e.rail) : []
+  const laneRail = (e) => (!V.rail && ['tranvia', 'tren'].includes(doc.lanes?.[e.key]) ? doc.lanes[e.key] : null)
   if (tip) ang.push({ a: Math.atan2(C.z - cz, C.x - cx), keep: tip })
   else
     for (const e of att) {
+      if (railThrough.includes(e)) continue
       const pts = sampleEdge(doc, e.a, e.b)
       const Q = e.a === center ? pts : [...pts].reverse()
       // Primer punto de la calle fuera del anillo
@@ -133,7 +277,18 @@ export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual') {
       delete next[m][e.key]
     }
   }
-  if (center && !tip) delete next.nodes[center]
+  const through = []
+  for (const r of ring) {
+    const lr = r.e && laneRail(r.e)
+    if (!lr) continue
+    // Carril de tranvía/tren: la vía sigue del anillo al centro
+    const k = edgeKey(r.id, center)
+    const [x1, x2] = k.split('|')
+    next.streets[k] = { a: x1, b: x2, bridge: false, rail: lr }
+    through.push(k)
+  }
+  for (const e of railThrough) through.push(e.key)
+  if (center && !tip && !through.length) delete next.nodes[center]
   // Anillo: tramos curvos (control en la bisectriz, a R / cos(medio ángulo))
   const ccw = []
   for (let i = 0; i < ring.length; i++) {
@@ -146,12 +301,15 @@ export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual') {
     const rr = R / Math.cos((a1 - a0) / 2)
     const k = edgeKey(p.id, q.id)
     const [x1, x2] = k.split('|')
-    next.streets[k] = { a: x1, b: x2, bridge: false, ...(V.rail ? { rail: V.rail } : {}), ...(V.kind ? { kind: V.kind } : {}), ...(V.rail ? {} : { oneway: x1 === q.id ? 1 : -1 }) }
+    next.streets[k] = { a: x1, b: x2, bridge: false, ...(V.rail ? { rail: V.rail } : {}), ...(V.hw ? { hw: V.hw } : {}), ...(V.rail ? {} : { oneway: x1 === q.id ? 1 : -1 }) }
     next.curves[k] = { x: cx + Math.cos(am) * rr, z: cz + Math.sin(am) * rr }
     ccw.push(k)
   }
   const id = `r${next.nextId++}`
-  next.roundabouts[id] = { x: cx, z: cz, R, variant, era, ring: ring.map((r) => r.id) }
+  next.roundabouts[id] = { x: cx, z: cz, R, variant, era, ring: ring.map((r) => r.id), ...(through.length ? { through } : {}) }
+  // Lo que quedó encima del anillo (casas, esquinas, locales) se corre hacia afuera
+  const hwR = V.rail === 'tren' ? 5.25 : V.hw || 3.5
+  pushOutOfCircle(next, doc, cx, cz, R + hwR + 3.5, new Set([...ring.map((r) => r.id), ...(center ? [center] : [])]))
   return { doc: next, ok: true }
 }
 
@@ -591,7 +749,7 @@ export function deriveEdges(doc) {
       e.bridge = s.bridge || e.bridge
       // Borde de barrio convertido en avenida (o autopista…): toma el tipo
       if (s.kind && s.kind !== 'peatonal') e.kind = s.kind
-    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}) })
+    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}), ...(s.hw ? { hw: s.hw } : {}) })
   }
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)
