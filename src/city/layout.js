@@ -425,6 +425,37 @@ export function buildLayout(doc) {
   const trainDeg = {}
   for (const e of deriveEdges(doc).values()) if (e.rail === 'tren') for (const n of [e.a, e.b]) trainDeg[n] = (trainDeg[n] || 0) + 1
   L.tramNet = { tracks: [], links: [] }
+  // Calles y vías a nivel (para que las elevadas les dejen lugar por abajo)
+  const gradeGrid = new Map()
+  const GC = 32
+  for (const e of deriveEdges(doc).values()) {
+    if (e.bridge || doc.nodes[e.a].lv || doc.nodes[e.b].lv || doc.streets?.[e.key]?.lv) continue
+    const P = sampleEdge(doc, e.a, e.b)
+    const w = hwOf(e)
+    for (let i = 0; i < P.length - 1; i++) {
+      const s = { ax: P[i].x, az: P[i].z, bx: P[i + 1].x, bz: P[i + 1].z, w, a: e.a, b: e.b }
+      const x0 = Math.floor((Math.min(s.ax, s.bx) - w - 4) / GC)
+      const x1 = Math.floor((Math.max(s.ax, s.bx) + w + 4) / GC)
+      const z0 = Math.floor((Math.min(s.az, s.bz) - w - 4) / GC)
+      const z1 = Math.floor((Math.max(s.az, s.bz) + w + 4) / GC)
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = gx * 100003 + gz
+        if (!gradeGrid.has(k)) gradeGrid.set(k, [])
+        gradeGrid.get(k).push(s)
+      }
+    }
+  }
+  // ¿Pasa una calle a nivel por (x, z)? (sin contar las que salen de las puntas de esta)
+  const underAt = (x, z, e, margin = 1.5) => {
+    for (const s of gradeGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
+      if (s.a === e.a || s.a === e.b || s.b === e.a || s.b === e.b) continue
+      const dx = s.bx - s.ax
+      const dz = s.bz - s.az
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.w + margin) return true
+    }
+    return false
+  }
   for (const e of deriveEdges(doc).values()) {
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
@@ -445,6 +476,23 @@ export function buildLayout(doc) {
       pts = pts.map((p) => ({ ...p, x: p.x + nx * sh, z: p.z + nz * sh }))
     }
     if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, doc.streets?.[e.key]?.lv || 0, liftNode.has(e.a), liftNode.has(e.b), rampFlat(e, e.a, lvA, lvB), rampFlat(e, e.b, lvB, lvA))
+    // Elevada que cruza por arriba de una calle a nivel: ahí sube al menos 5,6 m (gálibo de 4,5 m bajo el tablero)
+    // y la rampa se ajusta a ≤ 14 % para llegar
+    const leveledE = !e.inBlock && !e.bridge && (lvA > 0 || lvB > 0 || (doc.streets?.[e.key]?.lv || 0) > 0)
+    if (leveledE && doc.terrain) {
+      const gs = pts.map((p) => Math.max(WATER_Y, heightAt(doc.terrain, p.x, p.z)))
+      const need = pts.map((p, i) => (underAt(p.x, p.z, e) ? gs[i] + 5.6 : -Infinity))
+      if (need.some((v) => v > -Infinity)) {
+        const S = [0]
+        for (let i = 1; i < pts.length; i++) S.push(S[i - 1] + len(pts[i - 1], pts[i]))
+        pts = pts.map((p, i) => {
+          if ((i === 0 && !lvA) || (i === pts.length - 1 && !lvB)) return p
+          let req = -Infinity
+          for (let j = 0; j < pts.length; j++) if (need[j] > -Infinity) req = Math.max(req, need[j] - 0.14 * Math.abs(S[i] - S[j]))
+          return req > p.y ? { ...p, y: req } : p
+        })
+      }
+    }
     if (e.bridge) {
       // Las puntas del puente bajan (o suben) hasta el suelo real que hay ahí, así se puede subir caminando o en auto
       const gA = heightAt(doc.terrain, pts[0].x, pts[0].z)
@@ -480,7 +528,7 @@ export function buildLayout(doc) {
             return along > -0.3 && along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
           })
       : null
-    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv))
+    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
@@ -1086,7 +1134,7 @@ const CONCRETE_W = '#a9a59c'
 // Recorre la calle: donde va bajo tierra abre la trinchera (muros + hueco en el terreno);
 // donde va en el aire pone pilares y barandas. Devuelve true si algún tramo quedó elevado.
 // leveled = la cuadra sube o baja de nivel a propósito (elevada / bajo nivel): solo ahí van terraplén y muros de rampa
-function levelWork(L, pts, hw, terrain, inOther = null, leveled = false) {
+function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under = null) {
   if (!terrain) return false
   let up = false
   let acc = 0
@@ -1118,6 +1166,15 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false) {
           L.boxes.push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
           L.boxes.push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
         }
+      } else if (under && my > g + 2.5 && under(mx, mz, 2.5)) {
+        // Por arriba de una calle: tablero abierto (sin relleno ni muros), con barandas
+        up = true
+        L.boxes.push({ x: mx, y: my - 1.15, z: mz, w: hw * 2 + 0.6, d: sl + 0.05, h: 1.05, ry, color: '#a39f96', keep: true })
+        for (const sd of [-1, 1]) {
+          const ox = tz * (hw + 0.15) * sd
+          const oz = -tx * (hw + 0.15) * sd
+          L.boxes.push({ x: mx + ox, y: my - 0.1, z: mz + oz, w: 0.4, d: sl + 0.05, h: 1.1, ry, color: CONCRETE_W, keep: true })
+        }
       } else if (leveled && my > g + 0.3 && my < g + 6.5) {
         // Rampa baja: terraplén lleno con muros de contención (si no, se veía por debajo y quedaban barandas en el aire)
         if (my > g + 2.2) up = true
@@ -1137,7 +1194,7 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false) {
           L.boxes.push({ x: mx + ox, y: my - 1.2, z: mz + oz, w: 0.4, d: sl + 0.05, h: 2.2, ry, color: CONCRETE_W, keep: true })
         }
         // Pilares cada ~24 m
-        if (Math.floor((acc + sl * (k + 0.5)) / 24) !== Math.floor((acc + sl * (k - 0.5)) / 24)) {
+        if (Math.floor((acc + sl * (k + 0.5)) / 24) !== Math.floor((acc + sl * (k - 0.5)) / 24) && !under?.(mx, mz, 2.5)) {
           const ph = my - 1.2 - g
           L.boxes.push({ x: mx, y: g, z: mz, w: Math.min(hw * 1.2, 9), d: 2, h: ph, ry, color: '#b7b3aa', keep: true })
           L.boxes.push({ x: mx, y: my - 2, z: mz, w: hw * 2 + 0.6, d: 2.4, h: 0.8, ry, color: '#a39f96', keep: true })
