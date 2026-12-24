@@ -567,7 +567,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           best = { sx, sz, dx, dz, info }
         }
       }
-      if (best && bd < 25) {
+      if (best && bd < 40) {
         const l = Math.hypot(best.dx, best.dz) || 1
         const tx = best.dx / l
         const tz = best.dz / l

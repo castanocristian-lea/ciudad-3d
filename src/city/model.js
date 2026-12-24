@@ -5,7 +5,7 @@
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
 import { AUTOPISTAS, CITY_NAMES } from './streetNames'
-import { CELL, DEFAULT_ROAD, PLACES, SEG, WATER_Y, WORLD } from './constants'
+import { CELL, DEFAULT_ROAD, PLACES, SEG, SIDEWALK_W, WATER_Y, WORLD } from './constants'
 
 export function emptyDoc() {
   return {
@@ -142,6 +142,62 @@ function fixRailsUnderViaducts(doc) {
 // b) punta de vía muerta en una esquina donde sigue derecho una calle sin carril y más adelante (≤ 250 m) vuelve la
 //    vía → esas cuadras llevan carril
 // c) punta muerta a ≤ 10 m de otra esquina con vía del mismo tipo → se juntan
+// Semáforos puestos fuera de lugar (en la calzada o lejos de la vereda, p. ej. junto a una costanera):
+// se pasan a la vereda de la calle más cercana (≤ 40 m), mirando a los autos que llegan por ese lado
+export function snapSignals(doc) {
+  const sem = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'semaforo')
+  if (!sem.length) return doc
+  const HW = { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10 }
+  const segs = []
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail || e.kind === 'peatonal' || e.bridge) continue
+    const hw = e.hw || HW[e.kind] || (doc.road || DEFAULT_ROAD) / 2
+    const pts = sampleEdge(doc, e.a, e.b)
+    for (let i = 0; i < pts.length - 1; i++) segs.push([pts[i], pts[i + 1], hw, e.oneway || 0])
+  }
+  // Esquinas de 3+ calles: ahí el juego de semáforos lo arma cornerSet (vehiculares y peatonales) y no se toca
+  const deg = {}
+  const cHw = {}
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail) continue
+    const hw = e.hw || HW[e.kind] || (doc.road || DEFAULT_ROAD) / 2
+    for (const n of [e.a, e.b]) (deg[n] = (deg[n] || 0) + 1), (cHw[n] = Math.max(cHw[n] || 0, hw))
+  }
+  const corners = Object.keys(deg).filter((n) => deg[n] >= 3 && doc.nodes[n])
+  let places = null
+  for (const [id, p] of sem) {
+    if (corners.some((n) => Math.hypot(doc.nodes[n].x - p.x, doc.nodes[n].z - p.z) < cHw[n] + 16)) continue
+    let best = null
+    for (const [a, b, hw, ow] of segs) {
+      const dx = b.x - a.x
+      const dz = b.z - a.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2))
+      const sx = a.x + dx * t
+      const sz = a.z + dz * t
+      const dAx = Math.hypot(p.x - sx, p.z - sz)
+      const dd = dAx - hw
+      if (!best || dd < best.dd) best = { dd, dAx, sx, sz, dx, dz, hw, ow }
+    }
+    if (!best || best.dd > 40) continue
+    // Ya está sobre la vereda: se deja
+    if (best.dAx > best.hw - 0.3 && best.dAx < best.hw + SIDEWALK_W + 1.5) continue
+    const l = Math.hypot(best.dx, best.dz) || 1
+    const tx = best.dx / l
+    const tz = best.dz / l
+    let nx = -tz
+    let nz = tx
+    if ((p.x - best.sx) * nx + (p.z - best.sz) * nz < 0) (nx = -nx), (nz = -nz)
+    const off = best.hw + SIDEWALK_W / 2
+    const ry = Math.atan2(-nx, -nz)
+    const vx = best.ow ? tx * best.ow : nz
+    const vz = best.ow ? tz * best.ow : -nx
+    places ||= { ...doc.places }
+    places[id] = { ...p, x: best.sx + nx * off, z: best.sz + nz * off, ry, faceRel: Math.atan2(-vx, -vz) - ry }
+  }
+  return places ? { ...doc, places } : doc
+}
+
 export function repairTramNet(doc) {
   let d = doc
   const N = () => d.nodes
@@ -278,7 +334,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 }))))
+  return snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 })))))
 }
 
 // ---------- Rotondas ----------
