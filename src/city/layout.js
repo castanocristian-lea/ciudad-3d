@@ -526,6 +526,10 @@ export function buildLayout(doc) {
           if ((i === 0 && !lvA) || (i === pts.length - 1 && !lvB)) return p
           let req = -Infinity
           for (let j = 0; j < pts.length; j++) if (need[j] > -Infinity) req = Math.max(req, need[j] - 0.14 * Math.abs(S[i] - S[j]))
+          // Nunca más empinada que 22 % desde una punta a nivel (si no, saltaba de 0 a 4 m en el primer tramo)
+          const tot = S[S.length - 1]
+          if (!lvA) req = Math.min(req, pts[0].y + 0.22 * S[i])
+          if (!lvB) req = Math.min(req, pts[pts.length - 1].y + 0.22 * (tot - S[i]))
           return req > p.y ? { ...p, y: req } : p
         })
       }
@@ -677,7 +681,27 @@ export function buildLayout(doc) {
         const A = { x: n.x + o1.d.x * R, z: n.z + o1.d.z * R }
         const B = { x: n.x + o2.d.x * R, z: n.z + o2.d.z * R }
         const hw = Math.max(o1.hw, o2.hw)
-        const P = (t) => ({ x: (1 - t) * (1 - t) * A.x + 2 * t * (1 - t) * n.x + t * t * B.x, z: (1 - t) * (1 - t) * A.z + 2 * t * (1 - t) * n.z + t * t * B.z })
+        // Altura real de cada tramo a R de la esquina (si uno ya baja en rampa, el codo baja con él: sin escalón)
+        const roadY = (key) => {
+          const r = L.roads.find((q) => q.key === key)
+          if (!r) return y
+          const pp = key.split('|')[0] === k ? r.pts : [...r.pts].reverse()
+          let acc = 0
+          for (let i = 1; i < pp.length; i++) {
+            const l = len(pp[i - 1], pp[i])
+            if (acc + l >= R) return pp[i - 1].y + (pp[i].y - pp[i - 1].y) * ((R - acc) / (l || 1))
+            acc += l
+          }
+          return pp[pp.length - 1].y
+        }
+        const yA = roadY(o1.key)
+        const yB = roadY(o2.key)
+        const yM = (yA + yB) / 2
+        const P = (t) => ({
+          x: (1 - t) * (1 - t) * A.x + 2 * t * (1 - t) * n.x + t * t * B.x,
+          z: (1 - t) * (1 - t) * A.z + 2 * t * (1 - t) * n.z + t * t * B.z,
+          y: (1 - t) * (1 - t) * yA + 2 * t * (1 - t) * yM + t * t * yB,
+        })
         const M = 12
         for (let i = 0; i < M; i++) {
           const a = P(i / M)
@@ -688,13 +712,17 @@ export function buildLayout(doc) {
           const ry = Math.atan2(dx, dz)
           const cx = (a.x + b.x) / 2
           const cz = (a.z + b.z) / 2
-          L.boxes.push({ x: cx, y: y - 1.2, z: cz, w: hw * 2 + 0.6, d: l + 0.6, h: 1.17, ry, color: CONCRETE_W, keep: true })
-          L.boxes.push({ x: cx, y: y - 0.04, z: cz, w: hw * 2, d: l + 0.6, h: 0.03, ry, color: '#6f8f4a', keep: true })
-          for (const sd of [-1, 1]) L.boxes.push({ x: cx + (dz / l) * sd * (hw + 0.1), y: y - 0.05, z: cz - (dx / l) * sd * (hw + 0.1), w: 0.4, d: l + 0.5, h: 1.1, ry, color: CONCRETE_W, keep: true })
+          const yy = (a.y + b.y) / 2
+          const dyl = (b.y - a.y) / l
+          const rx = Math.abs(dyl) > 0.004 ? { rx: -Math.atan(dyl) } : {}
+          const dd = l * Math.sqrt(1 + dyl * dyl)
+          L.boxes.push({ x: cx, y: yy - 1.2, z: cz, w: hw * 2 + 0.6, d: dd + 0.6, h: 1.17, ry, ...rx, color: CONCRETE_W, keep: true })
+          L.boxes.push({ x: cx, y: yy - 0.04, z: cz, w: hw * 2, d: dd + 0.6, h: 0.03, ry, ...rx, color: '#6f8f4a', keep: true })
+          for (const sd of [-1, 1]) L.boxes.push({ x: cx + (dz / l) * sd * (hw + 0.1), y: yy - 0.05, z: cz - (dx / l) * sd * (hw + 0.1), w: 0.4, d: dd + 0.5, h: 1.1, ry, ...rx, color: CONCRETE_W, keep: true })
         }
         // Pilar debajo del codo
         const c = P(0.5)
-        L.boxes.push({ x: c.x, y: g, z: c.z, w: Math.min(hw * 1.6, 7), d: Math.min(hw * 1.6, 7), h: y - 1.2 - g, ry: 0, color: '#b7b3aa', keep: true })
+        L.boxes.push({ x: c.x, y: g, z: c.z, w: Math.min(hw * 1.6, 7), d: Math.min(hw * 1.6, 7), h: c.y - 1.2 - g, ry: 0, color: '#b7b3aa', keep: true })
         continue
       }
       // Cuerpo de hormigón (el adoquín solo arriba, finito: de costado se veía una torta de adoquines)
@@ -1146,6 +1174,7 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
     for (const o of [-6, -3, 0, 3, 6]) h = Math.max(h, heightAt(terrain, p.x + nx * o, p.z + nz * o))
     return h
   })
+  const add = raw.map(() => 0)
   // Bajo nivel / elevada: el nivel se reparte a lo largo (eso arma la rampa)
   // La rampa arranca recién pasando el cruce (flatA/B = metros al ras en cada punta)
   if (lvA !== lvB) {
@@ -1154,18 +1183,19 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
     const tot = acc[acc.length - 1] || 1
     const fa = Math.min(flatA, tot * 0.35)
     const fb = Math.min(flatB, tot * 0.35)
-    for (let i = 1; i < raw.length - 1; i++) raw[i] += lvA + (lvB - lvA) * Math.max(0, Math.min(1, (acc[i] - fa) / Math.max(1, tot - fa - fb)))
-  } else for (let i = 1; i < raw.length - 1; i++) raw[i] += lvA
-  raw[0] = pts[0].y
-  raw[raw.length - 1] = pts[pts.length - 1].y
+    for (let i = 1; i < raw.length - 1; i++) add[i] += lvA + (lvB - lvA) * Math.max(0, Math.min(1, (acc[i] - fa) / Math.max(1, tot - fa - fb)))
+  } else for (let i = 1; i < raw.length - 1; i++) add[i] += lvA
   if (hump) {
     const acc = [0]
     for (let i = 1; i < out.length; i++) acc.push(acc[i - 1] + len(out[i - 1], out[i]))
     const tot = acc[acc.length - 1]
     const Rr = Math.min(tot * 0.42, Math.abs(hump) * 5.5)
     const ss = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
-    for (let i = 1; i < raw.length - 1; i++) raw[i] += hump * ss(acc[i] / Rr) * ss((tot - acc[i]) / Rr)
+    for (let i = 1; i < raw.length - 1; i++) add[i] += hump * ss(acc[i] / Rr) * ss((tot - acc[i]) / Rr)
   }
+  // Puntas: la altura de la esquina (terreno de ahí = esa altura menos su nivel)
+  raw[0] = pts[0].y - lvA
+  raw[raw.length - 1] = pts[pts.length - 1].y - lvB
   // Suavizado para que no salte; nunca queda debajo del pasto
   const sm = raw.map((_, i) => {
     let sum = 0
@@ -1175,7 +1205,11 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
   })
   sm[0] = raw[0]
   sm[sm.length - 1] = raw[raw.length - 1]
-  if (lvA || lvB || hump) return out.map((p, i) => ({ ...p, y: sm[i] }))
+  if (lvA || lvB || hump) return out.map((p, i) => ({ ...p, y: i === 0 ? pts[0].y : i === out.length - 1 ? pts[pts.length - 1].y : sm[i] + add[i] }))
+  raw[0] = pts[0].y
+  raw[raw.length - 1] = pts[pts.length - 1].y
+  sm[0] = raw[0]
+  sm[sm.length - 1] = raw[raw.length - 1]
   // Las puntas quedan a la altura de la esquina, salvo en un codo de la misma calle (liftA/B): ahí siguen al ras
   return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + ((i && i < out.length - 1) || (i === 0 ? liftA : liftB) ? 0.25 : 0) }))
 }
@@ -3568,7 +3602,7 @@ function roadUnder(L, x, z) {
       const dz = B.z - A.z
       const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
       const d = Math.hypot(A.x + dx * t - x, A.z + dz * t - z)
-      if (d < (r.half || 4) + 1 && (!best || d < best.d)) best = { d, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t }
+      if (d < (r.half || 4) + 1 && (!best || d < best.d)) best = { d, half: r.half || 4, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t }
     }
   }
   return best
@@ -4720,7 +4754,16 @@ const ROADWORKS = {
         L.cyls.push({ ...q, y: y + 0.35, r: 0.2, h: 0.15, color: '#ffffff' })
       }
     } else {
-      for (let k = 0; k < 8; k++) B(0, -d / 2 + (k + 0.5) * (d / 8), 1.4, d / 8, y, 0.1, k % 2 ? '#111111' : '#fbc02d')
+      // Lomo de burro: apoyado en el piso real de la calle (antes quedaba debajo del asfalto y no se veía),
+      // de cordón a cordón, abombado (3 capas) con franjas amarillas y negras arriba
+      const r = roadUnder(L, p.x, p.z)
+      const ry0 = r ? r.y : y
+      const dd = r?.half ? r.half * 2 - 0.4 : d
+      const n = Math.max(6, Math.round(dd / 1.2))
+      B(0, 0, 3.2, dd, ry0, 0.06, '#3a3a3a')
+      B(0, 0, 2.2, dd, ry0 + 0.06, 0.06, '#3a3a3a')
+      for (let k = 0; k < n; k++) B(0, -dd / 2 + (k + 0.5) * (dd / n), 1.2, dd / n, ry0 + 0.12, 0.05, k % 2 ? '#151515' : '#f2c21b')
+      ;(L.trafficSigns ||= []).push({ x: p.x, z: p.z, fy: p.ry || 0, kind: 'lomo', limit: 0 })
     }
     addPlaceMeta(L, id, p, T, 2, d, 1.2)
   },

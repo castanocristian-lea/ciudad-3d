@@ -284,7 +284,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             continue
           }
           // Semáforo suelto: vale para los dos sentidos (tiene luces para cada lado)
-          if ((sg.dir !== s.dir && sg.kind !== 'semaforo') || s.em) continue
+          if ((sg.dir !== s.dir && sg.kind !== 'semaforo' && sg.kind !== 'lomo') || s.em) continue
           const rem = (sg.d - s.d) * s.dir
           if (sg.kind === 'semaforo') {
             const light = signalLight(sg.axis, t)
@@ -301,6 +301,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           } else if (sg.kind === 'ceda' && rem > -2 && rem < 22) want = Math.min(want, 3.5 + Math.max(0, rem) * 0.3)
           else if (sg.kind === 'velocidad' && rem < 8) s.limit = sg.limit
           else if (sg.kind === 'escuela' && rem < 30 && rem > -60) want = Math.min(want, 5.5)
+          // Lomo de burro: frena antes y lo pasa despacio (en los dos sentidos)
+          else if (sg.kind === 'lomo' && rem < 20 && rem > -3) want = Math.min(want, 2.8 + Math.max(0, rem) * 0.3)
         }
         if (s.limit) want = Math.min(want, s.limit)
         // Cualquier vehículo adelante (aunque venga por otra calle superpuesta o cruzada): frena, sin atravesarlo
