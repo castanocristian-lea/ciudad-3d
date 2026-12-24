@@ -64,6 +64,23 @@ function fixRailsUnderViaducts(doc) {
       gone.add(k)
     }
   }
+  // Calle a nivel que sale de la punta baja de una elevada y va justo debajo de ella (la elevada "aterriza" encima
+  // de la calle que sobrevuela): esa calle sobra (quedaba asfalto debajo del viaducto y la rampa se rompía)
+  const lowEnds = new Map()
+  for (const e of EL) for (const [n, o] of [[e.st.a, e.B], [e.st.b, e.A]]) if (!(N[n]?.lv > 0)) lowEnds.set(n + '|' + e.k, { n, A: N[n], B: o, e })
+  for (const [k, st] of Object.entries(S)) {
+    if ((streets && !streets[k]) || st.rail || st.bridge || up(k, st) || !N[st.a] || !N[st.b]) continue
+    for (const { n, A, B } of lowEnds.values()) {
+      if (st.a !== n && st.b !== n) continue
+      const far = N[st.a === n ? st.b : st.a]
+      if (segD(far, A, B) < 9) {
+        streets ||= { ...S }
+        delete streets[k]
+        gone.add(k)
+        break
+      }
+    }
+  }
   if (!gone.size) return doc
   const goneNodes = new Set([...gone].flatMap((k) => [S[k].a, S[k].b]))
   // Cabos sueltos que quedaron (≤ 40 m, a nivel, una punta sin otra vía)
@@ -82,6 +99,20 @@ function fixRailsUnderViaducts(doc) {
       changed = true
     }
     if (!changed) break
+  }
+  // Calles que quedaron colgando (≤ 40 m) donde se sacó algo
+  {
+    const deg = {}
+    for (const st of Object.values(streets || S)) for (const n of [st.a, st.b]) deg[n] = (deg[n] || 0) + 1
+    for (const [k, st] of Object.entries(streets || S)) {
+      if (st.rail || (lanes2 || lanes)[k] || !N[st.a] || !N[st.b]) continue
+      const L = Math.hypot(N[st.a].x - N[st.b].x, N[st.a].z - N[st.b].z)
+      const loose = [st.a, st.b].find((n) => deg[n] === 1 && goneNodes.has(n) && !Object.values(doc.blocks || {}).some((b) => b.n.includes(n)))
+      if (L > 40 || !loose) continue
+      streets ||= { ...S }
+      delete streets[k]
+      gone.add(k)
+    }
   }
   // Esquina a nivel entre dos tramos elevados (y sin otra cosa) → sube
   let nodes = null

@@ -669,6 +669,34 @@ export function buildLayout(doc) {
       const railOnly = list.every((o) => deriveEdgesCache.get(o.key)?.rail || deriveEdgesCache.get(o.key)?.lane === 'tranvia')
       const RC = railCornerR(k)
       if (RC) Rr = RC
+      // Codo de viaducto de vías (2 tramos): tablero, pasto y barandas siguiendo la curva del tranvía
+      // (antes: plataforma redonda con muro en anillo = se veía una torta con pedazos de muro sueltos)
+      if (RC && list.length === 2) {
+        const [o1, o2] = list
+        const R = RC
+        const A = { x: n.x + o1.d.x * R, z: n.z + o1.d.z * R }
+        const B = { x: n.x + o2.d.x * R, z: n.z + o2.d.z * R }
+        const hw = Math.max(o1.hw, o2.hw)
+        const P = (t) => ({ x: (1 - t) * (1 - t) * A.x + 2 * t * (1 - t) * n.x + t * t * B.x, z: (1 - t) * (1 - t) * A.z + 2 * t * (1 - t) * n.z + t * t * B.z })
+        const M = 12
+        for (let i = 0; i < M; i++) {
+          const a = P(i / M)
+          const b = P((i + 1) / M)
+          const dx = b.x - a.x
+          const dz = b.z - a.z
+          const l = Math.hypot(dx, dz) || 1
+          const ry = Math.atan2(dx, dz)
+          const cx = (a.x + b.x) / 2
+          const cz = (a.z + b.z) / 2
+          L.boxes.push({ x: cx, y: y - 1.2, z: cz, w: hw * 2 + 0.6, d: l + 0.6, h: 1.17, ry, color: CONCRETE_W, keep: true })
+          L.boxes.push({ x: cx, y: y - 0.04, z: cz, w: hw * 2, d: l + 0.6, h: 0.03, ry, color: '#6f8f4a', keep: true })
+          for (const sd of [-1, 1]) L.boxes.push({ x: cx + (dz / l) * sd * (hw + 0.1), y: y - 0.05, z: cz - (dx / l) * sd * (hw + 0.1), w: 0.4, d: l + 0.5, h: 1.1, ry, color: CONCRETE_W, keep: true })
+        }
+        // Pilar debajo del codo
+        const c = P(0.5)
+        L.boxes.push({ x: c.x, y: g, z: c.z, w: Math.min(hw * 1.6, 7), d: Math.min(hw * 1.6, 7), h: y - 1.2 - g, ry: 0, color: '#b7b3aa', keep: true })
+        continue
+      }
       // Cuerpo de hormigón (el adoquín solo arriba, finito: de costado se veía una torta de adoquines)
       L.cyls.push({ x: n.x, y: y - 1.2, z: n.z, r: Rr + 0.1, h: RC ? 1.17 : 1.04, color: CONCRETE_W })
       // Esquina de vías: pasto como el resto de la vía (los rieles de las curvas van encima)
