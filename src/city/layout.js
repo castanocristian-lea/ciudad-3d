@@ -494,6 +494,7 @@ export function buildLayout(doc) {
     return false
   }
   for (const e of deriveEdges(doc).values()) {
+    CAT_KEY = e.key
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
@@ -874,6 +875,7 @@ export function buildLayout(doc) {
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
   removeInsideBuildings(L)
+  clearPolesFromRoads(L, doc)
   addCars(L, doc, prints)
   return L
 }
@@ -1214,11 +1216,62 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
   return out.map((p, i) => ({ ...p, y: Math.max(sm[i], raw[i]) + ((i && i < out.length - 1) || (i === 0 ? liftA : liftB) ? 0.25 : 0) }))
 }
 
+// ¿(x, z) cae sobre la calzada de alguna calle (a nivel parecido)? Devuelve la clave o null. skip = clave propia
+function makeInRoad(L) {
+  const G = new Map()
+  const C = 24
+  L.roads.forEach((r, ri) => {
+    if (r.kind === 'peatonal') return
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i]
+      const b = r.pts[i + 1]
+      const h = (r.half || 4) + 0.3
+      for (let gx = Math.floor((Math.min(a.x, b.x) - h) / C); gx <= Math.floor((Math.max(a.x, b.x) + h) / C); gx++)
+        for (let gz = Math.floor((Math.min(a.z, b.z) - h) / C); gz <= Math.floor((Math.max(a.z, b.z) + h) / C); gz++) {
+          const k = gx + ',' + gz
+          if (!G.has(k)) G.set(k, [])
+          G.get(k).push([ri, i])
+        }
+    }
+  })
+  return (x, z, y, skip, pad = 0.3) => {
+    for (const [ri, i] of G.get(Math.floor(x / C) + ',' + Math.floor(z / C)) || []) {
+      const r = L.roads[ri]
+      if (r.key === skip || (r.rail && !r.lane)) continue
+      const a = r.pts[i]
+      const b = r.pts[i + 1]
+      const dx = b.x - a.x
+      const dz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)))
+      const ry = (a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * t
+      if (y != null && Math.abs(ry - y) > 3) continue
+      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < (r.half || 4) + pad) return r.key
+    }
+    return null
+  }
+}
+
+// Postes de la catenaria (y su brazo) que quedan en un cruce o sobre la calzada de otra calle: se sacan
+// (los autos pasaban por ahí). En el cruce = a menos del radio de la esquina + 1 m de una esquina con 3+ calles.
+function clearPolesFromRoads(L, doc) {
+  const inRoad = makeInRoad(L)
+  const deg = {}
+  for (const r of L.roads) for (const n of r.key.split('|')) deg[n] = (deg[n] || 0) + 1
+  const hubs = Object.keys(deg).filter((n) => deg[n] >= 3 && doc.nodes[n]).map((n) => ({ n: doc.nodes[n], r: (L.nodeR?.[n] || 4) + 1 }))
+  const bad = new Set()
+  for (const b of L.boxes) {
+    if (!b.catPole) continue
+    if (hubs.some((h) => Math.hypot(h.n.x - b.x, h.n.z - b.z) < h.r) || inRoad(b.x, b.z, b.y, b.catKey, 0.2)) bad.add(b.cat)
+  }
+  if (bad.size) L.boxes = L.boxes.filter((b) => !b.cat || !bad.has(b.cat))
+}
+
 // ---------- Carteles con el nombre de la calle ----------
 // En cada cruce de dos calles distintas: un poste en la esquina con una placa por calle
 function addStreetSigns(L, doc, half) {
   const { lines, byKey } = streetLines(doc)
   L.streetLines = lines
+  const inRoad = makeInRoad(L)
   const N = doc.nodes
   const at = {}
   for (const e of deriveEdges(doc).values()) {
@@ -1239,11 +1292,20 @@ function addStreetSigns(L, doc, half) {
     if (!e2) continue
     const [ax, az] = dirOf(e1)
     const [bx, bz] = dirOf(e2)
-    const w1 = (AVE_W[e1.kind] ? AVE_W[e1.kind] / 2 : half) + SIDEWALK_W * 0.55
-    const w2 = (AVE_W[e2.kind] ? AVE_W[e2.kind] / 2 : half) + SIDEWALK_W * 0.55
-    const x = P.x + ax * w2 + bx * w1
-    const z = P.z + az * w2 + bz * w1
+    const hwOf = (e) => e.hw || (ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : half)
+    const w1 = hwOf(e1) + SIDEWALK_W * 0.55
+    const w2 = hwOf(e2) + SIDEWALK_W * 0.55
+    let x = P.x + ax * w2 + bx * w1
+    let z = P.z + az * w2 + bz * w1
     const y = nodeY(P) + SIDEWALK_H
+    // Nunca sobre la calzada de ninguna calle (cruces anchos, en ángulo o con rotonda): se corre hasta la vereda
+    let k = 0
+    while (inRoad(x, z, nodeY(P), null, 0.6) && k < 16) {
+      k++
+      x = P.x + ax * (w2 + k * 0.7) + bx * (w1 + k * 0.7)
+      z = P.z + az * (w2 + k * 0.7) + bz * (w1 + k * 0.7)
+    }
+    if (k >= 16) continue
     L.boxes.push({ x, y, z, w: 0.1, d: 0.1, h: 3.2, ry: 0, color: '#2b2e33' })
     ;[e1, e2].forEach((e, i) => {
       const name = lines[byKey[e.key]].name
@@ -1424,7 +1486,7 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
     }
   }
   if (tramMed) catenary(L, out, [0.01], [-1.6, 1.6], 35)
-  else if (kind === 'avenida' && lane === 'tranvia') addLane(L, pts, 4, 'tranvia')
+  else if (kind === 'avenida' && lane === 'tranvia') addLane(L, pts, 4, 'tranvia', true)
   else if (lane) addLane(L, pts, hw - A.park, lane)
   // Bulevar: árboles y faroles en el cantero
   if (kind === 'bulevar' && !tramMed) {
@@ -1562,6 +1624,8 @@ function strip(L, sp, off, w, y, h, color) {
 }
 
 // Catenaria: postes a un costado y cable sobre cada vía
+let CAT_KEY = null
+let CAT_N = 0
 function catenary(L, segs, side, wires, every) {
   let next = 0
   let acc = 0
@@ -1572,14 +1636,15 @@ function catenary(L, segs, side, wires, every) {
       const z = sp.a.z + (sp.b.z - sp.a.z) * t
       const y = sp.a.y + (sp.b.y - sp.a.y) * t
       for (const sd of side) {
-        L.boxes.push({ x: x + sp.rx * sd, y, z: z + sp.rz * sd, w: 0.22, d: 0.22, h: 6.6, ry: sp.ry, color: '#4a4f55' })
+        const cat = ++CAT_N
+        L.boxes.push({ x: x + sp.rx * sd, y, z: z + sp.rz * sd, w: 0.22, d: 0.22, h: 6.6, ry: sp.ry, color: '#4a4f55', cat, catPole: true, catKey: CAT_KEY })
         // Poste entre las vías (en el cantero): brazo para los dos lados; poste al costado: brazo hacia adentro
         if (Math.abs(sd) < Math.min(...wires.map(Math.abs))) {
           const span = Math.max(...wires.map(Math.abs)) * 2 + 0.4
-          L.boxes.push({ x: x + sp.rx * sd, y: y + 6.3, z: z + sp.rz * sd, w: span, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+          L.boxes.push({ x: x + sp.rx * sd, y: y + 6.3, z: z + sp.rz * sd, w: span, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55', cat })
         } else {
           const reach = Math.abs(sd) - Math.min(...wires.map(Math.abs)) + 0.4
-          L.boxes.push({ x: x + sp.rx * (sd - Math.sign(sd) * reach / 2), y: y + 6.3, z: z + sp.rz * (sd - Math.sign(sd) * reach / 2), w: reach, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55' })
+          L.boxes.push({ x: x + sp.rx * (sd - Math.sign(sd) * reach / 2), y: y + 6.3, z: z + sp.rz * (sd - Math.sign(sd) * reach / 2), w: reach, d: 0.1, h: 0.1, ry: sp.ry, color: '#4a4f55', cat })
         }
       }
       next += every
@@ -1852,7 +1917,7 @@ const LANES = {
 }
 
 // Carriles especiales sobre una calle
-function addLane(L, pts, half, lane) {
+function addLane(L, pts, half, lane, midPoles = false) {
   const total = pathLen(pts)
   const cut = half + 1
   if (total < cut * 2 + 4) return
@@ -1864,7 +1929,8 @@ function addLane(L, pts, half, lane) {
         strip(L, sp, o, 2.4, 0.035, 0.03, '#9b968c')
         for (const r of [-0.72, 0.72]) strip(L, sp, o + r, 0.16, 0.065, 0.05, '#c9ced3')
       }
-    catenary(L, out, [half + 0.9], [-half / 2, half / 2], 35)
+    // En avenida los postes van en el medio, entre las dos vías (al costado caían en el carril de los autos)
+    catenary(L, out, midPoles ? [0.01] : [half + 0.9], [-half / 2, half / 2], 35)
     return
   }
   if (lane === 'tren') {
