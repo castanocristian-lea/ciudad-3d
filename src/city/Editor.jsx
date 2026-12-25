@@ -12,6 +12,8 @@ import {
   lotCell,
   mergeNodes,
   attachToRings,
+  pathOnStreets,
+  nearestStreetNode,
   nameStations,
   STATION_TYPES,
   tidyNetwork,
@@ -852,7 +854,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Vías y calles con exactamente el mismo sistema: cuadra por cuadra, Shift sigue desde la última esquina
   const railTool = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren', 'empedrado', 'empedradoTram'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle')) && !(tool === 'bajoNivel' || tool === 'elevado' || (options.level && options.level !== 'nivel'))
   const snapPoint = (p) => {
-    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) : null)
+    // Vías: aunque se trace desde el aire (clic en un techo), se engancha a la esquina de calle más cercana
+    const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) || nearestStreetNode(docRef.current, p.x, p.z, 45) : null)
     return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
   }
 
@@ -1303,7 +1306,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       // Vías: si hay calle, siguen la calle (rieles en esas cuadras); si no, vía libre con la forma que se quiera
       const cobble = kind === 'empedrado' || kind === 'empedradoTram'
       const railOnStreet = (kind === 'tranviaCalle' || kind === 'tranvia' || kind === 'tren' || cobble) && !lv
-      const path = railOnStreet && ch.id && pt.id ? streetPath(docRef.current, ch, pt) : null
+      const path = railOnStreet && ch.id && pt.id ? streetPath(docRef.current, ch, pt) || pathOnStreets(docRef.current, ch.id, pt.id, 2.4) : null
       if (path) {
         checkpoint()
         let nd = docRef.current

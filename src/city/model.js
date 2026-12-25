@@ -638,6 +638,145 @@ export function attachToRings(doc) {
   return out === doc ? doc : joinCloseRingNodes(out)
 }
 
+// Camino por calles (sin vías sueltas) entre dos esquinas: Dijkstra; null si da mucha más vuelta que la recta
+export function pathOnStreets(doc, a, b, factor = 1.8) {
+  if (!a || !b || a === b || !doc.nodes[a] || !doc.nodes[b]) return null
+  const adj = {}
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail || e.bridge) continue
+    ;(adj[e.a] ||= []).push([e.b, e.key])
+    ;(adj[e.b] ||= []).push([e.a, e.key])
+  }
+  const N = doc.nodes
+  const d = (u, v) => Math.hypot(N[u].x - N[v].x, N[u].z - N[v].z)
+  const lim = d(a, b) * factor + 40
+  const dist = { [a]: 0 }
+  const prev = {}
+  const todo = new Set([a])
+  while (todo.size) {
+    let u = null
+    for (const k of todo) if (u === null || dist[k] < dist[u]) u = k
+    todo.delete(u)
+    if (u === b) break
+    if (dist[u] > lim) continue
+    for (const [v, key] of adj[u] || []) {
+      const nd = dist[u] + d(u, v)
+      if (dist[v] === undefined || nd < dist[v]) {
+        dist[v] = nd
+        prev[v] = [u, key]
+        todo.add(v)
+      }
+    }
+  }
+  if (dist[b] === undefined || dist[b] > lim) return null
+  const keys = []
+  for (let v = b; v !== a; v = prev[v][0]) keys.push(prev[v][1])
+  return { keys, end: b }
+}
+
+// Esquina de calle (no vía suelta) más cercana a (x, z), hasta maxD metros
+export function nearestStreetNode(doc, x, z, maxD = 45) {
+  let best = null
+  let bd = maxD
+  for (const e of deriveEdges(doc).values()) {
+    if (e.rail || e.bridge) continue
+    for (const k of [e.a, e.b]) {
+      const n = doc.nodes[k]
+      if (!n || n.lv) continue
+      const dd = Math.hypot(n.x - x, n.z - z)
+      if (dd < bd) (bd = dd), (best = k)
+    }
+  }
+  return best
+}
+
+// Vía de tranvía suelta trazada "desde el aire" que atraviesa manzanas: se pasa a las calles (carril tranvía en el
+// camino más corto entre las esquinas más cercanas a sus puntas) y la vía suelta se borra
+export function railsToStreets(doc) {
+  const N = doc.nodes
+  const quads = Object.values(doc.blocks || {}).filter((b) => b.n?.length === 4 && b.n.every((k) => N[k])).map((b) => b.n.map((k) => N[k]))
+  if (!quads.length) return doc
+  const inQuad = (x, z, q) => {
+    let s = 0
+    for (let i = 0; i < 4; i++) {
+      const A = q[i]
+      const B = q[(i + 1) % 4]
+      const c = (B.x - A.x) * (z - A.z) - (B.z - A.z) * (x - A.x)
+      if (c !== 0) {
+        if (s && Math.sign(c) !== s) return false
+        s = Math.sign(c)
+      }
+    }
+    return true
+  }
+  const loose = (st) => st.rail === 'tranvia' && !st.bridge && !st.lv && !N[st.a]?.lv && !N[st.b]?.lv
+  const railAdj = {}
+  const allDeg = {}
+  for (const [k, st] of Object.entries(doc.streets || {})) {
+    for (const n of [st.a, st.b]) allDeg[n] = (allDeg[n] || 0) + 1
+    if (!loose(st)) continue
+    ;(railAdj[st.a] ||= []).push(k)
+    ;(railAdj[st.b] ||= []).push(k)
+  }
+  const ringNodes = new Set(Object.values(doc.roundabouts || {}).flatMap((r) => r.ring || []))
+  const seen = new Set()
+  let out = doc
+  for (const [k0, st0] of Object.entries(doc.streets || {})) {
+    if (seen.has(k0) || !loose(st0)) continue
+    // Cadena: se sigue por esquinas donde solo hay esta vía (grado 2)
+    const chain = [k0]
+    seen.add(k0)
+    const ends = []
+    for (const start of [st0.a, st0.b]) {
+      let n = start
+      let from = k0
+      for (let g = 0; g < 500; g++) {
+        const nx = allDeg[n] === 2 && (railAdj[n] || []).length === 2 ? railAdj[n].find((x) => x !== from) : null
+        if (!nx || seen.has(nx)) break
+        seen.add(nx)
+        chain.push(nx)
+        const s = doc.streets[nx]
+        n = s.a === n ? s.b : s.a
+        from = nx
+      }
+      ends.push(n)
+    }
+    if (chain.some((k) => ringNodes.has(doc.streets[k].a) || ringNodes.has(doc.streets[k].b))) continue
+    // ¿Atraviesa manzanas?
+    let tot = 0
+    let inside = 0
+    for (const k of chain) {
+      const s = doc.streets[k]
+      const sp = sampleEdge(doc, s.a, s.b)
+      for (let i = 1; i < sp.length; i++) {
+        const n = Math.max(1, Math.ceil(Math.hypot(sp[i].x - sp[i - 1].x, sp[i].z - sp[i - 1].z) / 5))
+        for (let j = 0; j < n; j++) {
+          const x = sp[i - 1].x + ((sp[i].x - sp[i - 1].x) * j) / n
+          const z = sp[i - 1].z + ((sp[i].z - sp[i - 1].z) * j) / n
+          tot++
+          if (quads.some((q) => inQuad(x, z, q))) inside++
+        }
+      }
+    }
+    if (!tot || inside / tot < 0.15) continue
+    const [A, B] = ends
+    const SA = nearestStreetNode(out, N[A].x, N[A].z, 60)
+    const SB = nearestStreetNode(out, N[B].x, N[B].z, 60)
+    const path = pathOnStreets(out, SA, SB, 2.2)
+    if (!path) continue
+    out = { ...out, streets: { ...out.streets }, curves: { ...(out.curves || {}) } }
+    for (const k of chain) {
+      delete out.streets[k]
+      delete out.curves[k]
+    }
+    for (const k of path.keys) if (!out.lanes?.[k] || out.lanes[k] === 'tranvia') out = setLane(out, k, 'tranvia')
+    out = prune(out)
+    // Lo que seguía de esas puntas (otras vías) se engancha a la esquina de la calle
+    for (const [E, S] of [[A, SA], [B, SB]]) if (E !== S && out.nodes[E] && out.nodes[S]) out = mergeNodes(out, E, S)
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -663,7 +802,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))
+  return nameStations(snapSignals(repairTramNet(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))
 }
 
 // ---------- Rotondas ----------
