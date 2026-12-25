@@ -119,6 +119,62 @@ function stripBoxes(pts, width) {
   return out
 }
 
+// Qué tocó el mouse para Editar / Borrar / Nombrar. Antes valía solo lo primero que cortaba el rayo: si era el techo
+// de una casa, un árbol o la calle (sin datos) no se elegía nada, o se elegía el lote de al lado.
+// Ahora: 1) lo primero con datos en toda la lista de cortes; 2) lo que tenga su huella justo ahí (local suelto o
+// lote suelto, también una casa que quedó encima de la calle), el más chico si hay varios.
+function inRect(q, x, z, w, d, m = 1.5) {
+  const dx = x - q.x
+  const dz = z - q.z
+  const c = Math.cos(q.ry || 0)
+  const s = Math.sin(q.ry || 0)
+  const lx = dx * c - dz * s
+  const lz = dx * s + dz * c
+  return Math.abs(lx) <= w / 2 + m && Math.abs(lz) <= d / 2 + m
+}
+function inQuad(P, x, z) {
+  let sg = 0
+  for (let i = 0; i < 4; i++) {
+    const a = P[i]
+    const b = P[(i + 1) % 4]
+    const cr = (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x)
+    if (Math.abs(cr) < 1e-9) continue
+    const s2 = Math.sign(cr)
+    if (sg && s2 !== sg) return false
+    sg = s2
+  }
+  return true
+}
+function pickTarget(doc, e, ground) {
+  let found = null
+  for (const it of e.intersections?.length ? e.intersections : [{ object: e.object }]) {
+    const u = it.object?.userData
+    if ((u?.placeId && doc.places?.[u.placeId]) || (u?.blockId && doc.blocks?.[u.blockId])) {
+      found = u
+      break
+    }
+  }
+  if (found?.placeId || (found?.blockId && doc.blocks[found.blockId].loose)) return found
+  // Huella debajo del punto tocado (y del suelo bajo el rayo)
+  const pts = [e.point, ground].filter(Boolean)
+  let best = null
+  for (const [id, q] of Object.entries(doc.places || {})) {
+    if (q.pts) continue
+    const sz = q.w ? { w: q.w, d: q.d } : placeSize(q.type, q.variant)
+    if (!sz?.w || sz.w * sz.d > 40000) continue
+    if (Math.abs(q.x - pts[0].x) > 150 || Math.abs(q.z - pts[0].z) > 150) continue
+    if (pts.some((p) => inRect(q, p.x, p.z, sz.w, sz.d)) && (!best || sz.w * sz.d < best.a)) best = { a: sz.w * sz.d, u: { placeId: id } }
+  }
+  for (const [id, b] of Object.entries(doc.blocks || {})) {
+    if (!b.loose) continue
+    const P = b.n.map((k) => doc.nodes[k])
+    if (P.some((n) => !n) || Math.abs(P[0].x - pts[0].x) > 150 || Math.abs(P[0].z - pts[0].z) > 150) continue
+    const a = Math.abs((P[2].x - P[0].x) * (P[3].z - P[1].z) - (P[3].x - P[1].x) * (P[2].z - P[0].z)) / 2
+    if (pts.some((p) => inQuad(P, p.x, p.z)) && (!best || a < best.a)) best = { a, u: { blockId: id } }
+  }
+  return best?.u || found || e.object.userData
+}
+
 // ¿Se tocan dos rectángulos girados? (lugares {x,z,w,d,ry})
 function rectsOverlap(a, b) {
   const axes = (r) => [
@@ -335,6 +391,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [lineEnd, setLineEnd] = useState(null)
   const [ghost, setGhost] = useState(null)
   const [rowGhosts, setRowGhosts] = useState(null)
+  // Lote suelto elegido en Editar (se marca en azul)
+  const [pickedLot, setPickedLot] = useState(null)
+  const pickedLotRef = useRef(null)
+  pickedLotRef.current = pickedLot
   const [cutRange, setCutRange] = useState(null) // tramo de muralla/sendero/baranda marcado arrastrando { id, a, b }
   // Selección: lo recién puesto (o lo que se toca con la misma herramienta / Cambiar) → arrastrar mueve, G gira, Supr borra
   const [sel, setSel] = useState([])
@@ -389,15 +449,19 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setCutRange(null)
         d.finish(d)
       }
+      // Mover: mientras se arrastra solo se ve la silueta; la ciudad se rearma una sola vez al soltar
       if (d?.type === 'moveLot' && d.moved) {
-        if (d.raf) cancelAnimationFrame(d.raf)
+        setRowGhosts(null)
         const base = docRef.current
         const nodes = { ...base.nodes }
-        for (const [k, n] of d.orig) nodes[k] = { ...nodes[k], x: +(n.x + (d.dx || 0)).toFixed(2), z: +(n.z + (d.dz || 0)).toFixed(2) }
+        const cx = d.orig.reduce((s0, [, n]) => s0 + n.x, 0) / 4 + (d.dx || 0)
+        const cz = d.orig.reduce((s0, [, n]) => s0 + n.z, 0) / 4 + (d.dz || 0)
+        const gy = Math.max(0, heightAt(base.terrain, cx, cz))
+        for (const [k, n] of d.orig) nodes[k] = { ...nodes[k], x: +(n.x + (d.dx || 0)).toFixed(2), z: +(n.z + (d.dz || 0)).toFixed(2), y: gy }
         setDoc({ ...base, nodes })
       }
       if (d?.type === 'move' && d.moved && d.patches) {
-        if (d.raf) cancelAnimationFrame(d.raf)
+        setRowGhosts(null)
         setDoc(applyPatches(docRef.current, d.patches))
       }
       if ((d?.type === 'node' || d?.type === 'curve') && dragDocRef.current) {
@@ -464,6 +528,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setGhost(null)
     setRowGhosts(null)
     setSel([])
+    setPickedLot(null)
     setMeas([])
     setMeasHover(null)
     if (extendRef.current && extendRef.current.tool !== tool) extendRef.current = null
@@ -956,7 +1021,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }
 
   const applyErase = (e) => {
-    const u = e.object.userData
+    const u = pickTarget(docRef.current, e, rayTerrain(docRef.current.terrain, e.ray))
     let d = docRef.current
     if (u.placeId) d = deletePlace(d, u.placeId)
     else if (u.blockId) d = deleteBlock(d, u.blockId)
@@ -985,6 +1050,20 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   useEffect(() => {
     const key = (e) => {
       const ids = selRef.current
+      // Lote suelto elegido: Supr / Backspace lo borra
+      const lot = pickedLotRef.current
+      if (!ids.length && lot && (e.code === 'Delete' || e.code === 'Backspace')) {
+        const t0 = e.target
+        if (t0 && (t0.tagName === 'INPUT' || t0.tagName === 'TEXTAREA' || t0.isContentEditable)) return
+        if (!docRef.current.blocks?.[lot]) return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        checkpoint()
+        commit(deleteBlock(docRef.current, lot))
+        setPickedLot(null)
+        onPick?.(null)
+        return
+      }
       if (!ids.length) return
       const t = e.target
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) && t.type !== 'range') return
@@ -1205,7 +1284,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const onPointerDown = (e) => {
     if (!active || e.button !== 0) return
     e.stopPropagation()
-    const u = e.object.userData
+    const u = pickTools ? pickTarget(docRef.current, e, rayTerrain(docRef.current.terrain, e.ray)) : e.object.userData
     if (tool === 'manzanas' || freeArea || tool === 'borrarZona') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (p) drag.current = { type: freeArea ? 'park' : tool === 'manzanas' ? 'rect' : 'zone', place: toolDef.place, variant, start: p }
@@ -1356,6 +1435,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const h = !e.shiftKey && lineHit(e)
       if (h) startCut(h, 'edit')
       else if (u.placeId) {
+        setPickedLot(null)
         onPick({ kind: 'place', id: u.placeId })
         // Arrastrar con el mouse = moverlo (sin ir al menú)
         const q = docRef.current.places?.[u.placeId]
@@ -1368,6 +1448,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       else if (u.blockId && docRef.current.blocks[u.blockId]?.loose) {
         // Lote suelto: tocarlo lo elige y arrastrarlo lo mueve entero
         onPick({ kind: 'block', id: u.blockId })
+        setSel([])
+        setPickedLot(u.blockId)
         const b = docRef.current.blocks[u.blockId]
         const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
         if (p) drag.current = { type: 'moveLot', id: u.blockId, start: p, orig: b.n.map((k) => [k, docRef.current.nodes[k]]), moved: false }
@@ -1425,7 +1507,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     }
     e.stopPropagation()
     const d = drag.current
-    const u = e.object.userData
+    const u = pickTools && !d ? pickTarget(docRef.current, e, rayTerrain(docRef.current.terrain, e.ray)) : e.object.userData
     if (blockTools || pickTools) {
       let id = u.blockId ?? null
       if (pickTools && u.placeId) id = u.placeId
@@ -1507,18 +1589,14 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       }
       d.dx = dx
       d.dz = dz
-      if (!d.raf)
-        d.raf = requestAnimationFrame(() => {
-          d.raf = 0
-          if (drag.current !== d) return
-          const base = docRef.current
-          const nodes = { ...base.nodes }
-          const cx = d.orig.reduce((s0, [, n]) => s0 + n.x, 0) / 4 + d.dx
-          const cz = d.orig.reduce((s0, [, n]) => s0 + n.z, 0) / 4 + d.dz
-          const gy = Math.max(0, heightAt(base.terrain, cx, cz))
-          for (const [k, n] of d.orig) nodes[k] = { ...n, x: +(n.x + d.dx).toFixed(2), z: +(n.z + d.dz).toFixed(2), y: gy }
-          setDoc({ ...base, nodes })
-        })
+      {
+        // Silueta del lote en su lugar nuevo (liviano: no rearma la ciudad)
+        const P = d.orig.map(([, n]) => n)
+        const cx = P.reduce((s0, n) => s0 + n.x, 0) / 4 + dx
+        const cz = P.reduce((s0, n) => s0 + n.z, 0) / 4 + dz
+        const gy = Math.max(0, heightAt(docRef.current.terrain, cx, cz))
+        setRowGhosts([{ x: cx, y: gy, z: cz, w: Math.hypot(P[2].x - P[1].x, P[2].z - P[1].z), d: Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z), h: 8, ry: Math.atan2(P[1].x - P[0].x, P[1].z - P[0].z) }])
+      }
       return
     }
     if (d.type === 'move') {
@@ -1543,12 +1621,16 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const gy = Math.max(0, heightAt(docRef.current.terrain, nx, nz))
         return [id, { x: nx, z: nz, ...(q.pts ? { pts: q.pts.map((c) => ({ x: +(c.x + ox).toFixed(2), z: +(c.z + oz).toFixed(2) })) } : {}), ...(line ? {} : { y: Math.max(gy, q.y - heightAt(docRef.current.terrain, q.x, q.z) + gy) }) }]
       })
-      // Liviano: se actualiza como mucho una vez por cuadro
-      if (!d.raf)
-        d.raf = requestAnimationFrame(() => {
-          d.raf = 0
-          if (drag.current === d) setDoc(applyPatches(docRef.current, d.patches))
-        })
+      // Liviano: solo la silueta en el lugar nuevo; la ciudad se rearma al soltar
+      const T = docRef.current.terrain
+      setRowGhosts(
+        d.items.flatMap(({ orig: q }, i) => {
+          const pt = d.patches[i][1]
+          if (pt.pts) return stripBoxes(pt.pts.map((c) => ({ ...c, y: Math.max(0, heightAt(T, c.x, c.z)) })), 2)
+          const sz = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
+          return [{ x: pt.x, y: pt.y ?? q.y, z: pt.z, w: sz.w + 0.6, d: sz.d + 0.6, h: Math.min(sz.h || 3, 8), ry: q.ry || 0 }]
+        }),
+      )
       return
     }
     if (d.type === 'lift') {
@@ -1688,6 +1770,15 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const sz = { ...placeSize(q.type, q.variant), ...(q.w ? { w: q.w, d: q.d } : {}) }
       out.push({ x: q.x, y: q.y, z: q.z, w: sz.w + 0.6, d: sz.d + 0.6, h: Math.min(sz.h || 3, 6), ry: q.ry || 0 })
     }
+    const lb = pickedLot && !rowGhosts && doc.blocks?.[pickedLot]
+    if (lb) {
+      const P = lb.n.map((k) => doc.nodes[k])
+      if (P.every(Boolean)) {
+        const cx = P.reduce((s0, n) => s0 + n.x, 0) / 4
+        const cz = P.reduce((s0, n) => s0 + n.z, 0) / 4
+        out.push({ x: cx, y: Math.max(0, heightAt(doc.terrain, cx, cz)), z: cz, w: Math.hypot(P[2].x - P[1].x, P[2].z - P[1].z) + 0.6, d: Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z) + 0.6, h: 3, ry: Math.atan2(P[1].x - P[0].x, P[1].z - P[0].z) })
+      }
+    }
     if (rowGhosts) out.push(...rowGhosts)
     else if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
@@ -1710,7 +1801,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, rowGhosts, cutRange, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
+  }, [rect, parkRect, ghost, rowGhosts, pickedLot, cutRange, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
 
   return (
     <group
