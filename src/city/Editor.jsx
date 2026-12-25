@@ -11,6 +11,8 @@ import {
   addLot,
   lotCell,
   mergeNodes,
+  nameStations,
+  STATION_TYPES,
   tidyNetwork,
   updatePlace,
   nearestOnStreet,
@@ -1171,6 +1173,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       ids.push(newId)
       d = addPlace(d, { type: toolDef.place, variant, ...pose, ...(ERA_PLACES.includes(toolDef.place) && options.placeEra !== 'original' ? { era: options.placeEra } : {}) })
     }
+    // Paradas y estaciones: nombre de su calle (y esquina) de entrada; el diálogo de nombre lo deja cambiar
+    if (STATION_TYPES.includes(toolDef.place)) d = nameStations(d, ids)
     commit(d)
     setSel(ids)
     // Estaciones y comisarías: pedir el nombre enseguida (si se puso uno solo)

@@ -142,6 +142,45 @@ function fixRailsUnderViaducts(doc) {
 // b) punta de vía muerta en una esquina donde sigue derecho una calle sin carril y más adelante (≤ 250 m) vuelve la
 //    vía → esas cuadras llevan carril
 // c) punta muerta a ≤ 10 m de otra esquina con vía del mismo tipo → se juntan
+// Estaciones y paradas (tranvía, colectivo, subte, tren) sin nombre: llevan el de su calle y la esquina más cercana
+// ("Corrientes y Uruguay"), así se pueden buscar (y más adelante, armar viajes)
+export const STATION_TYPES = ['tranvia', 'colectivo', 'subte', 'tren']
+export function nameStations(doc, only = null) {
+  const list = Object.entries(doc.places || {}).filter(([id, p]) => STATION_TYPES.includes(p.type) && !p.name && (!only || only.includes(id)))
+  if (!list.length) return doc
+  const { lines, byKey } = streetLines(doc)
+  const E = [...deriveEdges(doc).values()].filter((e) => !e.rail && byKey[e.key] !== undefined)
+  const at = {}
+  for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+  const N = doc.nodes
+  let places = null
+  for (const [id, p] of list) {
+    let best = null
+    for (const e of E) {
+      const A = N[e.a]
+      const B = N[e.b]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const dd = Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z)
+      if (!best || dd < best.dd) best = { dd, e }
+    }
+    if (!best || best.dd > 60) continue
+    const name = lines[byKey[best.e.key]].name
+    // Esquina más cercana sobre esa calle donde cruza otra
+    let cross = null
+    let cd = 150
+    for (const n of [best.e.a, best.e.b]) {
+      const other = (at[n] || []).find((o) => lines[byKey[o.key]].name !== name)
+      const dd = Math.hypot(N[n].x - p.x, N[n].z - p.z)
+      if (other && dd < cd) (cd = dd), (cross = lines[byKey[other.key]].name)
+    }
+    places ||= { ...doc.places }
+    places[id] = { ...p, name: cross ? `${name} y ${cross}` : name }
+  }
+  return places ? { ...doc, places } : doc
+}
+
 // Semáforos puestos fuera de lugar (en la calzada o lejos de la vereda, p. ej. junto a una costanera):
 // se pasan a la vereda de la calle más cercana (≤ 40 m), mirando a los autos que llegan por ese lado
 export function snapSignals(doc) {
@@ -393,7 +432,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 })))))
+  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 }))))))
 }
 
 // ---------- Rotondas ----------
