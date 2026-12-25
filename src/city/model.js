@@ -407,6 +407,76 @@ function fixOldRings(doc) {
   return streets ? { ...doc, streets } : doc
 }
 
+// Rotonda de autos donde dos calles llegan al anillo tan juntas que se pisan (ej. dos bulevares de 28 m a 2 m uno
+// del otro): las dos entran por el mismo nodo del anillo (en el medio). Después rehace el sentido de giro del anillo.
+export function joinCloseRingNodes(doc) {
+  let out = doc
+  for (const [rid, r0] of Object.entries(doc.roundabouts || {})) {
+    const V = ROUNDABOUT[r0.variant]
+    if (!V || V.rail || !V.hw || !r0.ring?.length) continue
+    let r = out.roundabouts[rid]
+    let changed = false
+    for (let guard = 0; guard < 12; guard++) {
+      const ring = r.ring
+      if (ring.length < 4 || !ring.every((n) => out.nodes[n])) break
+      const inRing = new Set(ring)
+      const armHw = (n) => {
+        let m = 0
+        for (const st of Object.values(out.streets)) {
+          if (st.a !== n && st.b !== n) continue
+          if (inRing.has(st.a) && inRing.has(st.b)) continue
+          m = Math.max(m, st.hw || KIND_HW[st.kind] || (st.rail ? 0 : 4))
+        }
+        return m
+      }
+      let hit = -1
+      for (let i = 0; i < ring.length; i++) {
+        const a = out.nodes[ring[i]]
+        const b = out.nodes[ring[(i + 1) % ring.length]]
+        const ha = armHw(ring[i])
+        const hb = armHw(ring[(i + 1) % ring.length])
+        if (ha && hb && Math.hypot(a.x - b.x, a.z - b.z) < ha + hb) {
+          hit = i
+          break
+        }
+      }
+      if (hit < 0) break
+      const keep = ring[hit]
+      const drop = ring[(hit + 1) % ring.length]
+      const A = out.nodes[keep]
+      const B = out.nodes[drop]
+      // El que queda va al medio, sobre el círculo
+      let a1 = Math.atan2(A.z - r.z, A.x - r.x)
+      let a2 = Math.atan2(B.z - r.z, B.x - r.x)
+      if (a2 - a1 > Math.PI) a2 -= Math.PI * 2
+      if (a1 - a2 > Math.PI) a1 -= Math.PI * 2
+      const am = (a1 + a2) / 2
+      out = mergeNodes(out, drop, keep)
+      out = { ...out, nodes: { ...out.nodes, [keep]: { ...out.nodes[keep], x: r.x + Math.cos(am) * r.R, z: r.z + Math.sin(am) * r.R } } }
+      r = { ...r, ring: ring.filter((n) => n !== drop) }
+      out = { ...out, roundabouts: { ...out.roundabouts, [rid]: r } }
+      changed = true
+    }
+    if (!changed) continue
+    // Sentido de giro del anillo otra vez (las claves pudieron darse vuelta al fundir)
+    const ring = new Set(r.ring)
+    const ang = (id) => Math.atan2(out.nodes[id].z - r.z, out.nodes[id].x - r.x)
+    const streets = { ...out.streets }
+    for (const [k, st] of Object.entries(streets)) {
+      if (!ring.has(st.a) || !ring.has(st.b)) continue
+      let dA = ang(st.b) - ang(st.a)
+      while (dA < 0) dA += Math.PI * 2
+      const q = dA < Math.PI ? st.b : st.a
+      const [x1] = k.split('|')
+      const n = { ...st, hw: V.hw, oneway: x1 === q ? 1 : -1 }
+      delete n.kind
+      streets[k] = n
+    }
+    out = { ...out, streets }
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -432,7 +502,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(fixOldRings({ ...doc, v: 2 }))))))
+  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))
 }
 
 // ---------- Rotondas ----------
@@ -697,7 +767,7 @@ export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual', radi
   // Lo que quedó encima del anillo (casas, esquinas, locales) se corre hacia afuera
   const hwR = V.rail === 'tren' ? 5.25 : V.hw || 3.5
   pushOutOfCircle(next, doc, cx, cz, R + hwR + 3.5, new Set([...ring.map((r) => r.id), ...(center ? [center] : [])]))
-  return { doc: next, ok: true }
+  return { doc: joinCloseRingNodes(next), ok: true }
 }
 
 // ---------- Unir (herramienta de Transporte) ----------

@@ -752,6 +752,20 @@ export function buildLayout(doc) {
   addTramDepots(L, doc)
   addTramJunctions(L)
   // En un codo de la misma calle el disco queda apenas por debajo de las líneas pintadas (si no, las tapaba)
+  // Rotondas de autos: en cada nodo del anillo un disco de asfalto del ancho del anillo, apenas encima de las calles que
+  // llegan: tapa la cuña que dejaban los tramos curvos al juntarse y el empedrado/asfalto de la calle que se metía en el anillo
+  for (const ro of Object.values(doc.roundabouts || {})) {
+    if (!(ro.variant === 'calle' || ro.variant === 'avenida') || !ro.ring?.every((n) => doc.nodes[n])) continue
+    for (let i = 0; i < ro.ring.length; i++) {
+      const k = ro.ring[i]
+      const n = doc.nodes[k]
+      if (n.lv > 0) continue
+      const nb = ro.ring[(i + 1) % ro.ring.length]
+      const s0 = doc.streets?.[k + '|' + nb] || doc.streets?.[nb + '|' + k]
+      const rw = s0?.hw || (ro.variant === 'avenida' ? 7.5 : 4.5)
+      L.discs.push({ x: n.x, y: nodeY(n) + 0.045, z: n.z, r: rw + 0.15, pave: false })
+    }
+  }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0) && !roundNode.has(k)) L.discs.push({ x: n.x, y: nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
