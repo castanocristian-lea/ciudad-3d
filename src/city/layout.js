@@ -5006,7 +5006,43 @@ function roadNear(L, x, z) {
     }
     return by
   }
-  return { half: best.half || 6, yAt, dist: bd }
+  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key }
+}
+
+// Punto más cercano de una línea: distancia a lo largo (s), lateral con signo (izquierda +) y el punto
+function projectOn(pts, x, z) {
+  let best = null
+  let acc = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const l = Math.hypot(dx, dz) || 1
+    const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (l * l)))
+    const px = A.x + dx * t
+    const pz = A.z + dz * t
+    const dd = Math.hypot(px - x, pz - z)
+    if (!best || dd < best.dd) best = { dd, s: acc + t * l, lat: ((x - px) * -dz + (z - pz) * dx) / l, x: px, z: pz }
+    acc += l
+  }
+  return best
+}
+function pointOn(pts, s) {
+  let acc = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B = pts[i + 1]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    if (acc + l >= s || i === pts.length - 2) {
+      const t = Math.max(0, Math.min(1, (s - acc) / l))
+      const tx = (B.x - A.x) / l
+      const tz = (B.z - A.z) / l
+      return { x: A.x + (B.x - A.x) * t, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t, z: A.z + (B.z - A.z) * t, nx: -tz, nz: tx, ry: Math.atan2(tx, tz) }
+    }
+    acc += l
+  }
+  return null
 }
 
 function station(rnd, p, L, id) {
@@ -5122,8 +5158,49 @@ function station(rnd, p, L, id) {
           ])
         }
       }
+      // Si hay una calle cerca (≤ 40 m), un sendero desde cada punta del andén hasta su vereda más cercana
+      if (road && road.dist < 40) {
+        for (const sx of [-1, 1]) {
+          const A = T.W(sx * (w / 2 + 1.6), 0)
+          const pr = projectOn(road.pts, A.x, A.z)
+          if (!pr || pr.dd <= road.half + 1.4) continue
+          const k = (pr.dd - (road.half + 1.4)) / pr.dd
+          const E2 = { x: A.x + (pr.x - A.x) * k, z: A.z + (pr.z - A.z) * k }
+          const l = Math.hypot(E2.x - A.x, E2.z - A.z)
+          if (l < 1 || l > 45) continue
+          const ey = road.yAt(E2.x, E2.z) + SIDEWALK_H
+          L.boxes.push({ x: (A.x + E2.x) / 2, y: Math.min(y, ey) - 0.2, z: (A.z + E2.z) / 2, w: 2.4, d: l, h: 0.26 + Math.abs(ey - y) / 2, ry: Math.atan2(E2.x - A.x, E2.z - A.z), color: '#bdb8ad', keep: true })
+          ;(L.walkLinks ||= []).push([
+            { x: A.x, y: y + 0.06, z: A.z },
+            { x: E2.x, y: ey, z: E2.z },
+          ])
+        }
+      }
     } else {
       const half = road.half
+      // Baranda por el medio de la calle, de esquina a esquina (siguiendo la línea del andén): la gente no cruza
+      // por cualquier lado, solo por las sendas de las puntas del andén
+      {
+        const pts = road.pts
+        const [na, nb] = road.key.split('|')
+        let tot = 0
+        for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+        const pr = projectOn(pts, p.x, p.z)
+        const s0 = (L.nodeR?.[na] || half) + 2
+        const s1 = tot - (L.nodeR?.[nb] || half) - 2
+        for (let s = s0; s + 2 <= s1; s += 2) {
+          const m = s + 1
+          if (Math.abs(m - pr.s) < w / 2 + 1) continue
+          if (Math.abs(Math.abs(m - pr.s) - (w / 2 + 2.2)) < 2.2) continue
+          const q = pointOn(pts, m)
+          if (!q) continue
+          const x = q.x + q.nx * pr.lat
+          const z = q.z + q.nz * pr.lat
+          const yy = q.y + 0.05
+          L.boxes.push({ x, y: yy, z, w: 0.07, d: 0.07, h: 1.1, ry: q.ry, color: '#4f5b62', keep: true })
+          for (const hh of [0.55, 1.05]) L.boxes.push({ x, y: yy + hh, z, w: 0.05, d: 2.02, h: 0.05, ry: q.ry, color: '#4f5b62', keep: true })
+        }
+      }
       for (const sx of [-1, 1]) {
         const lx = sx * (w / 2 + 2.2)
         for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
