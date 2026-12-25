@@ -229,6 +229,7 @@ export function buildLayout(doc) {
     roads: [],
     paved: [],
     signs: [],
+    flags: [],
     hits: [],
     labels: [],
     cars: [],
@@ -883,6 +884,7 @@ export function buildLayout(doc) {
     else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
     else if (p.type === 'banco') bank(rnd, p, L, id)
     else if (p.type === 'teatro') theatre(rnd, p, L, id)
+    else if (p.type === 'mastil') flagPole(rnd, p, L, id)
     else if (p.type === 'cine') cinema(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
@@ -2260,6 +2262,19 @@ function showKit(L, T, p, y) {
 
 const FILMS = ['ESTRENO', 'HOY 21 HS', 'FUNCIÓN 19 HS', '3D', 'SALA 1', 'SALA 2']
 const PLAYS = ['HAMLET', 'LA TRAVIATA', 'EL LAGO DE LOS CISNES', 'TANGO', 'CARMEN', 'DON JUAN']
+
+// Mástil con la bandera de un país (variante = código): base de granito, caño blanco, remate dorado
+function flagPole(rnd, p, L, id) {
+  const T = placeFrame(p)
+  const y = p.y
+  L.boxes.push(T.box(0, 0, 2.2, 2.2, y, 0.35, '#8f8b84'))
+  L.boxes.push(T.box(0, 0, 1.4, 1.4, y + 0.35, 0.3, '#a9a59c'))
+  L.cyls.push({ ...T.W(0, 0), y: y + 0.65, r: 0.09, h: 11.2, color: '#eceff1' })
+  L.cyls.push({ ...T.W(0, 0), y: y + 11.85, r: 0.16, h: 0.3, color: '#d4af37' })
+  // La tela sale hacia +x local desde el mástil
+  L.flags.push({ ...T.W(0.1, 0), y: y + 10.6, ry: p.ry, w: 3.3, h: 2.2, country: p.variant || 'ar' })
+  addPlaceMeta(L, id, p, T, 2.2, 2.2, 12)
+}
 
 function theatre(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)

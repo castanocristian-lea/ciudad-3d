@@ -7,6 +7,7 @@ import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
 import { makeClub } from './music'
+import { flagMaterial } from './flags'
 
 // Música de las discotecas: se escucha la más cercana a quien maneja, camina o mira (la cámara)
 function ClubMusic({ spots }) {
@@ -889,6 +890,24 @@ function euroTexture(kind, text, back) {
   return tex
 }
 
+// Banderas que flamean (mástiles): plano subdividido que arranca en el mástil (x = 0) y va hacia +x local
+const flagGeos = new Map()
+function flagGeo(w, h) {
+  const k = w + 'x' + h
+  if (!flagGeos.has(k)) {
+    const g = new THREE.PlaneGeometry(w, h, 24, 8)
+    g.translate(w / 2, -h / 2, 0)
+    flagGeos.set(k, g)
+  }
+  return flagGeos.get(k)
+}
+function Flags({ flags }) {
+  if (!flags?.length) return null
+  return flags.map((f, i) => (
+    <mesh key={i} position={[f.x, f.y, f.z]} rotation-y={f.ry} geometry={flagGeo(f.w, f.h)} material={flagMaterial(f.country)} castShadow raycast={noRaycast} />
+  ))
+}
+
 function Sign({ s }) {
   if (s.euro) {
     const front = euroTexture(s.euro, s.text, false)
@@ -990,6 +1009,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
           <boxGeometry args={[h.w + 0.4, h.h + 0.4, h.d + 0.4]} />
         </mesh>
       ))}
+      <Flags flags={layout.flags} />
       {layout.signs.map((s, i) => (
         <Sign key={i} s={s} />
       ))}
