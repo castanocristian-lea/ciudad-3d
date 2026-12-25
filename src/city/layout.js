@@ -230,6 +230,7 @@ export function buildLayout(doc) {
     paved: [],
     signs: [],
     flags: [],
+    roundRings: [],
     hits: [],
     labels: [],
     cars: [],
@@ -267,9 +268,12 @@ export function buildLayout(doc) {
   const deriveEdgesCache = deriveEdges(doc)
   // Rotondas: nodos del anillo (sin sendas ni semáforos) e isla verde en el medio
   const roundNode = new Set()
+  // Anillos de autos a nivel: la calzada la dibuja la corona (L.roundRings), no cada tramo curvo
+  const carRingNode = new Set()
   for (const ro of Object.values(doc.roundabouts || {})) {
     if (!ro.ring?.every((n) => doc.nodes[n])) continue
     for (const n of ro.ring) roundNode.add(n)
+    if ((ro.variant === 'calle' || ro.variant === 'avenida') && !ro.ring.some((n) => doc.nodes[n].lv)) for (const n of ro.ring) carRingNode.add(n)
     const V = { calle: 4.5 + 0.4, avenida: 7.5 + 0.4, tranvia: 3.5 + 1, tren: 5.25 + 1 }[ro.variant] || 5
     const r = ro.R - V
     if (r < 2) continue
@@ -586,8 +590,9 @@ export function buildLayout(doc) {
             return along > -0.3 && along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
           })
       : null
+    const flatRing = !e.rail && !e.bridge && carRingNode.has(e.a) && carRingNode.has(e.b)
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: roundNode.has(e.a) && roundNode.has(e.b), hidden: flatRing })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
@@ -624,7 +629,7 @@ export function buildLayout(doc) {
     } else {
       if (e.lane) addLane(L, pts, half, e.lane)
       // Empedradas: sin líneas pintadas (como en el centro de Praga)
-      if (!e.pave) {
+      if (!e.pave && !flatRing) {
         for (const sd of [-1, 1]) {
           const [s0, s1] = e.clr(sd * (half - 0.55), half + 1, half + 1)
           if (!e.bridge && tl > Math.max(0, s0) + Math.max(0, s1) + 2) for (const sp of spans(pts, s0, tl - s1).out) strip(L, sp, sd * (half - 0.55), 0.14, 0.045, 0.012, '#e6e3da')
@@ -753,19 +758,29 @@ export function buildLayout(doc) {
   addTramDepots(L, doc)
   addTramJunctions(L)
   // En un codo de la misma calle el disco queda apenas por debajo de las líneas pintadas (si no, las tapaba)
-  // Rotondas de autos: en cada nodo del anillo un disco de asfalto del ancho del anillo, apenas encima de las calles que
-  // llegan: tapa la cuña que dejaban los tramos curvos al juntarse y el empedrado/asfalto de la calle que se metía en el anillo
+  // Rotondas de autos: el anillo se dibuja como UNA corona de asfalto redonda (CityView RoundRings) apenas encima de
+  // las calles: tapa las cuñas entre tramos curvos y lo que la calle que llega mete adentro. Líneas propias: borde de
+  // adentro entero, borde de afuera cortado en cada entrada y discontinua al medio.
   for (const ro of Object.values(doc.roundabouts || {})) {
     if (!(ro.variant === 'calle' || ro.variant === 'avenida') || !ro.ring?.every((n) => doc.nodes[n])) continue
+    if (ro.ring.some((n) => doc.nodes[n].lv)) continue
+    const inRing = new Set(ro.ring)
+    let rw = 0
+    const entries = []
     for (let i = 0; i < ro.ring.length; i++) {
       const k = ro.ring[i]
-      const n = doc.nodes[k]
-      if (n.lv > 0) continue
       const nb = ro.ring[(i + 1) % ro.ring.length]
-      const s0 = doc.streets?.[k + '|' + nb] || doc.streets?.[nb + '|' + k]
-      const rw = s0?.hw || (ro.variant === 'avenida' ? 7.5 : 4.5)
-      L.discs.push({ x: n.x, y: nodeY(n) + 0.045, z: n.z, r: rw + 0.15, pave: false })
+      rw = Math.max(rw, (doc.streets?.[edgeKey(k, nb)] || {}).hw || 0)
+      for (const st of Object.values(doc.streets || {})) {
+        if (st.a !== k && st.b !== k) continue
+        if (inRing.has(st.a) && inRing.has(st.b)) continue
+        const n = doc.nodes[k]
+        entries.push({ a: Math.atan2(n.z - ro.z, n.x - ro.x), half: st.hw || AVE_W[st.kind] / 2 || ROAD_W[st.kind] / 2 || half })
+      }
     }
+    rw ||= ro.variant === 'avenida' ? 7.5 : 4.5
+    const ys = ro.ring.map((k) => nodeY(doc.nodes[k]))
+    L.roundRings.push({ x: ro.x, z: ro.z, y: ys.reduce((a, b) => a + b, 0) / ys.length, rIn: ro.R - rw, rOut: ro.R + rw, entries })
   }
   for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0) && !roundNode.has(k)) L.discs.push({ x: n.x, y: nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
   addStreetSigns(L, doc, half)

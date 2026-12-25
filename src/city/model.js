@@ -515,6 +515,129 @@ export function joinCloseRingNodes(doc) {
   return out
 }
 
+// Sentido de giro de un anillo (contrarreloj visto de arriba): oneway según el orden de la clave
+function orientRing(out, r, V) {
+  const ring = new Set(r.ring)
+  const ang = (id) => Math.atan2(out.nodes[id].z - r.z, out.nodes[id].x - r.x)
+  const streets = { ...out.streets }
+  for (const [k, st] of Object.entries(streets)) {
+    if (!ring.has(st.a) || !ring.has(st.b)) continue
+    let dA = ang(st.b) - ang(st.a)
+    while (dA < 0) dA += Math.PI * 2
+    const q = dA < Math.PI ? st.b : st.a
+    const [x1] = k.split('|')
+    const n = { ...st, hw: V.hw, oneway: x1 === q ? 1 : -1 }
+    delete n.kind
+    streets[k] = n
+  }
+  return { ...out, streets }
+}
+
+// Calles y avenidas que terminan cerca de una rotonda de autos (punta suelta a ≤ R + ancho + 15 m del centro,
+// apuntando hacia ella) se enganchan solas al anillo: al nodo del anillo de ese lado si está cerca, o a uno nuevo
+// que parte el tramo curvo justo ahí. Corre en upgradeDoc y después de trazar cada calle.
+export function attachToRings(doc) {
+  let out = doc
+  for (const rid of Object.keys(doc.roundabouts || {})) {
+    let r = out.roundabouts[rid]
+    const V = ROUNDABOUT[r?.variant]
+    if (!V || V.rail || !V.hw || !r.ring?.length || !r.ring.every((n) => out.nodes[n])) continue
+    if (r.ring.some((n) => out.nodes[n].lv)) continue
+    let changed = false
+    for (let guard = 0; guard < 16; guard++) {
+      const ringSet = new Set(r.ring)
+      const deg = {}
+      const arm = {}
+      for (const [k, st] of Object.entries(out.streets)) {
+        for (const n of [st.a, st.b]) deg[n] = (deg[n] || 0) + 1
+        arm[st.a] = { k, st, o: st.b }
+        arm[st.b] = { k, st, o: st.a }
+      }
+      const blockNodes = new Set(Object.values(out.blocks || {}).flatMap((b) => b.n))
+      const center = r.center
+      let pick = null
+      for (const [id, n] of Object.entries(out.nodes)) {
+        if (deg[id] !== 1 || ringSet.has(id) || blockNodes.has(id) || n.lv || n.lot || id === center) continue
+        const a = arm[id]
+        if (!a || a.st.rail || a.st.bridge || (r.through || []).includes(a.k)) continue
+        const d = Math.hypot(n.x - r.x, n.z - r.z)
+        const ahw = a.st.hw || KIND_HW[a.st.kind] || 4
+        if (d > r.R + V.hw + ahw + 15) continue
+        const O = out.nodes[a.o]
+        if (!O) continue
+        // Que apunte hacia la rotonda (o ya esté encima del anillo)
+        const ux = n.x - O.x
+        const uz = n.z - O.z
+        const l = Math.hypot(ux, uz) || 1
+        const dot = (ux * (r.x - n.x) + uz * (r.z - n.z)) / (l * (d || 1))
+        if (d > r.R + V.hw && dot < 0.3) continue
+        if (!pick || d < pick.d) pick = { id, d, ahw }
+      }
+      if (!pick) break
+      const P = out.nodes[pick.id]
+      const a = Math.atan2(P.z - r.z, P.x - r.x)
+      const angOf = (k) => Math.atan2(out.nodes[k].z - r.z, out.nodes[k].x - r.x)
+      const dAng = (x, y) => Math.abs(((x - y + Math.PI * 3) % (Math.PI * 2)) - Math.PI)
+      let target = null
+      let best = Infinity
+      for (const k of r.ring) {
+        const dd = dAng(angOf(k), a) * r.R
+        if (dd < best) (best = dd), (target = k)
+      }
+      out = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, curves: { ...(out.curves || {}) } }
+      if (best > pick.ahw + 3) {
+        // Nodo nuevo en el anillo: parte el tramo curvo que pasa por ese ángulo
+        const ring = r.ring
+        let i0 = -1
+        for (let i = 0; i < ring.length; i++) {
+          const a0 = angOf(ring[i])
+          let a1 = angOf(ring[(i + 1) % ring.length])
+          let aa = a
+          if (a1 <= a0) a1 += Math.PI * 2
+          if (aa < a0) aa += Math.PI * 2
+          if (aa > a0 && aa < a1) {
+            i0 = i
+            break
+          }
+        }
+        if (i0 < 0) break
+        const A = ring[i0]
+        const Bn = ring[(i0 + 1) % ring.length]
+        const nid = `n${out.nextId}`
+        out.nextId = out.nextId + 1
+        const px = r.x + Math.cos(a) * r.R
+        const pz = r.z + Math.sin(a) * r.R
+        out.nodes[nid] = { x: px, y: Math.max(0, heightAt(out.terrain, px, pz)), z: pz }
+        const old = edgeKey(A, Bn)
+        const st0 = out.streets[old] || { hw: V.hw, bridge: false }
+        delete out.streets[old]
+        delete out.curves[old]
+        for (const [p0, p1] of [
+          [A, nid],
+          [nid, Bn],
+        ]) {
+          const k = edgeKey(p0, p1)
+          const [x1, x2] = k.split('|')
+          out.streets[k] = { ...st0, a: x1, b: x2 }
+          const s0 = angOf(p0)
+          let s1 = angOf(p1)
+          if (s1 <= s0) s1 += Math.PI * 2
+          const am = (s0 + s1) / 2
+          const rr = r.R / Math.cos((s1 - s0) / 2)
+          out.curves[k] = { x: r.x + Math.cos(am) * rr, z: r.z + Math.sin(am) * rr }
+        }
+        r = { ...r, ring: [...ring.slice(0, i0 + 1), nid, ...ring.slice(i0 + 1)] }
+        out.roundabouts = { ...out.roundabouts, [rid]: r }
+        target = nid
+      }
+      out = mergeNodes(out, pick.id, target)
+      changed = true
+    }
+    if (changed) out = orientRing(out, out.roundabouts[rid], V)
+  }
+  return out === doc ? doc : joinCloseRingNodes(out)
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -540,7 +663,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))
+  return nameStations(snapSignals(repairTramNet(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))
 }
 
 // ---------- Rotondas ----------

@@ -244,6 +244,19 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     for (const s of st) (hash[Math.floor(s.x / 12) + ',' + Math.floor(s.z / 12)] ||= []).push(s)
     // Quién está cruzando cada esquina ahora
     const occ = {}
+    // Rotondas: quién viene por el anillo hacia cada nodo (o lo está pasando) → los que entran le ceden el paso
+    const ringNear = {}
+    const ringNode = new Set()
+    for (const x of R) if (x.ok && x.r.ring) ringNode.add(x.a), ringNode.add(x.b)
+    for (const s of st) {
+      const x = R[s.ri]
+      if (x.r.ring) {
+        const toEnd = s.dir > 0 ? x.total - s.d : s.d
+        const fromStart = s.dir > 0 ? s.d : x.total - s.d
+        if (toEnd < 22) ringNear[s.dir > 0 ? x.b : x.a] = true
+        if (fromStart < 6) ringNear[s.dir > 0 ? x.a : x.b] = true
+      }
+    }
     for (const s of st) {
       const x = R[s.ri]
       const toEnd = s.dir > 0 ? x.total - s.d : s.d
@@ -268,7 +281,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           if (light !== 'g' && stop > -0.5 && !(light === 'y' && stop < 3)) want = Math.min(want, Math.max(0, stop) * 0.9)
         }
         // Esquina sin semáforo: si otro la está cruzando, espera
-        if (!s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
+        const onRing = !!x.r.ring
+        if (!onRing && ringNode.has(node)) {
+          // Entra a la rotonda: cede el paso al que viene por el anillo
+          const stop = remain - (nodeR[node] + 2)
+          if (ringNear[node] && stop > -1.5) {
+            s.yieldT = (s.yieldT || 0) + k
+            if (s.yieldT < 9) want = Math.min(want, Math.max(0, stop) * 0.9)
+          } else s.yieldT = 0
+        } else if (!onRing && !s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           const stop = remain - (nodeR[node] + 3)
           if (stop > -1) want = Math.min(want, Math.max(0, stop) * 0.9)
         }
@@ -320,6 +341,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             for (let dz = -R2; dz <= R2; dz++)
               for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
                 if (o2 === s || (o2.py !== undefined && s.py !== undefined && Math.abs(o2.py - s.py) > 3)) continue
+                // En el anillo solo frena por los que ya están en el anillo (los que esperan para entrar ceden)
+                if (x.r.ring && !R[o2.ri].r.ring) continue
                 const ox = o2.x - s.x
                 const oz = o2.z - s.z
                 const along = ox * fx + oz * fz

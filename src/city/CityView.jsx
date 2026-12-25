@@ -8,6 +8,7 @@ import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
 import { makeClub } from './music'
 import { flagMaterial } from './flags'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // Música de las discotecas: se escucha la más cercana a quien maneja, camina o mira (la cámara)
 function ClubMusic({ spots }) {
@@ -565,8 +566,9 @@ function useCuts(cuts) {
   }, [cuts])
 }
 
-function RoadSets({ roads, road, cuts }) {
+function RoadSets({ roads: all, road, cuts }) {
   useCuts(cuts)
+  const roads = useMemo(() => all.filter((r) => !r.hidden), [all])
   const sets = useMemo(() => ({
     calles: roads.filter((r) => !r.rail && !r.kind && !r.pave),
     empedradas: roads.filter((r) => !r.rail && !r.kind && r.pave),
@@ -908,6 +910,51 @@ function Flags({ flags }) {
   ))
 }
 
+// Corona de asfalto de cada rotonda de autos (layout.roundRings) con sus líneas pintadas
+function RoundRings({ rings }) {
+  const geos = useMemo(
+    () =>
+      (rings || []).map((r) => {
+        // Ángulo del mundo a → theta de RingGeometry acostada (rotateX −90°): theta = −a
+        const arc = (r1, r2, a0, a1) => new THREE.RingGeometry(r1, r2, Math.max(2, Math.ceil(((a1 - a0) * r2) / 1.2)), 1, -a1, a1 - a0)
+        const base = new THREE.RingGeometry(r.rIn, r.rOut, 96, 1)
+        const lines = []
+        lines.push(arc(r.rIn + 0.25, r.rIn + 0.4, 0, Math.PI * 2))
+        // Borde de afuera: sin pintar donde entra cada calle
+        const gaps = r.entries.map((e) => ({ a: e.a, w: (e.half + 1.2) / r.rOut }))
+        const N = 180
+        let start = null
+        for (let i = 0; i <= N; i++) {
+          const a = (i / N) * Math.PI * 2
+          const inGap = i < N && gaps.some((g) => Math.abs(((a - g.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < g.w)
+          if (!inGap && start === null && i < N) start = a
+          if ((inGap || i === N) && start !== null) {
+            lines.push(arc(r.rOut - 0.4, r.rOut - 0.25, start, a))
+            start = null
+          }
+        }
+        // Discontinua al medio (dos carriles)
+        const rm = (r.rIn + r.rOut) / 2
+        const nd = Math.max(8, Math.round((Math.PI * 2 * rm) / 6))
+        for (let i = 0; i < nd; i++) {
+          const a0 = (i / nd) * Math.PI * 2
+          lines.push(arc(rm - 0.08, rm + 0.08, a0, a0 + 3 / rm))
+        }
+        const lg = mergeGeometries(lines)
+        for (const g of [base, lg]) g.rotateX(-Math.PI / 2)
+        lines.forEach((g) => g.dispose())
+        return { base, lg }
+      }),
+    [rings],
+  )
+  return (rings || []).map((r, i) => (
+    <group key={i} position={[r.x, r.y, r.z]}>
+      <mesh geometry={geos[i].base} material={materials.asphalt} position-y={0.13} receiveShadow raycast={noRaycast} />
+      <mesh geometry={geos[i].lg} material={materials.dash} position-y={0.145} raycast={noRaycast} />
+    </group>
+  ))
+}
+
 function Sign({ s }) {
   if (s.euro) {
     const front = euroTexture(s.euro, s.text, false)
@@ -1010,6 +1057,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
         </mesh>
       ))}
       <Flags flags={layout.flags} />
+      <RoundRings rings={layout.roundRings} />
       {layout.signs.map((s, i) => (
         <Sign key={i} s={s} />
       ))}
