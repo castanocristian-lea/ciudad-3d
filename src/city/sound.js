@@ -105,6 +105,36 @@ export function makeEngine(big = false) {
   }
 }
 
+// Aviso de estación por altoparlante: "ding-dong" suave (dos notas)
+export function stationChime() {
+  const a = audio()
+  if (!a) return
+  const out = a.createGain()
+  out.gain.value = 0.22
+  out.connect(a.destination)
+  ;[
+    [784, 0],
+    [622, 0.42],
+  ].forEach(([f, t]) => {
+    const t0 = a.currentTime + t
+    for (const [m, v] of [
+      [1, 1],
+      [2, 0.25],
+    ]) {
+      const o = a.createOscillator()
+      const g = a.createGain()
+      o.type = 'sine'
+      o.frequency.value = f * m
+      g.gain.setValueAtTime(0.0001, t0)
+      g.gain.exponentialRampToValueAtTime(v, t0 + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.1)
+      o.connect(g).connect(out)
+      o.start(t0)
+      o.stop(t0 + 1.2)
+    }
+  })
+}
+
 // Campana del tranvía: "ding-ding" metálico (parciales inarmónicos que se apagan solos)
 export function tramBell(times = 2) {
   const a = audio()

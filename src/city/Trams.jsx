@@ -4,11 +4,12 @@ import * as THREE from 'three'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
-import { makeTramSound, tramBell } from './sound'
+import { makeTramSound, stationChime, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
-export const tramLive = { trams: [], net: null, driven: null, ctl: { pref: 0, v: 0, stop: '' } }
+// tramLive.ridden = el tranvía donde el usuario va sentado de pasajero (lo maneja la simulación)
+export const tramLive = { trams: [], net: null, driven: null, ridden: null, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '' } }
 // Para probar en desarrollo (consola): window.__tramLive
 if (import.meta.env.DEV) window.__tramLive = tramLive
 
@@ -281,6 +282,7 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
     // Paradas: lugares de tranvía a ≤ 16 m de una vía
     for (const t of net.T) {
       t.stops = []
+      t.stopNames = []
       for (const s of stops) {
         let best = null
         for (let i = 1; i < t.pts.length; i++) {
@@ -293,7 +295,10 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
           const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
           if (dd < 22 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
         }
-        if (best) t.stops.push(best.d)
+        if (best && !t.stops.some((d0) => Math.abs(d0 - best.d) < 25)) {
+          t.stops.push(best.d)
+          t.stopNames.push(s.name || 'Parada')
+        }
       }
       // Semáforos sueltos al lado de la vía (≤ 12 m)
       t.lights = []
@@ -409,6 +414,7 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
         const r = advance(tr, net, tr.v * k, null, rnd)
         if (r === 'end') {
           // Terminal: espera y vuelve
+          tr.endAt = true
           tr.v = 0
           tr.pause = 8 + rnd() * 6
           turnAround(tr, net)
@@ -478,7 +484,9 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
       if (!m) continue
       let c = 0
       for (const tr of trams) {
+        const inside = tr === tramLive.ridden
         tr.secs.forEach((s, si) => {
+          if (inside && si === 1 && (per === 'all' || per === 'mid')) return
           if (per === 'front' && si !== 0) return
           if (per === 'back' && si !== NSEC - 1) return
           if (per === 'mid' && si !== 1) return
@@ -522,19 +530,60 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
 // Manejar un tranvía: ↑/W acelera, ↓/S frena, Espacio = freno de emergencia, ←/→ eligen el desvío de la próxima esquina,
 // R cambia de cabina (vuelve por donde vino, en las terminales), C cámara adentro/afuera, Esc o B bajarse,
 // Espacio = campana, Shift = freno de emergencia
+// Anuncio por altoparlante: "ding-dong" + voz en castellano + cartel en el HUD
+export function announce(text) {
+  tramLive.ctl.ann = text
+  tramLive.ctl.annT = performance.now()
+  stationChime()
+  try {
+    const S = window.speechSynthesis
+    if (!S) return
+    S.cancel()
+    const u = new SpeechSynthesisUtterance(text)
+    const vs = S.getVoices()
+    const v = vs.find((x) => /^es[-_](AR|419|US|MX)/i.test(x.lang)) || vs.find((x) => /^es/i.test(x.lang))
+    if (v) u.voice = v
+    u.lang = v?.lang || 'es-AR'
+    u.rate = 0.95
+    setTimeout(() => S.speak(u), 1000)
+  } catch {
+    /* sin voz */
+  }
+}
+
+// Parada adelante en la vía actual (dd = metros desde la trompa) y parada donde está detenido ahora
+function stopsAround(tram, net) {
+  if (tram.li !== undefined && tram.li !== null) return { next: null, here: null }
+  const t = net.T[tram.ti]
+  let next = null
+  let here = null
+  ;(t.stops || []).forEach((sd, i) => {
+    const dd = (sd - tram.d) * tram.dir
+    const name = t.stopNames?.[i] || 'Parada'
+    if (Math.abs(dd + LEN / 2) < 7 && Math.abs(tram.v) < 0.4) here = name
+    // Sigue siendo la próxima hasta que el tranvía la pasó del todo (frenando queda la trompa medio tranvía más allá)
+    else if (dd > -LEN / 2 - 3 && (!next || dd < next.dd)) next = { dd, name }
+  })
+  return { next, here }
+}
+
 export function TramDrive({ tram, onExit }) {
   const { camera, controls } = useThree()
   const keys = useRef(new Set())
   const view = useRef('adentro')
   const cam = useRef(null)
+  const ann = useRef({ next: null, here: null, endSaid: false, exitAt: 0 })
+  const yaw = useRef(0)
+  const inner = useRef(null)
   const sound = useMemo(() => makeTramSound(), [tram])
   useEffect(() => () => sound.stop(), [sound])
 
   useEffect(() => {
     if (!tram || !controls) return
     tramLive.driven = tram
-    tramLive.ctl = { pref: 0, v: tram.v, stop: '' }
+    tramLive.ctl = { pref: 0, v: tram.v, stop: '', mode: tramLive.ctl.mode || 'manejar', ann: '', annT: 0, nextName: '' }
     tram.pause = 0
+    tram.endAt = false
     // Al subir: la campana de siempre
     tramBell(1)
     const saved = { fov: camera.fov, near: camera.near, far: camera.far }
@@ -545,6 +594,8 @@ export function TramDrive({ tram, onExit }) {
     camera.updateProjectionMatrix()
     return () => {
       tramLive.driven = null
+      tramLive.ridden = null
+      window.speechSynthesis?.cancel()
       live.player = null
       camera.fov = saved.fov
       camera.near = saved.near
@@ -570,11 +621,15 @@ export function TramDrive({ tram, onExit }) {
         tramBell(2)
       }
       if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'afuera' : 'adentro'
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') tramLive.ctl.pref = tramLive.ctl.pref === 1 ? 0 : 1
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') tramLive.ctl.pref = tramLive.ctl.pref === -1 ? 0 : -1
-      if (e.code === 'KeyR' && Math.abs(tram.v) < 0.3) {
+      // P = pasar de manejar a ir sentado (y al revés)
+      if (e.code === 'KeyP') tramLive.ctl.mode = tramLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
+      const rider = tramLive.ctl.mode === 'pasajero'
+      if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) tramLive.ctl.pref = tramLive.ctl.pref === 1 ? 0 : 1
+      if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) tramLive.ctl.pref = tramLive.ctl.pref === -1 ? 0 : -1
+      if (!rider && e.code === 'KeyR' && Math.abs(tram.v) < 0.3) {
         // Cambio de cabina: vuelve por el otro carril
         turnAround(tram, tramLive.net)
+        tram.endAt = false
         tramLive.ctl.stop = ''
       }
       keys.current.add(e.code)
@@ -593,6 +648,77 @@ export function TramDrive({ tram, onExit }) {
     if (!tram || !net) return
     const k = Math.min(dt, 0.05)
     const K = keys.current
+    // Pasajero: lo maneja la simulación (para en las paradas, respeta semáforos); el usuario va sentado
+    const rider = tramLive.ctl.mode === 'pasajero'
+    if (rider && tramLive.driven === tram) {
+      tramLive.driven = null
+      tramLive.ridden = tram
+      live.player = null
+      tram.pause = Math.max(tram.pause || 0, 0)
+    } else if (!rider && tramLive.ridden === tram) {
+      tramLive.ridden = null
+      tramLive.driven = tram
+      tram.pause = 0
+    }
+    // Mirar para los costados sentado (← →)
+    if (rider) {
+      if (K.has('ArrowLeft') || K.has('KeyA')) yaw.current = Math.min(1.9, yaw.current + 1.4 * k)
+      if (K.has('ArrowRight') || K.has('KeyD')) yaw.current = Math.max(-1.9, yaw.current - 1.4 * k)
+    }
+    // Anuncios: próxima estación / estación / terminal (manejando o de pasajero)
+    {
+      const A = ann.current
+      const { next, here } = stopsAround(tram, net)
+      tramLive.ctl.nextName = next?.name || ''
+      if (tram.endAt && !A.endSaid) {
+        A.endSaid = true
+        announce('Fin del recorrido. Por favor, todos los pasajeros deben descender. Gracias por viajar en tranvía.')
+        if (rider) A.exitAt = performance.now() + 11000
+      } else if (!tram.endAt && A.endSaid && Math.abs(tram.v) > 1) A.endSaid = false
+      if (here && here !== A.here) {
+        A.here = here
+        A.last = here
+        A.next = here
+        announce(`Estación ${here}.`)
+      } else if (!here && next && next.name !== A.next && next.name !== A.last && Math.abs(tram.v) > 1 && !tram.endAt) {
+        A.next = next.name
+        A.here = null
+        announce(`Próxima estación: ${next.name}.`)
+      }
+      if (rider && A.exitAt && performance.now() > A.exitAt) {
+        A.exitAt = 0
+        return onExit()
+      }
+    }
+    if (rider) {
+      tramLive.ctl.v = tram.v
+      sound.set(tram.v, tram.v > 0.3, document.hidden ? 0 : 0.7)
+      const m = tram.secs?.[1]
+      const g = inner.current
+      if (m && g) {
+        g.visible = true
+        g.position.set(m.x, m.y, m.z)
+        g.rotation.set(0, m.ry, 0)
+        g.updateMatrixWorld()
+      }
+      if (!m) return
+      const fx = Math.sin(m.ry)
+      const fz = Math.cos(m.ry)
+      if (view.current === 'adentro') {
+        // Sentado del lado izquierdo, mirando hacia adelante (o por la ventana con ← →)
+        const px = m.x + fz * 0.6 - fx * 0.55
+        const pz = m.z - fx * 0.6 - fz * 0.55
+        const py = m.y + 1.85
+        const a = m.ry + yaw.current
+        camera.position.set(px, py, pz)
+        camera.lookAt(px + Math.sin(a) * 10, py - 0.25, pz + Math.cos(a) * 10)
+      } else {
+        camera.position.set(m.x - fx * 30, m.y + 12, m.z - fz * 30)
+        camera.lookAt(m.x + fx * 8, m.y + 2, m.z + fz * 8)
+      }
+      return
+    }
+    if (inner.current) inner.current.visible = false
     const gas = K.has('ArrowUp') || K.has('KeyW')
     const brake = K.has('ArrowDown') || K.has('KeyS')
     const emer = K.has('ShiftLeft') || K.has('ShiftRight')
@@ -604,6 +730,7 @@ export function TramDrive({ tram, onExit }) {
       const r = advance(tram, net, tram.v * k, tramLive.ctl.pref, Math.random)
       if (r === 'end') {
         tram.v = 0
+        tram.endAt = true
         tramLive.ctl.stop = 'Fin de la vía: R para cambiar de cabina y volver'
       } else if (tramLive.ctl.stop && tram.v > 0.5) tramLive.ctl.stop = ''
       // Después de pasar el desvío, la elección vuelve a "derecho"
@@ -650,7 +777,74 @@ export function TramDrive({ tram, onExit }) {
     camera.position.copy(cam.current)
     camera.lookAt(lx, ly, lz)
   })
-  return null
+  return <TramInterior ref={inner} />
+}
+
+// Interior del módulo del medio (se dibuja en lugar de ese módulo cuando vas de pasajero):
+// piso, asientos de a dos, caños amarillos, ventanas abiertas a la calle, luces del techo y algunos pasajeros
+const IN = {
+  floor: new THREE.MeshStandardMaterial({ color: '#3a3d40', roughness: 0.9 }),
+  wall: new THREE.MeshStandardMaterial({ color: '#e9e1cc', roughness: 0.6 }),
+  red: M.red,
+  seat: new THREE.MeshStandardMaterial({ color: '#7a1f2b', roughness: 0.85 }),
+  pole: new THREE.MeshStandardMaterial({ color: '#f2c230', roughness: 0.35, metalness: 0.4 }),
+  ceil: new THREE.MeshStandardMaterial({ color: '#d9dadb', roughness: 0.7 }),
+  lamp: new THREE.MeshStandardMaterial({ color: '#fff6e0', emissive: '#fff1cf', emissiveIntensity: 1.2 }),
+  glass: new THREE.MeshStandardMaterial({ color: '#cfe6f0', transparent: true, opacity: 0.08, roughness: 0.05, depthWrite: false }),
+}
+const PAX = ['#2e4a7d', '#6b3e26', '#3d6b45', '#8a2d3b', '#444', '#a3873c']
+function TramInterior({ ref }) {
+  const pieces = useMemo(() => {
+    const L = []
+    const b = (m, x, y, z, w, h, d) => L.push([m, x, y, z, w, h, d])
+    const H = SEC
+    b('floor', 0, 0.7, 0, 2.36, 0.08, H)
+    for (const sx of [-1, 1]) {
+      b('wall', sx * 1.22, 1.22, 0, 0.06, 1.05, H) // pared bajo las ventanas
+      b('red', sx * 1.2, 1.76, 0, 0.04, 0.05, H) // moldura
+      b('wall', sx * 1.22, 2.95, 0, 0.06, 0.4, H) // sobre las ventanas
+      b('glass', sx * 1.235, 2.25, 0, 0.02, 0.95, H)
+      for (let z = -H / 2; z <= H / 2 + 0.01; z += 1.56) b('red', sx * 1.22, 2.25, z, 0.07, 0.98, 0.1) // parantes de las ventanas
+      // Asientos de a dos mirando adelante
+      for (let z = -H / 2 + 1.1; z < H / 2 - 0.6; z += 1.5) {
+        b('seat', sx * 0.68, 1.1, z, 0.95, 0.12, 0.48)
+        b('seat', sx * 0.68, 1.4, z - 0.26, 0.95, 0.5, 0.08)
+        b('pole', sx * 0.68, 0.9, z, 0.6, 0.3, 0.06)
+      }
+    }
+    // Pasillo: caños verticales y pasamanos
+    for (let z = -H / 2 + 1; z < H / 2; z += 2.2) for (const sx of [-1, 1]) b('pole', sx * 0.2, 1.9, z, 0.04, 2.4, 0.04)
+    for (const sx of [-1, 1]) b('pole', sx * 0.38, 2.85, 0, 0.035, 0.035, H)
+    b('ceil', 0, 3.17, 0, 2.5, 0.06, H)
+    for (let z = -H / 2 + 0.8; z < H / 2; z += 1.6) b('lamp', 0, 3.12, z, 0.9, 0.03, 0.5)
+    // Fuelle hacia los otros módulos (con el paso en el medio)
+    for (const sz of [-1, 1]) {
+      for (const sx of [-1, 1]) b('wall', sx * 0.95, 1.95, (sz * H) / 2, 0.55, 2.5, 0.06)
+      b('wall', 0, 2.95, (sz * H) / 2, 1.4, 0.45, 0.06)
+    }
+    // Algunos pasajeros sentados (del lado de enfrente y adelante)
+    let i = 0
+    for (let z = -H / 2 + 1.1; z < H / 2 - 0.6; z += 1.5)
+      for (const sx of [-1, 1]) {
+        // El asiento del usuario (derecha, fila del medio) queda libre
+        if ((i++ * 7) % 3 === 0 || (sx === 1 && Math.abs(z + 0.6) < 0.1)) continue
+        const c = PAX[i % PAX.length]
+        const xs = sx * (i % 2 ? 0.45 : 0.9)
+        L.push([c, xs, 1.55, z + 0.02, 0.4, 0.62, 0.3])
+        L.push(['#d9a77e', xs, 2.03, z + 0.02, 0.2, 0.24, 0.22])
+      }
+    return L
+  }, [])
+  const mats = useMemo(() => ({}), [])
+  const matOf = (k) => IN[k] || (mats[k] ||= new THREE.MeshStandardMaterial({ color: k, roughness: 0.8 }))
+  return (
+    <group ref={ref} visible={false}>
+      {pieces.map(([m, x, y, z, w, h, d], i) => (
+        <mesh key={i} geometry={box} material={matOf(m)} position={[x, y, z]} scale={[w, h, d]} raycast={() => null} />
+      ))}
+      <pointLight position={[0, 2.9, 0]} intensity={4} distance={9} decay={1.6} color="#fff1d6" />
+    </group>
+  )
 }
 
 export function TramHud({ onExit }) {
@@ -662,7 +856,45 @@ export function TramHud({ onExit }) {
   const c = tramLive.ctl
   const kmh = Math.round((c.v || 0) * 3.6)
   const pref = c.pref === 1 ? '⬅ izquierda' : c.pref === -1 ? 'derecha ➡' : '⬆ derecho'
+  const rider = c.mode === 'pasajero'
+  const showAnn = c.ann && performance.now() - c.annT < 9000
+  const setMode = (m) => {
+    c.mode = m
+  }
+  const modes = (
+    <div className="flex overflow-hidden rounded-full bg-white/10 text-xs">
+      <button onClick={() => setMode('manejar')} className={`px-3 py-1 ${!rider ? 'bg-sky-500' : 'hover:bg-white/15'}`} title="Manejar el tranvía (P)">🕹 Manejar</button>
+      <button onClick={() => setMode('pasajero')} className={`px-3 py-1 ${rider ? 'bg-sky-500' : 'hover:bg-white/15'}`} title="Ir sentado de pasajero (P)">🪑 Sentarme</button>
+    </div>
+  )
+  const banner = (
+    <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 text-center">
+      {showAnn && <div className="mb-1 rounded-xl bg-[#111]/85 px-5 py-2 font-mono text-lg font-semibold tracking-wide text-amber-300 shadow-xl">🔊 {c.ann}</div>}
+      {c.nextName && <div className="inline-block rounded-full bg-black/60 px-3 py-1 text-xs text-white/85">Próxima estación: <b>{c.nextName}</b></div>}
+    </div>
+  )
+  if (rider)
+    return (
+      <>
+        {banner}
+        <div className="pointer-events-auto absolute bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-black/65 px-4 py-2 text-white shadow-xl backdrop-blur">
+          <span className="text-2xl">🪑</span>
+          <div className="text-center">
+            <div className="text-2xl font-semibold tabular-nums">{kmh}</div>
+            <div className="text-[10px] uppercase tracking-wide text-white/60">km/h</div>
+          </div>
+          <div className="text-xs leading-5 text-white/80">
+            <div>Vas sentado de pasajero</div>
+            <div className="text-white/55">← → mirar por la ventana · C cámara · P manejar · Esc bajarse</div>
+          </div>
+          {modes}
+          <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
+        </div>
+      </>
+    )
   return (
+    <>
+    {banner}
     <div className="pointer-events-auto absolute bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-black/65 px-4 py-2 text-white shadow-xl backdrop-blur">
       <span className="text-2xl">🚋</span>
       <div className="text-center">
@@ -676,7 +908,9 @@ export function TramHud({ onExit }) {
         {c.stop && <div className="text-amber-300">{c.stop}</div>}
       </div>
       <button onClick={() => tramBell(2)} title="Campana (Espacio)" className="rounded-full bg-white/15 px-2.5 py-1 text-lg hover:bg-white/25">🔔</button>
+      {modes}
       <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
     </div>
+    </>
   )
 }

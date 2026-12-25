@@ -316,7 +316,7 @@ export default function App() {
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)
-  const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia').map((q) => ({ x: q.x, z: q.z })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central').map((q) => ({ x: q.x, z: q.z, name: q.name })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {
     const d = openRef.current?.doc
