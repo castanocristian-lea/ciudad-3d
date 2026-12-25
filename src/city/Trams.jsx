@@ -23,7 +23,7 @@ const DEC = 1.6
 
 // Red de vías (layout.tramNet): cada vía con su carril de ida y vuelta (off), dónde terminan los rieles (cuts)
 // y, en cada punta, las curvas de la esquina hacia las otras vías (links, ya con el carril incluido)
-export function buildTramNet(tn) {
+export function buildTramNet(tn, docLines) {
   const T = []
   const idx = {}
   for (const [k, r] of (tn?.tracks || []).entries()) {
@@ -33,7 +33,7 @@ export function buildTramNet(tn) {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, next: [[], []] })
+    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {
@@ -46,7 +46,17 @@ export function buildTramNet(tn) {
     links.push({ pts: l.pts, acc, total: acc[acc.length - 1], j, ej: l.ej })
     T[i].next[l.ei].push(li)
   }
-  return { T, links }
+  // Líneas numeradas (doc.lines): qué vías recorre cada una; los tranvías automáticos no salen de la suya
+  const byKey = {}
+  T.forEach((t, i) => (byKey[t.key] = i))
+  const lines = []
+  for (const l of Object.values(docLines || {}).sort((a, b) => a.num - b.num)) {
+    const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
+    if (!set.size) continue
+    for (const i of set) (T[i].lines ||= []).push(lines.length)
+    lines.push({ num: l.num, set })
+  }
+  return { T, links, lines }
 }
 
 // Hasta dónde llega el tranvía en esa punta: si hay curva, hasta donde empieza; si no, hasta el final
@@ -122,8 +132,14 @@ function advance(tr, net, dist, pref, rnd) {
     }
     tr.d = lim
     left -= Math.max(0, room)
-    const opts = t.next[end]
+    let opts = t.next[end]
     if (!opts.length) return 'end'
+    // Siguiendo su línea (bots y pasajero): solo curvas hacia vías de la línea; si no hay, es la cabecera
+    if ((pref === null || pref === undefined) && tr.line !== undefined && net.lines[tr.line]) {
+      const ls = net.lines[tr.line].set
+      opts = opts.filter((li) => ls.has(net.links[li].j) && net.links[li].j !== tr.ti)
+      if (!opts.length) return 'end'
+    }
     let pick
     if (pref === null || pref === undefined) pick = opts[Math.floor(rnd() * opts.length)]
     else {
@@ -258,8 +274,8 @@ const PANTO = [
   ['dark', 0, 4.2, 0, 1.6, 0.05, 0.08],
 ]
 
-export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] }) {
-  const net = useMemo(() => buildTramNet(tramNet), [tramNet])
+export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots = [] }) {
+  const net = useMemo(() => buildTramNet(tramNet, lines), [tramNet, lines])
   const sim = useMemo(() => {
     const rnd = mulberry(91)
     const trams = []
@@ -272,7 +288,7 @@ export function Trams({ tramNet, stops = [], lightNodes = {}, lightSpots = [] })
     let next = step / 2
     net.T.forEach((t, ti) => {
       while (next < acc + t.total && trams.length < n) {
-        const tr = { ti, d: next - acc, dir: trams.length % 2 ? -1 : 1, v: 0, vmax: VMAX * (0.85 + rnd() * 0.2), pause: rnd() * 4, lastStop: -1 }
+        const tr = { ti, d: next - acc, dir: trams.length % 2 ? -1 : 1, v: 0, vmax: VMAX * (0.85 + rnd() * 0.2), pause: rnd() * 4, lastStop: -1, line: t.lines?.[trams.length % (t.lines?.length || 1)] }
         resetTrail(tr, net)
         trams.push(tr)
         next += step
@@ -858,6 +874,8 @@ export function TramHud({ onExit }) {
   const pref = c.pref === 1 ? '⬅ izquierda' : c.pref === -1 ? 'derecha ➡' : '⬆ derecho'
   const rider = c.mode === 'pasajero'
   const showAnn = c.ann && performance.now() - c.annT < 9000
+  const myTram = tramLive.ridden || tramLive.driven
+  const lineNum = tramLive.net?.lines?.[myTram?.line]?.num
   const setMode = (m) => {
     c.mode = m
   }
@@ -870,6 +888,7 @@ export function TramHud({ onExit }) {
   const banner = (
     <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 text-center">
       {showAnn && <div className="mb-1 rounded-xl bg-[#111]/85 px-5 py-2 font-mono text-lg font-semibold tracking-wide text-amber-300 shadow-xl">🔊 {c.ann}</div>}
+      {lineNum && <div className="mr-1 inline-block rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">Línea {lineNum}</div>}
       {c.nextName && <div className="inline-block rounded-full bg-black/60 px-3 py-1 text-xs text-white/85">Próxima estación: <b>{c.nextName}</b></div>}
     </div>
   )

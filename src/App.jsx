@@ -394,7 +394,7 @@ export default function App() {
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
-            {layout && <Trams tramNet={layout.tramNet} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
+            {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
             {net && <NetOverlay layout={layout} places={doc.places} net={net} />}
           </Editor>

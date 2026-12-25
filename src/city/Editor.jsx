@@ -13,6 +13,7 @@ import {
   mergeNodes,
   attachToRings,
   pathOnStreets,
+  assignTramLines,
   nearestStreetNode,
   nameStations,
   STATION_TYPES,
@@ -853,6 +854,20 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
 
   // Vías y calles con exactamente el mismo sistema: cuadra por cuadra, Shift sigue desde la última esquina
   const railTool = streetTool && tool !== 'puente' && ['tranviaCalle', 'tranvia', 'tren', 'empedrado', 'empedradoTram'].includes(variant || (tool === 'via' ? 'tranviaCalle' : 'calle')) && !(tool === 'bajoNivel' || tool === 'elevado' || (options.level && options.level !== 'nivel'))
+  // Línea de tranvía en curso: los tramos que se van trazando (Shift) se suman a la misma línea numerada
+  const tramLineRef = useRef(null)
+  useEffect(() => {
+    if (!chain) tramLineRef.current = null
+  }, [chain])
+  const tramLine = (d) => {
+    const before = new Set(Object.keys(d.lines || {}))
+    const out = assignTramLines(d, tramLineRef.current)
+    if (!tramLineRef.current) {
+      const fresh = Object.keys(out.lines || {}).filter((k) => !before.has(k))
+      if (fresh.length) tramLineRef.current = fresh[fresh.length - 1]
+    }
+    return out
+  }
   const snapPoint = (p) => {
     // Vías: aunque se trace desde el aire (clic en un techo), se engancha a la esquina de calle más cercana
     const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) || nearestStreetNode(docRef.current, p.x, p.z, 45) : null)
@@ -1315,6 +1330,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           if (cobble) nd = setPave(nd, k, 'adoquin')
           if (kind !== 'empedrado') nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
         }
+        if (kind !== 'empedrado' && kind !== 'tren') nd = tramLine(nd)
         commit(nd)
         if (more) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
@@ -1337,6 +1353,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const endP = r.doc.nodes[r.end]
         r.doc = attachToRings(tidyNetwork(r.doc).doc)
         if (endP && !r.doc.nodes[r.end]) r.end = nearestNode(r.doc.nodes, endP.x, endP.z, 25) || r.end
+        if (['tranviaCalle', 'tranvia', 'bulevarTram', 'empedradoTram'].includes(kind) || bs?.lane === 'tranvia' || bs?.rail === 'tranvia') r.doc = tramLine(r.doc)
       }
       if (r.doc !== docRef.current) {
         checkpoint()

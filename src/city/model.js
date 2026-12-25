@@ -777,6 +777,189 @@ export function railsToStreets(doc) {
   return out
 }
 
+// Líneas de tranvía numeradas (doc.lines = { id: { num, kind, keys: [cuadras en orden] } }): cada trazado es una
+// línea, desde la 1 en el orden en que se hicieron (ids de nodos más viejos primero). Las cuadras con vía que no
+// están en ninguna línea se juntan en recorridos (siguiendo derecho en cada esquina) y pasan a ser líneas nuevas;
+// con extend se suman a esa línea (trazado en curso). Las líneas nuevas llevan paradas cada 300 m + cabeceras.
+const nodeNum = (k) => +String(k).replace(/\D/g, '') || 0
+export function assignTramLines(doc, extend = null, onlyBare = false) {
+  const E = [...deriveEdges(doc).values()].filter((e) => (e.rail === 'tranvia' || e.lane === 'tranvia') && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
+  const byKey = new Map(E.map((e) => [e.key, e]))
+  const lines = {}
+  let changed = false
+  for (const [id, l] of Object.entries(doc.lines || {})) {
+    const keys = l.keys.filter((k) => byKey.has(k))
+    if (keys.length !== l.keys.length) changed = true
+    if (keys.length) lines[id] = { ...l, keys }
+    else changed = true
+  }
+  const used = new Set(Object.values(lines).flatMap((l) => l.keys))
+  const free = E.filter((e) => !used.has(e.key))
+  if (!free.length) return changed ? { ...doc, lines } : doc
+  const N = doc.nodes
+  const at = {}
+  for (const e of free) {
+    ;(at[e.a] ||= []).push(e)
+    ;(at[e.b] ||= []).push(e)
+  }
+  const dirOf = (e, from) => {
+    const p = sampleEdge(doc, e.a, e.b)
+    const P = from === e.a ? p : [...p].reverse()
+    const l = Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z) || 1
+    const q = P[P.length - 1]
+    const r = P[P.length - 2]
+    const lq = Math.hypot(q.x - r.x, q.z - r.z) || 1
+    return { out: { x: (P[1].x - P[0].x) / l, z: (P[1].z - P[0].z) / l }, end: { x: (q.x - r.x) / lq, z: (q.z - r.z) / lq } }
+  }
+  const taken = new Set()
+  let out0 = null
+  const walk = (start, first) => {
+    const keys = []
+    let n = start
+    let e = first
+    let guard = 0
+    while (e && guard++ < 2000) {
+      taken.add(e.key)
+      keys.push(e.key)
+      const d = dirOf(e, n)
+      n = n === e.a ? e.b : e.a
+      let best = null
+      for (const c of at[n] || []) {
+        if (taken.has(c.key)) continue
+        const o = dirOf(c, n).out
+        const dot = o.x * d.end.x + o.z * d.end.z
+        if (dot > -0.2 && (!best || dot > best.dot)) best = { c, dot }
+      }
+      e = best?.c
+    }
+    return { keys, end: n }
+  }
+  // Seguir un trazado en curso: lo libre que sale de sus puntas se le suma
+  if (extend && lines[extend]) {
+    const l = lines[extend]
+    const ends = lineEnds(doc, l.keys)
+    if (ends) {
+      const tail = (at[ends[1]] || []).find((c) => !taken.has(c.key))
+      if (tail) l.keys = [...l.keys, ...walk(ends[1], tail).keys]
+      const head = (at[ends[0]] || []).find((c) => !taken.has(c.key))
+      if (head) l.keys = [...walk(ends[0], head).keys.reverse(), ...l.keys]
+      l.auto = true
+      out0 = addLineStations({ ...doc, lines }, extend)
+    }
+  }
+  const paths = []
+  const rest = () => free.filter((e) => !taken.has(e.key))
+  for (let guard = 0; guard < 500; guard++) {
+    const R = rest()
+    if (!R.length) break
+    // Arranca en una punta (grado libre 1), la más vieja
+    const deg = (n) => (at[n] || []).filter((c) => !taken.has(c.key)).length
+    let start = null
+    let first = null
+    for (const e of R)
+      for (const n of [e.a, e.b])
+        if (deg(n) === 1 && (start === null || nodeNum(n) < nodeNum(start))) (start = n), (first = e)
+    if (!first) (first = R.reduce((a, b) => (Math.min(nodeNum(a.a), nodeNum(a.b)) <= Math.min(nodeNum(b.a), nodeNum(b.b)) ? a : b))), (start = first.a)
+    const w = walk(start, first)
+    const len = w.keys.reduce((t, k) => t + Math.hypot(N[byKey.get(k).a].x - N[byKey.get(k).b].x, N[byKey.get(k).a].z - N[byKey.get(k).b].z), 0)
+    paths.push({ keys: w.keys, len, age: Math.min(...w.keys.flatMap((k) => [nodeNum(byKey.get(k).a), nodeNum(byKey.get(k).b)])) })
+  }
+  paths.sort((a, b) => a.age - b.age)
+  let num = Math.max(0, ...Object.values(lines).map((l) => l.num || 0))
+  let out = out0 ? { ...out0, lines } : { ...doc, lines }
+  for (const p of paths) {
+    if (p.len < 60) continue
+    const id = `L${++num}`
+    lines[id] = { num, kind: 'tranvia', keys: p.keys }
+    // Al abrir la ciudad: paradas solo en las líneas que no tienen ninguna
+    if (onlyBare) {
+      const P = linePath(out, p.keys)
+      const st = Object.values(out.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central')
+      if (st.some((q) => P.some((r) => Math.abs(r.x - q.x) < 25 && Math.abs(r.z - q.z) < 25))) continue
+    }
+    out = addLineStations(out, id)
+  }
+  return out
+}
+
+// Puntas de una línea (esquina de arranque y de llegada, siguiendo el orden de keys)
+function lineEnds(doc, keys) {
+  const ed = keys.map((k) => doc.streets?.[k] || (() => { const [a, b] = k.split('|'); return { a, b } })())
+  if (!ed.length) return null
+  if (ed.length === 1) return [ed[0].a, ed[0].b]
+  const sh = (x, y) => [x.a, x.b].find((n) => n === y.a || n === y.b)
+  const s1 = sh(ed[0], ed[1])
+  const start = ed[0].a === s1 ? ed[0].b : ed[0].a
+  const L = ed.length
+  const s2 = sh(ed[L - 1], ed[L - 2])
+  const end = ed[L - 1].a === s2 ? ed[L - 1].b : ed[L - 1].a
+  return [start, end]
+}
+
+// Recorrido de una línea como polilínea (en orden)
+export function linePath(doc, keys) {
+  const ends = lineEnds(doc, keys)
+  if (!ends) return []
+  let n = ends[0]
+  const out = []
+  for (const k of keys) {
+    const [a, b] = k.split('|')
+    const p = sampleEdge(doc, a, b)
+    const P = n === a ? p : [...p].reverse()
+    for (const q of out.length ? P.slice(1) : P) out.push(q)
+    n = n === a ? b : a
+  }
+  return out
+}
+
+// Paradas automáticas de una línea: cabeceras (a 14 m de cada punta) y una cada 300 m, lejos de las esquinas;
+// no pone una donde ya hay otra parada a < 120 m
+export function addLineStations(doc, id) {
+  const l = doc.lines?.[id]
+  if (!l) return doc
+  const P = linePath(doc, l.keys)
+  if (P.length < 2) return doc
+  const acc = [0]
+  for (let i = 1; i < P.length; i++) acc.push(acc[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z))
+  const tot = acc[acc.length - 1]
+  if (tot < 40) return doc
+  const pointAt = (s) => {
+    let i = 1
+    while (i < P.length - 1 && acc[i] < s) i++
+    const A = P[i - 1]
+    const B = P[i]
+    const u = Math.max(0, Math.min(1, (s - acc[i - 1]) / (acc[i] - acc[i - 1] || 1)))
+    return { x: A.x + (B.x - A.x) * u, z: A.z + (B.z - A.z) * u, dx: B.x - A.x, dz: B.z - A.z }
+  }
+  const deg = {}
+  for (const st of deriveEdges(doc).values()) for (const n of [st.a, st.b]) deg[n] = (deg[n] || 0) + 1
+  const corners = Object.entries(doc.nodes).filter(([k]) => deg[k] >= 3).map(([, n]) => n)
+  const nearCorner = (x, z) => corners.some((n) => Math.abs(n.x - x) < 22 && Math.abs(n.z - z) < 22 && Math.hypot(n.x - x, n.z - z) < 22)
+  const want = [14]
+  for (let s = 300; s < tot - 150; s += 300) want.push(s)
+  want.push(tot - 14)
+  let out = doc
+  const stations = () => Object.values(out.places || {}).filter((p) => p.type === 'tranvia')
+  for (const s0 of want) {
+    let s = s0
+    // Correrla fuera de las esquinas (hasta ±40 m)
+    for (const dsh of [0, 12, -12, 24, -24, 36, -36]) {
+      const t = Math.max(8, Math.min(tot - 8, s0 + dsh))
+      const q = pointAt(t)
+      if (!nearCorner(q.x, q.z)) {
+        s = t
+        break
+      }
+    }
+    const q = pointAt(s)
+    if (stations().some((p) => Math.hypot(p.x - q.x, p.z - q.z) < 120)) continue
+    const y = Math.max(0, heightAt(out.terrain, q.x, q.z))
+    out = addPlace(out, { type: 'tranvia', variant: 'centro', x: q.x, y, z: q.z, ry: Math.atan2(-q.dz, q.dx), w: 24, d: 3.2, h: 2.6, line: l.num, autoName: true })
+  }
+  if (out !== doc) out = nameStations(out)
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -802,7 +985,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return nameStations(snapSignals(repairTramNet(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))
+  return assignTramLines(nameStations(snapSignals(repairTramNet(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))), null, true)
 }
 
 // ---------- Rotondas ----------
