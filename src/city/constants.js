@@ -34,6 +34,8 @@ export const PLACES = {
   kiosco: { label: 'Kiosco', icon: '🍬', w: 4.5, d: 4.5, h: 3 },
   farmacia: { label: 'Farmacia', icon: '💊', w: 9, d: 10, h: 4.5 },
   banco: { label: 'Banco', icon: '🏦', w: 14, d: 16, h: 8 },
+  teatro: { label: 'Teatro', icon: '🎭', w: 24, d: 32, h: 16 },
+  cine: { label: 'Cine', icon: '🎬', w: 18, d: 26, h: 11 },
   cajero: { label: 'Cajero', icon: '🏧', w: 2.4, d: 1.6, h: 2.8 },
   bar: { label: 'Bar', icon: '🍺', w: 9, d: 11, h: 4.5 },
   disco: { label: 'Discoteca', icon: '🪩', w: 18, d: 22, h: 8 },
@@ -315,6 +317,24 @@ export const VARIANTS = {
     { id: 'bici', label: 'Bicisenda' },
     { id: 'quitar', label: 'Quitar (calle normal)' },
   ],
+  teatro: [
+    { id: 'medieval', label: 'Medieval' },
+    { id: 'austro', label: 'Austrohúngara (Praga)' },
+    { id: 'paris', label: 'París y Buenos Aires' },
+    { id: 'ochenta', label: 'Años 80' },
+    { id: 'noventa', label: 'Años 90' },
+    { id: 'dosmil', label: '2000' },
+    { id: 'actual', label: '2026' },
+  ],
+  cine: [
+    { id: 'medieval', label: 'Medieval' },
+    { id: 'austro', label: 'Austrohúngara (Praga)' },
+    { id: 'paris', label: 'París y Buenos Aires' },
+    { id: 'ochenta', label: 'Años 80' },
+    { id: 'noventa', label: 'Años 90' },
+    { id: 'dosmil', label: '2000' },
+    { id: 'actual', label: '2026' },
+  ],
   banco: [
     { id: 'clasico', label: 'Clásico (columnas)' },
     { id: 'moderno', label: 'Moderno (vidrio)' },
@@ -399,7 +419,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -510,6 +530,8 @@ export const TOOLS = [
   placeTool('kiosco', 'Clic en una manzana para poner un kiosco'),
   placeTool('farmacia', 'Clic en una manzana para poner una farmacia'),
   placeTool('banco', 'Clic en una manzana para poner un banco (trae cajero en la fachada)'),
+  placeTool('teatro', 'Elegí la época y hacé clic en una manzana: teatro con marquesina y cartel con su nombre'),
+  placeTool('cine', 'Elegí la época y hacé clic en una manzana: cine con marquesina iluminada y afiches'),
   placeTool('cajero', 'Clic en una manzana para poner un cajero automático suelto'),
   placeTool('bar', 'Elegí el estilo y hacé clic en una manzana'),
   placeTool('disco', 'Elegí el estilo y hacé clic en una manzana: al acercarte se escucha la música'),
@@ -568,7 +590,7 @@ export const GROUPS = [
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
   { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
-  { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },
+  { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },

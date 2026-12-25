@@ -882,6 +882,8 @@ export function buildLayout(doc) {
     else if (p.type === 'castillo') castle(rnd, p, L, id)
     else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
     else if (p.type === 'banco') bank(rnd, p, L, id)
+    else if (p.type === 'teatro') theatre(rnd, p, L, id)
+    else if (p.type === 'cine') cinema(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
     else if (p.type === 'bar' && p.variant === 'chiringuito') chiringuito(rnd, p, L, id)
@@ -2240,6 +2242,221 @@ function atm(rnd, p, L, id) {
 }
 
 // Banco: clásico (escalinata, columnas y frontón) o moderno (vidrio azul); siempre con cajero en la fachada
+// ---------- Teatros y cines (todas las épocas: p.variant = época) ----------
+// Frente = +z local. Marquesina con lamparitas (L.lamps bare se prenden de noche), cartel con el nombre y afiches.
+function showKit(L, T, p, y) {
+  const B = (lx, lz, w, d, by, h, c, list = L.boxes) => list.push(T.box(lx, lz, w, d, y + by, h, c))
+  const C = (lx, lz, r, by, h, c) => L.cyls.push({ ...T.W(lx, lz), y: y + by, r, h, color: c })
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const poster = (lx, lz, by, w, h, text, bg, fg = '#ffffff') => L.signs.push({ ...T.W(lx, lz), y: y + by, ry: p.ry, w, h, text, bg, fg })
+  // Marquesina: techito saliente con borde de lamparitas
+  const marquee = (lz, w, by, c, edge = '#f6d36b') => {
+    B(0, lz + 1.4, w, 2.8, by, 0.45, c)
+    B(0, lz + 2.82, w, 0.08, by + 0.05, 0.35, edge)
+    for (let k = 0; k < Math.max(3, Math.round(w / 2.2)); k++) glow(-w / 2 + 0.6 + (k * (w - 1.2)) / Math.max(2, Math.round(w / 2.2) - 1), lz + 2.7, by - 0.15)
+  }
+  return { B, C, glow, poster, marquee }
+}
+
+const FILMS = ['ESTRENO', 'HOY 21 HS', 'FUNCIÓN 19 HS', '3D', 'SALA 1', 'SALA 2']
+const PLAYS = ['HAMLET', 'LA TRAVIATA', 'EL LAGO DE LOS CISNES', 'TANGO', 'CARMEN', 'DON JUAN']
+
+function theatre(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const { B, C, glow, poster, marquee } = showKit(L, T, p, y)
+  const era = p.variant || 'austro'
+  const name = p.name ? p.name.toUpperCase() : 'TEATRO'
+  const play = PLAYS[Math.floor(rnd() * PLAYS.length)]
+  const F = d / 2
+  if (era === 'medieval') {
+    // Corral de comedias / teatro isabelino: anillo de madera y revoque con techo de paja, bandera arriba
+    const R = Math.min(w, d) / 2 - 0.5
+    C(0, -1, R, 0, 9, '#e9dfc7')
+    C(0, -1, R + 0.6, 9, 1.6, '#9c8752')
+    C(0, -1, R - 2.2, 9.2, 1.6, '#3f3226')
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2
+      const lx = Math.sin(a) * (R + 0.05)
+      const lz = -1 + Math.cos(a) * (R + 0.05)
+      L.boxes.push({ ...T.W(lx, lz), y, w: 0.35, d: 0.35, h: 9, ry: p.ry + a, color: '#3b2a1d' })
+      for (const hy of [3, 6]) L.boxes.push({ ...T.W(lx, lz), y: y + hy, w: (2 * Math.PI * R) / 16 + 0.2, d: 0.3, h: 0.3, ry: p.ry + a + Math.PI / 2, color: '#3b2a1d' })
+    }
+    // Puerta con alero y bandera
+    B(0, F - 1.2, 4, 2.4, 0, 4.2, '#5a4130')
+    B(0, F - 0.2, 6, 2.2, 4.2, 0.4, '#6b5236')
+    B(0, -1, 0.2, 0.2, 10.6, 6, '#3b2a1d')
+    B(1.2, -1, 2.2, 0.06, 14.6, 1.4, '#b3141c')
+    for (const sx of [-1.6, 1.6]) glow(sx, F + 0.3, 3.4)
+    poster(0, F + 0.05, 5.2, 7, 0.9, name, '#3b2a1d', '#f1d28b')
+  } else if (era === 'austro' || era === 'paris') {
+    // Ópera / teatro lírico: basamento almohadillado, loggia de columnas, ático con estatuas, cúpula de cobre
+    const paris = era === 'paris'
+    const stone = paris ? '#e9dfc7' : '#e4d6b4'
+    const fly = paris ? '#5f8f7e' : '#3c4a57'
+    B(0, -2, w, d - 4, 0, h * 0.62, stone, L.shops)
+    B(0, -2, w + 0.4, d - 3.6, 0, 3.4, shade(stone, 0.85))
+    // Caja escénica atrás, más alta, con techo
+    B(0, -d / 2 + 6, w * 0.8, 10, 0, h, shade(stone, 0.95))
+    L.roofs.push({ ...T.W(0, -d / 2 + 6), y: y + h, w: w * 0.8 + 0.6, d: 10.6, h: 3.2, ry: p.ry, color: fly })
+    // Cúpula sobre la sala
+    C(0, -2, w * 0.3, h * 0.62, 2.2, shade(stone, 0.9))
+    C(0, -2, w * 0.27, h * 0.62 + 2.2, 1.8, fly)
+    C(0, -2, w * 0.18, h * 0.62 + 4, 1.2, fly)
+    C(0, -2, 0.5, h * 0.62 + 5.2, 1.8, '#d4af37')
+    // Loggia: columnas pareadas y arcos abajo
+    const lh = h * 0.62
+    B(0, F - 2.2, w * 0.9, 4.4, 0, 3.4, shade(stone, 0.82))
+    const n = paris ? 7 : 6
+    for (let k = 0; k < n; k++) {
+      const lx = -w * 0.4 + (k * w * 0.8) / (n - 1)
+      for (const dd of paris ? [-0.45, 0.45] : [0]) C(lx + dd, F - 0.6, paris ? 0.32 : 0.45, 3.4, lh - 4.6, paris ? '#efe6d2' : '#f1ead9')
+      B(lx, F - 0.2, 1.6, 0.3, 0, 2.6, '#3a2a20')
+    }
+    B(0, F - 0.8, w * 0.92, 1.8, lh - 1.2, 1.2, shade(stone, 1.05))
+    B(0, F - 0.8, w * 0.96, 2.1, lh, 0.4, shade(stone, 0.9))
+    // Frontón / ático con grupos escultóricos dorados
+    for (let k = 0; k < 5; k++) B(0, F - 0.9, w * 0.5 * (1 - k / 5), 1.4, lh + 0.4 + k * 0.5, 0.5, stone)
+    for (const sx of [-1, 1]) {
+      B(sx * w * 0.42, F - 0.9, 1.2, 1.2, lh + 0.4, 1.2, stone)
+      B(sx * w * 0.42, F - 0.9, 0.7, 0.7, lh + 1.6, 1.8, '#d4af37')
+    }
+    B(0, F - 0.9, 1, 1, lh + 2.9, 1.9, '#d4af37')
+    for (let k = 0; k < n; k++) glow(-w * 0.4 + (k * w * 0.8) / (n - 1), F + 0.6, 4.2)
+    sign(L, T, p, F + 0.15, y + lh - 0.6, Math.min(w * 0.55, 12), 1.0, 'TEATRO', paris ? '#efe6d2' : '#e4d6b4', '#3b3a36')
+    poster(-w * 0.32, F + 0.15, 1.2, 1.6, 2.2, play, '#7a1f2b')
+    poster(w * 0.32, F + 0.15, 1.2, 1.6, 2.2, 'HOY', '#7a1f2b')
+  } else if (era === 'ochenta') {
+    // Teatro municipal de hormigón: bloques escalonados, caja escénica, marquesina larga
+    B(0, -1, w, d - 2, 0, h * 0.55, '#b9b2a6', L.shops)
+    B(0, -d / 2 + 6, w * 0.75, 11, 0, h, '#a8a195')
+    B(0, F - 3, w * 0.86, 6, h * 0.55, 3, '#c3bcb0')
+    for (let k = 0; k < 4; k++) B(0, F + 0.05, w, 0.12, 1.2 + k * 2.4, 0.25, '#8c867b')
+    B(0, F - 0.15, w * 0.7, 0.2, 0, 3.6, '#2d3a40')
+    marquee(F, w * 0.8, 4.2, '#d8d2c6')
+    sign(L, T, p, F + 2.95, y + 4.7, Math.min(w * 0.6, 12), 0.9, 'TEATRO', '#1d1f22', '#ffd54f')
+    poster(-w * 0.38, F + 0.1, 1, 1.5, 2.2, play, '#2d3a40')
+  } else if (era === 'noventa') {
+    // Posmoderno: fachada de color con frontón partido y torre cilíndrica de vidrio en la esquina
+    B(0, -1, w, d - 2, 0, h * 0.7, '#d98b6a', L.shops)
+    B(0, -d / 2 + 6, w * 0.75, 11, 0, h, '#c97a5a')
+    C(w / 2 - 3, F - 3, 3, 0, h * 0.85, '#6fa7c7')
+    C(w / 2 - 3, F - 3, 3.3, h * 0.85, 0.5, '#e8e3da')
+    // Frontón partido (escalonado, con el hueco en el medio)
+    for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) B(sx * (w * 0.06 + k * w * 0.035 + w * 0.06), F + 0.1, w * 0.12, 0.6, h * 0.7 + (3 - k) * 0.6, 0.6, '#2f6f8f')
+    B(-w * 0.1, F - 0.1, w * 0.5, 0.3, 0, 4, '#2f6f8f')
+    marquee(F, w * 0.6, 4.4, '#2f6f8f', '#ffe082')
+    sign(L, T, p, F + 2.95, y + 4.9, Math.min(w * 0.5, 11), 0.9, 'TEATRO', '#ffe082', '#2f2f2f')
+    poster(-w * 0.38, F + 0.1, 1, 1.5, 2.2, play, '#8e2d5b')
+  } else if (era === 'dosmil') {
+    // Caja de vidrio con foyer de doble altura, alero filoso y sala en caja negra atrás
+    B(0, -d / 2 + 8, w, 16, 0, h, '#2b2d31', L.shops)
+    B(0, F - 6, w, 12, 0, h * 0.6, '#7fb3c9', L.towers)
+    L.boxes.push({ ...T.W(0, F + 1), y: y + h * 0.6, w: w + 2, d: 4, h: 0.5, ry: p.ry, rx: -0.08, color: '#e6e9ec' })
+    for (let k = 0; k <= 6; k++) B(-w / 2 + (k * w) / 6, F + 0.05, 0.15, 0.1, 0, h * 0.6, '#d0d5da')
+    sign(L, T, p, F + 0.2, y + h * 0.6 - 1.4, Math.min(w * 0.55, 12), 1, 'TEATRO', '#e6e9ec', '#1d1f22')
+    for (let k = 0; k < 6; k++) glow(-w / 2 + 2 + k * ((w - 4) / 5), F + 2.4, h * 0.6 - 0.2)
+    poster(-w * 0.38, F + 0.2, 1, 1.6, 2.4, play, '#1d1f22')
+  } else {
+    // 2026: volumen blanco esculpido, celosía de madera, foyer vidriado y pantalla LED
+    B(0, -2, w, d - 4, 0, h * 0.75, '#f1efe9', L.shops)
+    L.boxes.push({ ...T.W(0, -d / 2 + 7), y, w: w * 0.8, d: 12, h: h + 2, ry: p.ry, rx: 0.06, color: '#e9e6de' })
+    B(0, F - 3, w * 0.9, 6, 0, 5.5, '#9cc9d9', L.towers)
+    for (let k = 0; k < 22; k++) B(-w / 2 + 0.5 + (k * (w - 1)) / 21, F - 0.1, 0.12, 0.25, 5.5, h * 0.75 - 5.5, '#a87b50')
+    L.boxes.push({ ...T.W(0, F + 0.9), y: y + 5.5, w: w + 1, d: 2.6, h: 0.35, ry: p.ry, rx: -0.05, color: '#f1efe9' })
+    poster(0, F + 0.2, 7.4, Math.min(w * 0.5, 10), 2.6, play, '#0b0d12', '#7fe3ff')
+    sign(L, T, p, F + 0.2, y + 6.2, Math.min(w * 0.45, 10), 0.8, 'TEATRO', '#0b0d12', '#ffffff')
+    for (let k = 0; k < 5; k++) glow(-w / 2 + 2 + k * ((w - 4) / 4), F + 1.6, 5.3)
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+function cinema(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const { B, C, glow, poster, marquee } = showKit(L, T, p, y)
+  const era = p.variant || 'paris'
+  const film = FILMS[Math.floor(rnd() * FILMS.length)]
+  const F = d / 2
+  // Cartel vertical ("blade") en la esquina del frente
+  const blade = (bg, fg, edge = true) => {
+    const t = (p.name || 'CINE').toUpperCase().slice(0, 10)
+    for (let k = 0; k < t.length; k++) L.signs.push({ ...T.W(-w / 2 + 1.2, F + 1.2), y: y + h + 0.6 - k * 1.0, ry: p.ry + Math.PI / 2, w: 0.95, h: 0.95, text: t[k], bg, fg })
+    for (let k = 0; k < t.length; k++) L.signs.push({ ...T.W(-w / 2 + 1.2, F + 1.2), y: y + h + 0.6 - k * 1.0, ry: p.ry - Math.PI / 2, w: 0.95, h: 0.95, text: t[k], bg, fg })
+    if (edge) B(-w / 2 + 1.2, F + 1.2, 0.25, 1.2, h + 1.3 - t.length * 1.0, t.length * 1.0 + 0.4, '#1d1f22')
+    glow(-w / 2 + 1.2, F + 1.2, h + 1.6)
+  }
+  if (era === 'medieval') {
+    // Sala en un salón de piedra con ventana ojival, estandartes y faroles de hierro
+    B(0, 0, w, d, 0, h * 0.8, '#a59a88')
+    L.roofs.push({ ...T.W(0, 0), y: y + h * 0.8, w: w + 0.8, d: d + 0.8, h: 6, ry: p.ry, color: '#4a3b30' })
+    B(0, F + 0.05, 3.4, 0.2, 0, 4.5, '#4a3626')
+    B(0, F + 0.05, 2.2, 0.15, 5.2, 3.2, '#2f3b4a')
+    for (const sx of [-1, 1]) {
+      B(sx * w * 0.32, F + 0.15, 1.6, 0.05, 3, 4, '#7a1f2b')
+      glow(sx * 2.4, F + 0.5, 3.2)
+    }
+    sign(L, T, p, F + 0.2, y + 8.6, 5, 0.9, 'CINE', '#3b2a1d', '#f1d28b')
+    poster(-w * 0.32, F + 0.2, 7.4, 1.4, 1, film, '#3b2a1d', '#f1d28b')
+  } else if (era === 'austro') {
+    // Cine-palacio de 1910: fachada ornamentada, frontón curvo, ventanales y marquesina de hierro
+    B(0, 0, w, d, 0, h, '#e9dcc0')
+    B(0, F - 0.2, w + 0.3, 0.6, h - 1, 1, '#d8c7a2')
+    for (let k = 0; k < 4; k++) B(0, F - 0.2, w * 0.5 * (1 - k / 5), 0.6, h + k * 0.45, 0.45, '#e9dcc0')
+    B(0, F - 0.2, 1.2, 1, h + 1.8, 1.2, '#d4af37')
+    marquee(F, w * 0.75, 3.8, '#2f3a33')
+    blade('#2f3a33', '#f6d36b')
+    sign(L, T, p, F + 0.1, y + h - 2.2, Math.min(w * 0.6, 10), 1, 'KINO', '#e9dcc0', '#2f3a33')
+    poster(w * 0.32, F + 0.1, 1.2, 1.5, 2.1, film, '#2f3a33')
+  } else if (era === 'paris') {
+    // Art déco: remate escalonado, franjas verticales, marquesina con lamparitas y cartel vertical
+    B(0, 0, w, d, 0, h, '#efe4cf')
+    for (let k = 0; k < 3; k++) B(0, F - 0.3, w * (0.55 - k * 0.15), 0.6, h + k * 1.1, 1.1, '#efe4cf')
+    for (const sx of [-0.33, -0.11, 0.11, 0.33]) B(sx * w, F + 0.05, 0.5, 0.2, 4.5, h - 4.5, '#d9c9a8')
+    marquee(F, w * 0.9, 4, '#1d1f22')
+    blade('#b3141c', '#ffffff')
+    sign(L, T, p, F + 2.95, y + 4.55, Math.min(w * 0.7, 12), 0.85, 'CINE', '#1d1f22', '#f6d36b')
+    poster(-w * 0.32, F + 0.1, 1.1, 1.5, 2.2, film, '#1d1f22', '#f6d36b')
+    poster(w * 0.32, F + 0.1, 1.1, 1.5, 2.2, 'HOY', '#1d1f22', '#f6d36b')
+  } else if (era === 'ochenta') {
+    // Multicine de los 80: caja de ladrillo, franjas de neón y marquesina blanca con letras
+    B(0, 0, w, d, 0, h, '#9a5a45')
+    for (const [c, hy] of [['#ff3d8b', h - 2], ['#29b6f6', h - 2.8]]) {
+      B(0, F + 0.06, w, 0.12, hy, 0.25, c)
+      L.lamps.push({ ...T.W(0, F + 0.3), y: y + hy - 5.85, bare: true })
+    }
+    marquee(F, w * 0.85, 3.8, '#f2f2f2', '#ff3d8b')
+    sign(L, T, p, F + 2.95, y + 4.35, Math.min(w * 0.7, 12), 0.8, 'MULTICINE', '#f2f2f2', '#1d1f22')
+    poster(-w * 0.34, F + 0.1, 1, 1.5, 2.2, film, '#1d1f22', '#ff3d8b')
+  } else if (era === 'noventa') {
+    // Complejo de shopping: volúmenes de colores y una gran claraboya triangular
+    B(0, 0, w, d, 0, h, '#e8d8b8')
+    B(-w * 0.2, F - 1, w * 0.4, 2, 0, h + 2, '#c2185b')
+    B(w * 0.25, F - 1, w * 0.3, 2, 0, h - 2, '#1976d2')
+    L.roofs.push({ ...T.W(0, -2), y: y + h, w: w * 0.5, d: d * 0.5, h: 3.5, ry: p.ry, color: '#7fb3c9' })
+    sign(L, T, p, F + 0.1, y + h - 1.8, Math.min(w * 0.5, 10), 1.1, 'CINEMA', '#c2185b', '#ffffff')
+    for (let k = 0; k < 3; k++) poster(-w * 0.35 + k * 1.9, F + 0.1, 1, 1.5, 2.2, k ? 'SALA ' + (k + 1) : film, '#1976d2')
+    for (let k = 0; k < 4; k++) glow(-w / 2 + 2 + k * ((w - 4) / 3), F + 0.6, 3.6)
+  } else if (era === 'dosmil') {
+    // Multiplex vidriado con afiches gigantes retroiluminados
+    B(0, -2, w, d - 4, 0, h, '#3a3f47')
+    B(0, F - 2, w, 4, 0, h * 0.55, '#7fb3c9', L.towers)
+    for (let k = 0; k < 3; k++) poster(-w / 3 + (k * w) / 3, F + 0.1, h * 0.55 + 0.4, w / 3 - 0.6, h * 0.45 - 0.8, k === 1 ? (p.name || 'CINEMARK').toUpperCase() : film, k === 1 ? '#d32f2f' : '#14171c', '#ffffff')
+    for (let k = 0; k < 5; k++) glow(-w / 2 + 1.5 + k * ((w - 3) / 4), F + 0.8, h * 0.55 - 0.2)
+  } else {
+    // 2026: fachada entera de pantalla LED, foyer de vidrio y alero de madera
+    B(0, -1, w, d - 2, 0, h, '#16181d')
+    poster(0, F - 0.85, h * 0.5 + 0.6, w - 1, h * 0.5 - 1, film, '#0b0d12', '#7fe3ff')
+    B(0, F - 1.5, w - 0.6, 2.6, 0, h * 0.45, '#9cc9d9', L.towers)
+    B(0, F + 0.4, w + 0.6, 2.4, h * 0.45, 0.35, '#a87b50')
+    sign(L, T, p, F + 0.5, y + h * 0.45 - 1.1, Math.min(w * 0.5, 9), 0.75, 'CINE', '#0b0d12', '#ffffff')
+    for (let k = 0; k < 5; k++) glow(-w / 2 + 1.5 + k * ((w - 3) / 4), F + 1.2, h * 0.45 - 0.2)
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
 function bank(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
