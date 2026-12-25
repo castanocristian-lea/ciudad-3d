@@ -146,13 +146,21 @@ function fixRailsUnderViaducts(doc) {
 // ("Corrientes y Uruguay"), así se pueden buscar (y más adelante, armar viajes)
 export const STATION_TYPES = ['tranvia', 'colectivo', 'subte', 'tren']
 export function nameStations(doc, only = null) {
-  const list = Object.entries(doc.places || {}).filter(([id, p]) => STATION_TYPES.includes(p.type) && !p.name && (!only || only.includes(id)))
-  if (!list.length) return doc
+  const all = Object.entries(doc.places || {}).filter(([, p]) => STATION_TYPES.includes(p.type))
+  if (!all.length) return doc
   const { lines, byKey } = streetLines(doc)
+  const streetSet = new Set(lines.map((l) => l.name))
+  // Nombre automático (los viejos "Calle y Calle" también): se puede recalcular; uno puesto a mano no se toca
+  const isAuto = (p) => !p.name || p.autoName || (p.name.split(' y ').length === 2 && p.name.split(' y ').every((s) => streetSet.has(s)))
+  const list = all.filter(([id, p]) => isAuto(p) && (!only || only.includes(id))).sort((a, b) => (a[0] < b[0] ? -1 : 1))
   const E = [...deriveEdges(doc).values()].filter((e) => !e.rail && byKey[e.key] !== undefined)
   const at = {}
   for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
   const N = doc.nodes
+  // Nombres ya usados (y dónde): una sola palabra por estación, sin repetir lejos (los dos andenes de una parada sí comparten)
+  const used = []
+  for (const [id, p] of all) if (!list.some(([i2]) => i2 === id) && p.name) used.push({ name: p.name, x: p.x, z: p.z })
+  const taken = (name, p) => used.some((u) => u.name === name && Math.hypot(u.x - p.x, u.z - p.z) > 80)
   let places = null
   for (const [id, p] of list) {
     let best = null
@@ -166,19 +174,49 @@ export function nameStations(doc, only = null) {
       if (!best || dd < best.dd) best = { dd, e }
     }
     if (!best || best.dd > 60) continue
-    const name = lines[byKey[best.e.key]].name
-    // Esquina más cercana sobre esa calle donde cruza otra
-    let cross = null
-    let cd = 150
+    const main = lines[byKey[best.e.key]].name
+    // Si la calle ya le dio nombre a otra estación, la de la esquina más cercana
+    const cross = []
     for (const n of [best.e.a, best.e.b]) {
-      const other = (at[n] || []).find((o) => lines[byKey[o.key]].name !== name)
-      const dd = Math.hypot(N[n].x - p.x, N[n].z - p.z)
-      if (other && dd < cd) (cd = dd), (cross = lines[byKey[other.key]].name)
+      for (const o of at[n] || []) {
+        const nm = lines[byKey[o.key]].name
+        if (nm !== main) cross.push({ nm, dd: Math.hypot(N[n].x - p.x, N[n].z - p.z) })
+      }
     }
+    cross.sort((a, b) => a.dd - b.dd)
+    // Y si no, la calle más cercana (≤ 250 m) que todavía no le dio nombre a ninguna estación
+    const near = []
+    for (const e of E) {
+      const A = N[e.a]
+      const B = N[e.b]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const dd = Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z)
+      if (dd < 250) near.push({ nm: lines[byKey[e.key]].name, dd })
+    }
+    near.sort((a, b) => a.dd - b.dd)
+    const name = [main, ...cross.map((c) => c.nm), ...near.map((c) => c.nm)].find((nm) => !taken(nm, p)) || main
+    used.push({ name, x: p.x, z: p.z })
+    if (p.name === name && p.autoName) continue
     places ||= { ...doc.places }
-    places[id] = { ...p, name: cross ? `${name} y ${cross}` : name }
+    places[id] = { ...p, name, autoName: true }
   }
-  return places ? { ...doc, places } : doc
+  let out = places ? { ...doc, places } : doc
+  // Pedido del usuario (25/12/2026): la estación más cercana al palacio (castillo Praga con jardines) = "Palacio Govinda"
+  if (!out.fix?.palacio) {
+    const pal = Object.values(out.places || {}).find((q) => q.type === 'castillo' && (q.variant === 'praga' || q.variant === 'palacio'))
+    if (pal) {
+      let near = null
+      for (const [id, q] of Object.entries(out.places)) {
+        if (!STATION_TYPES.includes(q.type)) continue
+        const dd = Math.hypot(q.x - pal.x, q.z - pal.z)
+        if (!near || dd < near.dd) near = { id, dd }
+      }
+      if (near) out = { ...out, places: { ...out.places, [near.id]: { ...out.places[near.id], name: 'Palacio Govinda', autoName: false } }, fix: { ...(out.fix || {}), palacio: true } }
+    }
+  }
+  return out
 }
 
 // Semáforos puestos fuera de lugar (en la calzada o lejos de la vereda, p. ej. junto a una costanera):
