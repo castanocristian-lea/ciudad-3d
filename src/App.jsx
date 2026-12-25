@@ -55,6 +55,7 @@ import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
+import { NetButton, NetOverlay } from './city/NetFilter'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
@@ -110,6 +111,7 @@ export default function App() {
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla', placeEra: 'original' })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
   const [menuOpen, setMenuOpen] = useState(true)
+  const [net, setNet] = useState(null)
   const [showNames, setShowNames] = useState(() => localStorage.getItem('ciudad3d.nombres') !== 'no')
   const [naming, setNaming] = useState(null) // { kind, id, title, value }
   const [shift, setShift] = useState(false)
@@ -394,6 +396,7 @@ export default function App() {
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             {layout && <Trams tramNet={layout.tramNet} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
+            {net && <NetOverlay layout={layout} places={doc.places} net={net} />}
           </Editor>
         )}
         <CameraMemory id={currentId} paused={walking || !!driving} />
@@ -428,6 +431,7 @@ export default function App() {
           Velocidad {speed}×
         </div>
       )}
+      {!walking && !driving && <NetButton net={net} onNet={setNet} />}
       <WalkButton walking={walking} onToggle={() => (walking ? setWalking(false) : startWalk())} avatar={avatar} onRelease={releasePerson} />
       <button
         onClick={() => {
