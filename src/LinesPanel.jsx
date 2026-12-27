@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { deleteLine, deriveEdges, saveLine } from './city/model'
 import { draftKeys, lineDraft, useLineDraft } from './city/lineDraft'
 import { LINE_COLORS, lineColor } from './city/transit'
+import Timetable from './Timetable'
 
 // Transporte › Líneas: ver, crear y cambiar los recorridos de tranvías, trenes y colectivos sin tocar código.
 const KINDS = [
@@ -33,6 +34,7 @@ const km = (m) => (m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' km' :
 export default function LinesPanel({ doc, apply }) {
   const D = useLineDraft()
   const [form, setForm] = useState(null) // { id?, name, type, color }
+  const [tt, setTt] = useState(null) // línea con la grilla de horarios abierta
   const lines = useMemo(
     () =>
       Object.entries(doc.lines || {})
@@ -64,6 +66,7 @@ export default function LinesPanel({ doc, apply }) {
   }
   return (
     <div className="mt-2 w-[22rem] max-w-full space-y-2 text-[12px] text-white/85">
+      {tt && doc.lines?.[tt] && <Timetable doc={doc} id={tt} onClose={() => setTt(null)} />}
       <div className="flex gap-1">
         {KINDS.map((k) => (
           <button
@@ -95,6 +98,11 @@ export default function LinesPanel({ doc, apply }) {
                   {l.type && D.kind === 'tren' ? ` · ${TYPES.find((t) => t.id === l.type)?.label || l.type}` : ''} · {km(lengthOf(doc, l.keys))}
                 </span>
                 <span className="ml-auto flex gap-1">
+                  {D.kind !== 'colectivo' && (
+                    <button title="Horarios" onClick={(e) => (e.stopPropagation(), setTt(id))} className="rounded bg-white/10 px-1.5 hover:bg-white/25">
+                      🕒
+                    </button>
+                  )}
                   <button title="Cambiar" onClick={(e) => (e.stopPropagation(), start(id))} className="rounded bg-white/10 px-1.5 hover:bg-white/25">
                     ✏️
                   </button>
