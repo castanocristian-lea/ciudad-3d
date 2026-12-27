@@ -671,7 +671,8 @@ function RoadSets({ roads: all, road, cuts }) {
     bulevarEmp: roads.filter((r) => r.kind === 'bulevar' && r.pave),
     peatonal: roads.filter((r) => r.kind === 'peatonal' && !r.rail),
     tren: roads.filter((r) => r.rail === 'tren'),
-    tranvia: roads.filter((r) => r.rail === 'tranvia'),
+    // Lecho de pasto solo fuera del asfalto (r.bed = tramos; layout.tramBedRuns)
+    tranvia: roads.filter((r) => r.rail === 'tranvia').flatMap((r) => (r.bed ? r.bed.map((pts) => ({ ...r, pts })) : [r])),
   }), [roads])
   return (
     <>

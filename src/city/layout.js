@@ -1171,6 +1171,7 @@ export function buildLayout(doc) {
   }
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
+  tramBedRuns(L)
   clearStationPlatforms(L, doc)
   addForecourts(L, doc)
   joinFootBridges(L, doc)
@@ -1804,6 +1805,40 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
 }
 
 // ¿(x, z) cae sobre la calzada de alguna calle (a nivel parecido)? Devuelve la clave o null. skip = clave propia
+// Vía de tranvía suelta: el lecho de pasto (tramBed) solo donde NO pasa por encima de una calle (pedido 28/12: las
+// vías trazadas sobre calles o que las cruzan se veían verdes). r.bed = tramos de pts fuera del asfalto (null = toda).
+function tramBedRuns(L) {
+  const inRoad = makeInRoad(L)
+  for (const r of L.roads) {
+    if (r.rail !== 'tranvia' || r.hidden || r.bridge) continue
+    const P = []
+    for (let i = 0; i < r.pts.length; i++) {
+      const a = r.pts[i]
+      if (i) {
+        const b = r.pts[i - 1]
+        const n = Math.ceil(Math.hypot(a.x - b.x, a.z - b.z) / 2.5)
+        for (let k = 1; k < n; k++) P.push({ x: b.x + ((a.x - b.x) * k) / n, y: b.y + ((a.y - b.y) * k) / n, z: b.z + ((a.z - b.z) * k) / n })
+      }
+      P.push(a)
+    }
+    const on = P.map((p) => !!inRoad(p.x, p.z, p.y, r.key, -0.6))
+    if (!on.some(Boolean)) continue
+    const runs = []
+    let cur = null
+    for (let i = 0; i < P.length; i++) {
+      if (!on[i]) (cur ||= []).push(P[i])
+      else if (cur) {
+        cur.push(P[i])
+        runs.push(cur)
+        cur = null
+      }
+      if (on[i] && i + 1 < P.length && !on[i + 1]) cur = [P[i]]
+    }
+    if (cur) runs.push(cur)
+    r.bed = runs.filter((q) => q.length >= 2)
+  }
+}
+
 function makeInRoad(L) {
   const G = new Map()
   const C = 24

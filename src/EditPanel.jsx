@@ -301,6 +301,19 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
       />
       {levelNote && <p className="mt-1 text-xs text-amber-300">{levelNote}</p>}
       <p className="mt-1 text-xs text-white/50">En las puntas sube/baja con lo que sigue la misma línea; las calles que se cruzan quedan a nivel (no se cruzan). Las rampas salen solas en las cuadras de al lado.</p>
+      {!st?.bridge && !st?.rail && st?.kind !== 'peatonal' && (
+        <>
+          <div className={label}>Vías sobre esta calle</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {['tranvia', 'tren'].map((ln) => (
+              <button key={ln} className={`rounded-lg px-2.5 py-1 text-xs ${doc.lanes?.[sel.id] === ln ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setLane(d, sel.id, doc.lanes?.[sel.id] === ln ? 'quitar' : ln))}>
+                {doc.lanes?.[sel.id] === ln ? '☑' : '☐'} {ln === 'tranvia' ? '🚋 Tranvía' : '🚆 Tren'}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-white/50">Destildar saca los rieles de esta cuadra (la calle queda).</p>
+        </>
+      )}
       {st?.bridge && (
         <>
           <div className={label}>Puente</div>
