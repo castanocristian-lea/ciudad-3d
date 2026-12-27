@@ -180,9 +180,89 @@ function trailAt(tr, s) {
   return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u }
 }
 function resetTrail(tr, net) {
-  const h = headOf(tr, net)
-  tr.trail = []
-  for (let s = 0; s <= LEN + 6; s++) tr.trail.push({ x: h.x - Math.sin(h.ry) * s, y: h.y, z: h.z - Math.cos(h.ry) * s })
+  tr.trail = trailAlong(tr, net, LEN + 6)
+}
+// Rastro (cabeza → cola, un punto por metro) siguiendo la vía hacia atrás desde la cabeza: en curvas y desvíos el
+// cuerpo queda sobre los rieles (antes era una recta y en una curva quedaba afuera de la vía)
+export function trailAlong(tr, net, len) {
+  const T = net.T[tr.ti]
+  const out = []
+  if (!T) return out
+  for (let s = 0; s <= len; s++) {
+    const dd = tr.d - tr.dir * s
+    if (dd >= 0 && dd <= T.total) {
+      const q = at(T, dd, tr.dir)
+      out.push({ x: q.x, y: q.y, z: q.z })
+    } else {
+      // Más allá de la punta de esta vía: sigue derecho
+      const a = out[out.length - 1]
+      const b = out[out.length - 2] || a
+      const l = Math.hypot(a.x - b.x, a.z - b.z) || 1
+      out.push({ x: a.x + (a.x - b.x) / l, y: a.y, z: a.z + (a.z - b.z) / l })
+    }
+  }
+  return out
+}
+// Pegar la vuelta: la cola pasa a ser la cabeza. El cuerpo se queda donde está (rastro dado vuelta y pasado al carril
+// del otro sentido) y la cabeza nueva se ubica en la vía más cercana a la cola, mirando para el otro lado.
+export function reverseOnTrack(tr, net, len) {
+  const old = tr.trail || []
+  const n = Math.min(old.length, Math.ceil(len) + 1)
+  if (n < 3) {
+    tr.li = null
+    tr.dir = -tr.dir
+    tr.trail = trailAlong(tr, net, len + 6)
+    return
+  }
+  const off = net.T[tr.ti]?.off || 2
+  const seg = old.slice(0, n)
+  const moved = seg.map((q, i) => {
+    const a = seg[Math.max(0, i - 1)]
+    const b = seg[Math.min(n - 1, i + 1)]
+    let hx = a.x - b.x
+    let hz = a.z - b.z
+    const l = Math.hypot(hx, hz) || 1
+    hx /= l
+    hz /= l
+    return { x: q.x + 2 * hz * off, y: q.y, z: q.z - 2 * hx * off }
+  })
+  const trail = moved.reverse()
+  const H = trail[0]
+  const H2 = trail[Math.min(4, trail.length - 1)]
+  const hx = H.x - H2.x
+  const hz = H.z - H2.z
+  // Vía más cercana a la cabeza nueva
+  let best = null
+  net.T.forEach((T, ti) => {
+    const p = T.pts
+    for (let i = 1; i < p.length; i++) {
+      const A = p[i - 1]
+      const B = p[i]
+      const ex = B.x - A.x
+      const ez = B.z - A.z
+      const l2 = ex * ex + ez * ez || 1
+      const u = Math.max(0, Math.min(1, ((H.x - A.x) * ex + (H.z - A.z) * ez) / l2))
+      const dc = Math.hypot(A.x + ex * u - H.x, A.z + ez * u - H.z)
+      const sc = Math.abs(dc - (T.off || 0))
+      if (dc < (T.off || 0) + 4 && (!best || sc < best.sc)) {
+        const dir = ex * hx + ez * hz >= 0 ? 1 : -1
+        best = { sc, ti, d: T.acc[i - 1] + Math.sqrt(l2) * u, dir }
+      }
+    }
+  })
+  tr.li = null
+  if (best) {
+    tr.ti = best.ti
+    tr.d = best.d
+    tr.dir = best.dir
+  } else tr.dir = -tr.dir
+  while (trail.length < len + 6) {
+    const a = trail[trail.length - 1]
+    const b = trail[trail.length - 2]
+    const l = Math.hypot(a.x - b.x, a.z - b.z) || 1
+    trail.push({ x: a.x + (a.x - b.x) / l, y: a.y, z: a.z + (a.z - b.z) / l })
+  }
+  tr.trail = trail
 }
 // Módulos: centro, giro y punta delantera de cada uno
 function sections(tr) {
@@ -198,9 +278,7 @@ function sections(tr) {
 
 // Pega la vuelta en la punta: la cola pasa a ser la cabeza (en la misma vía)
 function turnAround(tr, net) {
-  tr.li = null
-  tr.dir = -tr.dir
-  resetTrail(tr, net)
+  reverseOnTrack(tr, net, LEN)
 }
 
 function mulberry(a) {

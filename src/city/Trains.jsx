@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { advance, announce, buildTramNet, headOf } from './Trams'
+import { advance, announce, buildTramNet, headOf, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
@@ -38,9 +38,7 @@ function trailAt(tr, s) {
   return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u }
 }
 function resetTrail(tr, net) {
-  const h = headOf(tr, net)
-  tr.trail = []
-  for (let s = 0; s <= LEN + 6; s++) tr.trail.push({ x: h.x - Math.sin(h.ry) * s, y: h.y, z: h.z - Math.cos(h.ry) * s })
+  tr.trail = trailAlong(tr, net, LEN + 6)
 }
 function sections(tr) {
   const out = []
@@ -235,12 +233,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
           // Cabecera: espera y vuelve (la cabeza pasa a ser la otra punta del tren)
           tr.v = 0
           tr.pause = 35 + rnd() * 15
-          tr.li = null
-          tr.dir = -tr.dir
-          const T2 = net.T[tr.ti]
-          tr.d = Math.max(0, Math.min(T2.total, tr.d + tr.dir * LEN))
+          reverseOnTrack(tr, net, LEN)
           tr.lastStop = -1
-          resetTrail(tr, net)
         }
       }
       pushTrail(tr, headOf(tr, net))
@@ -430,11 +424,7 @@ export function TrainDrive({ train, onExit }) {
     const net = trainLive.net
     if (!net) return
     train.v = 0
-    train.li = null
-    train.dir = -train.dir
-    const T2 = net.T[train.ti]
-    train.d = Math.max(0, Math.min(T2.total, train.d + train.dir * LEN))
-    resetTrail(train, net)
+    reverseOnTrack(train, net, LEN)
     train.secs = sections(train)
     train.endAt = false
     train.lastStop = -1
