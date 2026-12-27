@@ -908,6 +908,7 @@ export function buildLayout(doc) {
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
+    else if (p.type === 'salud') health(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
     else if (p.type === 'puesto') stall(rnd, p, L, id)
@@ -2206,6 +2207,7 @@ function addDirectionSigns(L, doc) {
   const dest = []
   for (const p of Object.values(doc.places || {})) {
     if (p.type === 'barrio' && p.name && p.pts?.length > 2) dest.push({ x: p.pts.reduce((t, q) => t + q.x, 0) / p.pts.length, z: p.pts.reduce((t, q) => t + q.z, 0) / p.pts.length, name: p.name, w: 2 })
+    else if (p.type === 'salud' && (p.variant === 'hospital' || p.variant === 'sanatorio')) dest.push({ x: p.x, z: p.z, name: '🏥 ' + (p.name || 'Hospital'), w: 2 })
     else if (p.type === 'aeropuerto') dest.push({ x: p.x, z: p.z, name: '✈ ' + (p.name || 'Aeropuerto'), w: 3 })
     else if (p.type === 'castillo') dest.push({ x: p.x, z: p.z, name: p.name || (p.variant === 'medieval' ? 'Castillo' : 'Palacio Govinda'), w: 2 })
     else if (p.type === 'tren' && p.variant === 'central') dest.push({ x: p.x, z: p.z, name: '🚆 ' + (p.name || 'Estación Central'), w: 1 })
@@ -5561,6 +5563,122 @@ function fireStation(rnd, p, L, id) {
 }
 
 // Comisaría: edificio con banda azul, cartel, mástil y patrulleros
+// Salud (place salud): salita, consultorios, odontología, laboratorio, vacunatorio, veterinaria, base de ambulancias,
+// clínica, maternidad, sanatorio y hospital general (guardia con ambulancias + helipuerto en la terraza)
+const HEALTH_LOOK = {
+  salita: { band: '#1e6fb8', cross: '#1e6fb8', text: 'CENTRO DE SALUD' },
+  consultorio: { band: '#00897b', cross: '#00897b', text: 'CONSULTORIOS' },
+  odontologia: { band: '#26a69a', cross: '#26a69a', text: 'ODONTOLOGÍA' },
+  laboratorio: { band: '#5e35b1', cross: '#5e35b1', text: 'LABORATORIO' },
+  vacunatorio: { band: '#0288d1', cross: '#0288d1', text: 'VACUNATORIO' },
+  veterinaria: { band: '#43a047', cross: '#43a047', text: 'VETERINARIA' },
+  ambulancias: { band: '#d32f2f', cross: '#d32f2f', text: 'EMERGENCIAS 107' },
+  clinica: { band: '#1565c0', cross: '#d32f2f', text: 'CLÍNICA' },
+  maternidad: { band: '#ec7fa9', cross: '#d32f2f', text: 'MATERNIDAD' },
+  sanatorio: { band: '#2e7d32', cross: '#d32f2f', text: 'SANATORIO' },
+  hospital: { band: '#c62828', cross: '#d32f2f', text: 'HOSPITAL' },
+}
+function health(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const v = p.variant || 'salita'
+  const look = HEALTH_LOOK[v] || HEALTH_LOOK.salita
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  // Cruz (luminosa de noche): dos barras sobre una chapa blanca
+  const cross = (lx, lz, cy, s, c = look.cross) => {
+    B(lx, lz, s * 1.15, 0.15, cy - s * 0.575, s * 1.15, '#ffffff')
+    B(lx, lz + 0.1, s, 0.12, cy - s * 0.17, s * 0.34, c)
+    B(lx, lz + 0.1, s * 0.34, 0.12, cy - s / 2, s, c)
+  }
+  const amb = (lx, lz, ry = 0) => L.cars.push({ ...T.W(lx, lz), y: y + 0.2, ry: p.ry + ry, color: '#ffffff', kind: 'ambulancia' })
+  const car = (lx, lz, ry = 0) => L.cars.push({ ...T.W(lx, lz), y: y + 0.2, ry: p.ry + ry, color: pick(rnd, CAR_COLORS), kind: rnd() < 0.5 ? 'sedan' : 'hatch' })
+  const small = ['consultorio', 'odontologia', 'laboratorio', 'vacunatorio', 'veterinaria'].includes(v)
+  if (small || v === 'salita') {
+    // Local chico: frente vidriado, banda de color, cartel, cruz y banco
+    const bd = v === 'salita' ? d * 0.7 : d
+    const bz = d / 2 - bd / 2
+    B(0, bz, w, bd, y, h, v === 'salita' ? '#f1efe8' : '#ecebe6', v === 'salita' ? L.houses : L.shops)
+    B(0, bz, w + 0.15, bd + 0.15, y + h - 1.1, 0.8, look.band)
+    B(0, d / 2 + 0.03, w * 0.7, 0.1, y + 0.3, 2.4, '#7fa6bd')
+    B(0, d / 2 + 0.8, Math.min(5, w * 0.5), 1.6, y + 2.9, 0.2, look.band)
+    sign(L, T, p, d / 2 + 0.15, y + h - 2.1, Math.min(w * 0.75, 12), 0.9, look.text, look.band)
+    cross(w / 2 - 1, d / 2 + 0.2, y + h - 0.3 + 1.6, 1.4)
+    glow(0, d / 2 + 1, 2.8)
+    if (v === 'salita') {
+      // Patio con banco y canteros, rampa
+      B(0, -d / 2 + (d - bd) / 2, w, d - bd - 0.4, y, 0.08, '#8bc34a')
+      B(-w / 4, -d / 2 + 1.5, 2.2, 0.5, y, 0.45, '#8d6e63')
+      B(w / 2 - 2, d / 2 + 1.2, 3, 1.2, y, 0.25, '#bdbdbd')
+    }
+  } else if (v === 'ambulancias') {
+    const bd = d * 0.6
+    const bz = -d / 2 + bd / 2
+    B(0, bz, w, bd, y, h, '#f3f3f3', L.shops)
+    B(0, bz, w + 0.15, bd + 0.15, y + h - 1.2, 0.9, look.band)
+    // Portones de cocheras y ambulancias saliendo
+    for (let k = 0; k < 3; k++) {
+      const lx = -w / 2 + (w * (k + 0.5)) / 3
+      B(lx, bz + bd / 2 + 0.05, w / 3 - 1.4, 0.15, y, 4.2, k === 1 ? '#2b2b2b' : '#b0bec5')
+      if (k !== 1 || rnd() < 0.5) amb(lx, bz + bd / 2 + 4)
+      glow(lx, bz + bd / 2 + 1, 4.8)
+    }
+    B(0, bz + bd / 2 + 5, w, 10, y, 0.05, '#55595e')
+    sign(L, T, p, bz + bd / 2 + 0.2, y + h - 1.8, Math.min(w * 0.6, 16), 1.1, look.text, look.band)
+    cross(-w / 2 + 2, bz + bd / 2 + 0.2, y + h + 2.2, 2)
+  } else {
+    // Edificio grande: cuerpo + banda, entrada principal con alero, guardia al costado con ambulancias
+    const big = v === 'hospital' || v === 'sanatorio'
+    const bd = d * (big ? 0.62 : 0.7)
+    const bz = d / 2 - bd / 2
+    const main = v === 'hospital' ? '#eceae4' : v === 'maternidad' ? '#f7eef1' : '#efeee9'
+    B(0, bz, w, bd, y, h, main, L.towers)
+    for (let f = 1; f < h / 3.6; f += 2) B(0, bz, w + 0.12, bd + 0.12, y + f * 3.6, 0.3, '#ffffff')
+    B(0, bz, w + 0.3, bd + 0.3, y + h, 0.6, '#cfcac0')
+    B(0, d / 2 + 0.2, w + 0.2, 0.3, y + 3.6, 0.9, look.band)
+    // Entrada principal
+    B(-w / 6, d / 2 + 2.5, Math.min(14, w * 0.35), 5, y + 4, 0.35, '#e0e0e0')
+    for (const sx of [-1, 1]) B(-w / 6 + sx * Math.min(6.5, w * 0.16), d / 2 + 4.7, 0.3, 0.3, y, 4, '#9e9e9e')
+    B(-w / 6, d / 2 + 0.05, 5, 0.15, y, 3.2, '#5d7d91')
+    glow(-w / 6, d / 2 + 2.5, 3.8)
+    sign(L, T, p, d / 2 + 0.2, y + h - 2.2, Math.min(w * 0.55, 30), Math.min(2.4, 0.9 + w / 40), look.text, look.band)
+    cross(w / 2 - 2.4, d / 2 + 0.2, y + h - 0.5, 3)
+    // Guardia (alero rojo con cartel, ambulancias)
+    const gx = w / 2 - Math.min(9, w * 0.2)
+    B(gx, d / 2 + 3.5, Math.min(12, w * 0.28), 7, y + 4.4, 0.4, '#c62828')
+    for (const sx of [-1, 1]) B(gx + sx * Math.min(5.5, w * 0.13), d / 2 + 6.6, 0.3, 0.3, y, 4.4, '#9e9e9e')
+    L.signs.push({ ...T.W(gx, d / 2 + 7.05), y: y + 4.2, ry: p.ry, w: 6, h: 1.1, text: 'GUARDIA', bg: '#c62828', fg: '#ffffff' })
+    glow(gx, d / 2 + 3.5, 4.2)
+    amb(gx - 2, d / 2 + 4, Math.PI / 2)
+    if (big) amb(gx + 2.5, d / 2 + 4, Math.PI / 2)
+    if (big) {
+      // Alas bajas atrás y torre de internación
+      B(-w / 4, -d / 2 + (d - bd) / 2, w / 2 - 2, d - bd - 2, y, Math.min(12, h * 0.45), '#e4e1da', L.towers)
+      B(w / 4, -d / 2 + (d - bd) / 2, w / 2 - 6, d - bd - 6, y, 0.06, '#4a4d52')
+      for (let k = 0; k < Math.floor((w / 2 - 8) / 3); k++) if (rnd() < 0.7) car(w / 4 - (w / 2 - 8) / 2 + k * 3 + 1.5, -d / 2 + 6, Math.PI)
+    }
+    if (v === 'hospital') {
+      // Helipuerto en la terraza: base, círculo amarillo, H blanca, luces de borde
+      const hy = y + h + 0.6
+      const hx = w / 4
+      L.cyls.push({ ...T.W(hx, bz), y: hy, r: 9, h: 0.25, color: '#37474f' })
+      L.cyls.push({ ...T.W(hx, bz), y: hy + 0.25, r: 7, h: 0.03, color: '#fdd835' })
+      L.cyls.push({ ...T.W(hx, bz), y: hy + 0.26, r: 6.4, h: 0.03, color: '#37474f' })
+      B(hx - 2, bz, 0.9, 5.5, hy + 0.3, 0.04, '#ffffff')
+      B(hx + 2, bz, 0.9, 5.5, hy + 0.3, 0.04, '#ffffff')
+      B(hx, bz, 3.2, 0.9, hy + 0.3, 0.04, '#ffffff')
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2
+        L.lamps.push({ ...T.W(hx + Math.cos(a) * 8.6, bz + Math.sin(a) * 8.6), y: hy - 5.6, bare: true })
+      }
+      // Sala de máquinas
+      B(-w / 4, bz, 10, 8, y + h + 0.6, 4, '#bdbdbd')
+    }
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
 function police(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)

@@ -44,6 +44,7 @@ export const PLACES = {
   colectivo: { label: 'Colectivo', icon: '🚌', w: 40, d: 30, h: 6 },
   tranvia: { label: 'Tranvía', icon: '🚋', w: 40, d: 30, h: 8 },
   comisaria: { label: 'Comisaría', icon: '🚓', w: 22, d: 20, h: 9 },
+  salud: { label: 'Salud', icon: '🏥', w: 18, d: 14, h: 5 },
   bomberos: { label: 'Bomberos', icon: '🚒', w: 22, d: 24, h: 9 },
   obelisco: { label: 'Obelisco', icon: '🗼', w: 10, d: 10, h: 30, spot: true },
   torre: { label: 'Torre', icon: '🏰', w: 14, d: 14, h: 45, spot: true },
@@ -153,6 +154,19 @@ export const VARIANTS = {
     { id: 'central', label: 'Cochera central', w: 40, d: 30, h: 8 },
     { id: 'parada', label: 'Parada en la vereda', w: 14, d: 2.6, h: 2.6, walk: true },
     { id: 'centro', label: 'Parada en el medio de la calle', w: 24, d: 3.2, h: 2.6, mid: true },
+  ],
+  salud: [
+    { id: 'salita', label: '🩺 Salita (centro de salud barrial)', w: 18, d: 14, h: 5 },
+    { id: 'consultorio', label: '👩‍⚕️ Consultorios médicos', w: 12, d: 12, h: 9 },
+    { id: 'odontologia', label: '🦷 Odontología', w: 10, d: 10, h: 6 },
+    { id: 'laboratorio', label: '🧪 Laboratorio de análisis', w: 14, d: 12, h: 7 },
+    { id: 'vacunatorio', label: '💉 Vacunatorio', w: 14, d: 10, h: 5 },
+    { id: 'veterinaria', label: '🐾 Veterinaria', w: 10, d: 10, h: 5 },
+    { id: 'ambulancias', label: '🚑 Base de ambulancias', w: 26, d: 20, h: 7 },
+    { id: 'clinica', label: '🏨 Clínica privada', w: 26, d: 22, h: 14 },
+    { id: 'maternidad', label: '👶 Maternidad', w: 34, d: 26, h: 18 },
+    { id: 'sanatorio', label: '🛏️ Sanatorio (internación)', w: 40, d: 30, h: 26 },
+    { id: 'hospital', label: '🏥 Hospital general (guardia y helipuerto)', w: 70, d: 50, h: 34 },
   ],
   comisaria: [
     { id: 'chica', label: 'Comisaría de barrio', w: 16, d: 14, h: 7 },
@@ -468,7 +482,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -590,6 +604,7 @@ export const TOOLS = [
   placeTool('tranvia', 'Cochera central en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
   { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Cuadra por cuadra: clic en cada esquina y la vía va siguiendo; Esc o doble clic termina. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
+  placeTool('salud', 'Elegí qué (salita, consultorios, laboratorio, ambulancias, clínica, maternidad, sanatorio, hospital…) y hacé clic en una manzana: mira a la calle'),
   placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),
   placeTool('torre', 'Austrohúngara: torre gótica como la de la Pólvora · 80: torre de TV · 2026: mirador de vidrio'),
@@ -642,7 +657,7 @@ export const GROUPS = [
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
-  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
+  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'mastil', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },

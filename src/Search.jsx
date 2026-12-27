@@ -14,6 +14,7 @@ const EXTRA = {
   farmacia: 'remedios',
   banco: 'banco plata dinero',
   puerto: 'puerto muelle crucero cruceros barco contenedores marina',
+  salud: 'salud hospital salita centro de salud clinica clínica sanatorio maternidad guardia ambulancia ambulancias laboratorio consultorio medico médico odontologia dentista vacunatorio veterinaria',
   barrio: 'barrio barrios zona vecindario',
   mastil: 'mastil mástil bandera banderas pais país',
   teatro: 'teatro opera obra funcion espectaculo',
