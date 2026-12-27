@@ -51,6 +51,7 @@ import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
 import Toolbar from './Toolbar'
 import EditPanel from './EditPanel'
+import LinesPanel from './LinesPanel'
 import Effects from './city/Effects'
 import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
@@ -584,6 +585,17 @@ export default function App() {
           }
           setOptions((o) => ({ ...o, tidyMsg: r.count ? `Listo: ${r.count} ${r.count === 1 ? 'unión' : 'uniones'}.` : 'No había nada para unir.' }))
         }}
+        linesPanel={
+          doc && (
+            <LinesPanel
+              doc={doc}
+              apply={(fn) => {
+                checkpoint()
+                setDoc(fn(doc))
+              }}
+            />
+          )
+        }
         extra={
           doc && (
             <EditPanel

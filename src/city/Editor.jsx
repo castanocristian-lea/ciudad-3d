@@ -6,6 +6,8 @@ import { Instanced } from './CityView'
 import { live } from './Traffic'
 import { personAt } from './People'
 import { tramAt } from './Trams'
+import { draftKeys, lineDraft, useLineDraft } from './lineDraft'
+import { lineColor } from './transit'
 import { geometries, materials } from './materials'
 import {
   addLot,
@@ -42,6 +44,7 @@ import {
   raiseBlock,
   rayTerrain,
   sampleEdge,
+  nearestTrackNode,
   setCurve,
   setUse,
   setLane,
@@ -317,6 +320,54 @@ function streetPath(doc, p, q) {
 // Regla: tramos con su largo, total y tiempo a pie (5 km/h) / en auto (40 km/h)
 const fmtM = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2).replace('.', ',')} km`)
 const fmtT = (min) => (min < 1 ? 'menos de 1 min' : min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`)
+// Transporte › Líneas: recorrido que se está armando (amarillo, con sus puntos) y la línea elegida (de su color)
+function LinePreview({ doc }) {
+  const D = useLineDraft()
+  const paths = useMemo(() => {
+    const out = []
+    const toPts = (keys) => {
+      const pts = []
+      let last = null
+      for (const k of keys) {
+        const [a, b] = k.split('|')
+        let seg = sampleEdge(doc, a, b)
+        if (!seg?.length) continue
+        if (last && Math.hypot(seg[0].x - last.x, seg[0].z - last.z) > Math.hypot(seg[seg.length - 1].x - last.x, seg[seg.length - 1].z - last.z)) seg = [...seg].reverse()
+        for (const q of seg) pts.push([q.x, (q.y || 0) + 3, q.z])
+        last = seg[seg.length - 1]
+      }
+      return pts
+    }
+    const l = D.show && doc.lines?.[D.show]
+    if (l) out.push({ pts: toPts(l.keys), color: l.color || lineColor(l.num), w: 7 })
+    if (D.editing && D.stops.length > 1) out.push({ pts: toPts(draftKeys(doc, D.kind, D.stops).keys), color: '#ffe14d', w: 9 })
+    return out.filter((p) => p.pts.length > 1)
+  }, [doc, D])
+  return (
+    <group>
+      {paths.map((p, i) => (
+        <Line key={i + ':' + p.pts.length + ':' + p.color} points={p.pts} color={p.color} lineWidth={p.w} depthTest={false} renderOrder={9} transparent opacity={0.9} />
+      ))}
+      {D.editing &&
+        D.stops.map((n, i) => {
+          const N = doc.nodes[n]
+          if (!N) return null
+          return (
+            <group key={n + i} position={[N.x, (N.y || 0) + 6, N.z]}>
+              <mesh renderOrder={10} raycast={() => null}>
+                <sphereGeometry args={[4, 16, 12]} />
+                <meshBasicMaterial color={i === 0 ? '#22c55e' : i === D.stops.length - 1 ? '#ef4444' : '#ffe14d'} depthTest={false} />
+              </mesh>
+              <Html center style={{ pointerEvents: 'none' }}>
+                <div className="rounded bg-black/70 px-1 text-[11px] font-bold text-white">{i + 1}</div>
+              </Html>
+            </group>
+          )
+        })}
+    </group>
+  )
+}
+
 function Measure({ pts, hover }) {
   const all = hover && pts.length ? [...pts, hover] : pts
   if (!all.length) return null
@@ -1495,6 +1546,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     } else if (tool === 'medir') {
       const p = groundPoint(e)
       if (p) setMeas((m) => [...m, { x: p.x, y: p.y, z: p.z }])
+    } else if (tool === 'linea') {
+      const D = lineDraft.get()
+      const p = groundPoint(e)
+      if (!D.editing || !p) return
+      const n = nearestTrackNode(doc, D.kind, p.x, p.z, 120)
+      if (n && D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n] })
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return
@@ -1929,6 +1986,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       </mesh>
 
       {tool === 'medir' && <Measure pts={meas} hover={measHover} />}
+      {tool === 'linea' && <LinePreview doc={doc} />}
       {tool === 'unir' && <JoinMarks from={joinFrom} hover={joinHover} />}
       {tool === 'rotonda' && joinHover?.R && (
         <mesh position={[joinHover.x, (joinHover.y || 0) + 0.8, joinHover.z]} rotation-x={-Math.PI / 2} scale={joinHover.R} renderOrder={6} raycast={() => null}>

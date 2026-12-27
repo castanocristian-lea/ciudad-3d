@@ -798,6 +798,8 @@ function assignKindLines(doc, kind, extend = null, onlyBare = false) {
   const K = LINE_KINDS[kind]
   const E = [...deriveEdges(doc).values()].filter((e) => K.on(e) && !e.station && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
   const byKey = new Map(E.map((e) => [e.key, e]))
+  // Las líneas armadas a mano pueden pasar por las vías de una estación central (las automáticas no)
+  const keepKey = new Set([...deriveEdges(doc).values()].filter((e) => K.on(e)).map((e) => e.key))
   const lines = {}
   let changed = false
   for (const [id, l] of Object.entries(doc.lines || {})) {
@@ -805,7 +807,7 @@ function assignKindLines(doc, kind, extend = null, onlyBare = false) {
       lines[id] = l
       continue
     }
-    const keys = l.keys.filter((k) => byKey.has(k))
+    const keys = l.keys.filter((k) => keepKey.has(k))
     if (keys.length !== l.keys.length) changed = true
     if (keys.length) lines[id] = { ...l, keys }
     else changed = true
@@ -929,6 +931,96 @@ function lineEnds(doc, keys) {
 }
 
 // Recorrido de una línea como polilínea (en orden)
+// ---- Líneas armadas por el usuario (Transporte › Líneas) ----
+const trackOn = (kind, e) => LINE_KINDS[kind].on(e)
+// Esquina de la red de esa clase (tranvía/tren/colectivo) más cercana a (x, z)
+export function nearestTrackNode(doc, kind, x, z, maxD = 80) {
+  let best = null
+  let bd = maxD
+  for (const e of deriveEdges(doc).values()) {
+    if (!trackOn(kind, e)) continue
+    for (const k of [e.a, e.b]) {
+      const n = doc.nodes[k]
+      if (!n || String(k).startsWith('dep')) continue
+      const dd = Math.hypot(n.x - x, n.z - z)
+      if (dd < bd) (bd = dd), (best = k)
+    }
+  }
+  return best
+}
+// Camino por las vías de esa clase entre dos esquinas (Dijkstra; los giros cerrados cuestan, las medias vueltas no se
+// permiten). Devuelve las cuadras en orden o null.
+export function tracksPath(doc, kind, a, b) {
+  if (!a || !b || a === b) return a === b ? [] : null
+  const N = doc.nodes
+  const adj = {}
+  for (const e of deriveEdges(doc).values()) {
+    if (!trackOn(kind, e)) continue
+    ;(adj[e.a] ||= []).push([e.b, e.key])
+    ;(adj[e.b] ||= []).push([e.a, e.key])
+  }
+  // Estado = (nodo, de dónde vino) para no dar media vuelta en una esquina
+  const st = (n, p) => n + '<' + (p || '')
+  const dist = { [st(a, null)]: 0 }
+  const prev = {}
+  const open = [[0, a, null]]
+  let goal = null
+  while (open.length) {
+    let bi = 0
+    for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i
+    const [dd, u, p] = open.splice(bi, 1)[0]
+    if (dd > (dist[st(u, p)] ?? Infinity)) continue
+    if (u === b) {
+      goal = st(u, p)
+      break
+    }
+    for (const [v, k] of adj[u] || []) {
+      if (v === p) continue
+      let c = Math.hypot(N[v].x - N[u].x, N[v].z - N[u].z)
+      if (p) {
+        const ax = N[u].x - N[p].x
+        const az = N[u].z - N[p].z
+        const bx = N[v].x - N[u].x
+        const bz = N[v].z - N[u].z
+        const cos = (ax * bx + az * bz) / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1)
+        if (cos < -0.3) continue
+        if (cos < 0.5) c += 60
+      }
+      const key = st(v, u)
+      if (dd + c < (dist[key] ?? Infinity)) {
+        dist[key] = dd + c
+        prev[key] = [st(u, p), k]
+        open.push([dd + c, v, u])
+      }
+    }
+  }
+  if (!goal) return null
+  const keys = []
+  for (let s0 = goal; prev[s0]; s0 = prev[s0][0]) keys.unshift(prev[s0][1])
+  return keys
+}
+// Guardar una línea (nueva si no trae id): { kind, keys, name, type: rapido/regional/local, color }
+export function saveLine(doc, line) {
+  const lines = { ...(doc.lines || {}) }
+  const kind = line.kind || 'tranvia'
+  let id = line.id
+  if (!id || !lines[id]) {
+    const nums = Object.values(lines).filter((l) => kindOf(l) === kind).map((l) => l.num)
+    const num = (nums.length ? Math.max(...nums) : 0) + 1
+    id = LINE_KINDS[kind].prefix + num
+    while (lines[id]) id += '_'
+    lines[id] = { num, kind, keys: [], auto: false }
+  }
+  const { id: _i, ...rest } = line
+  lines[id] = { ...lines[id], ...rest, kind, auto: false }
+  return { doc: { ...doc, lines }, id }
+}
+export function deleteLine(doc, id) {
+  const lines = { ...(doc.lines || {}) }
+  delete lines[id]
+  return { ...doc, lines }
+}
+
 export function linePath(doc, keys) {
   const ends = lineEnds(doc, keys)
   if (!ends) return []

@@ -157,7 +157,7 @@ const Title = ({ children }) => <div className="mt-3 text-[11px] font-semibold u
 // Menú abajo, como en los juegos de ciudades:
 //   barra de categorías → fila de herramientas de la categoría → panel de opciones a la derecha.
 // Atajos: 1…0 abren categorías, Esc vuelve a Mirar, ⌘Z deshace.
-export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra, onTidy }) {
+export default function Toolbar({ tool, setTool, options, setOptions, canUndo, canRedo, onUndo, onRedo, extra, linesPanel, onTidy }) {
   const current = TOOL_BY_ID[tool]
   const lotTurn = !!(current?.use && LOT_SIZES[current.use])
   const turnable = lotTurn || !!(current?.place && PLACES[current.place] && !PLACES[current.place].line && !PLACES[current.place].free)
@@ -337,6 +337,7 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
               {tool === 'altura' && <Slider label="Cuánto (m)" value={options.step} min={1} max={30} onChange={set('step')} />}
             </div>
             {tool === 'cambiar' && extra}
+            {tool === 'linea' && linesPanel}
           </div>
         </div>
       )}
