@@ -612,7 +612,7 @@ export const TOOLS = [
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),
   placeTool('torre', 'Austrohúngara: torre gótica como la de la Pólvora · 80: torre de TV · 2026: mirador de vidrio'),
   placeTool('puerta', 'Sobre una calle la cruza (los autos pasan por debajo); junto a una muralla se mete en ella y le abre paso; si no, queda donde hagas clic. G gira'),
-  placeTool('barrio', 'Marcá la zona del barrio: clic en cada esquina; doble clic, Enter o clic en el primer punto la cierra y le ponés nombre (Esc cancela). Con barrios con nombre, avenidas y autopistas llevan carteles que indican cómo llegar.'),
+  placeTool('barrio', 'Arrastrá un rectángulo con la zona del barrio (clic solo = 300 m) y ponele nombre. Los huecos entre barrios se reparten solos, mitad para cada uno. Con barrios con nombre, avenidas y autopistas llevan carteles que indican cómo llegar.'),
   placeTool('mastil', 'Elegí el país y hacé clic donde quieras: mástil con su bandera flameando (arrastrando, una fila de mástiles)'),
   placeTool('estatua', 'Austrohúngara: estatua ecuestre · 80: escultura de hormigón · 2026: escultura de acero'),
   placeTool('fuente', 'Elegí la época y hacé clic en una plaza o una manzana'),

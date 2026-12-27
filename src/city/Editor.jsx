@@ -58,6 +58,7 @@ import { setStreetProp,
   placeLinePts,
   splitLine,
   joinAt,
+  layoutDistricts,
   nodeNear,
   addRoundabout,
   ROUNDABOUT,
@@ -490,6 +491,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [rect, setRect] = useState(null)
   // Barrio: puntos de la zona que se está marcando
   const zoneRef = useRef([])
+  const onNameRef = useRef(onName)
+  onNameRef.current = onName
   const [zone, setZone] = useState([])
   const zoneT = useRef(0)
   const finishZone = () => {
@@ -642,6 +645,21 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           checkpoint()
           setDoc(addPlace(docRef.current, { type: d.place, ...(d.variant ? { variant: d.variant } : {}), x, z, w, d: dd, ry: 0, y: Math.max(0, heightAt(docRef.current.terrain, x, z)) }))
         }
+      }
+      if (d?.type === 'barrioRect') {
+        let a = d.start
+        let b = d.end
+        if (!b || Math.abs(b.x - a.x) < 20 || Math.abs(b.z - a.z) < 20) {
+          a = { x: d.start.x - 150, z: d.start.z - 150 }
+          b = { x: d.start.x + 150, z: d.start.z + 150 }
+        }
+        const r = { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) }
+        checkpoint()
+        const d0 = docRef.current
+        const newId = `p${d0.nextId}`
+        const pts = [{ x: r.x0, z: r.z0 }, { x: r.x1, z: r.z0 }, { x: r.x1, z: r.z1 }, { x: r.x0, z: r.z1 }]
+        setDoc(layoutDistricts(addPlace(d0, { type: 'barrio', x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, y: 0, ry: 0, rect: r, pts })))
+        onNameRef.current?.('place', newId)
       }
       if (d?.type === 'zone' && d.end) {
         const r = { x0: Math.min(d.start.x, d.end.x), x1: Math.max(d.start.x, d.end.x), z0: Math.min(d.start.z, d.end.z), z1: Math.max(d.start.z, d.end.z) }
@@ -1504,7 +1522,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setChain(null)
         setLineEnd(null)
       }
-    } else if (tool === 'barrio') {
+    } else if (tool === 'barrio' && false) {
       const p = groundPoint(e)
       if (!p) return
       const pts = zoneRef.current
@@ -1644,6 +1662,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       checkpoint()
       drag.current = { type: 'erase' }
       applyErase(e)
+    } else if (tool === 'barrio') {
+      // Barrio: arrastrá un rectángulo (clic solo = 300 m); los huecos entre barrios se reparten solos
+      const p = rayTerrain(docRef.current.terrain, e.ray)
+      if (p) drag.current = { type: 'barrioRect', start: p }
     } else if (tool === 'altura') {
       // Altura: arrastrá un rectángulo (sobre lo que sea) para levantarlo o hundirlo; clic en una manzana = solo esa
       const p = u.blockId ? { x: e.point.x, z: e.point.z } : rayTerrain(docRef.current.terrain, e.ray)
@@ -1821,7 +1843,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const x = (d.start.x + p.x) / 2
       const z = (d.start.z + p.z) / 2
       setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: 3 })
-    } else if (d.type === 'rect' || d.type === 'park' || d.type === 'zone') {
+    } else if (d.type === 'rect' || d.type === 'park' || d.type === 'zone' || d.type === 'barrioRect') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (!p) return
       d.end = p

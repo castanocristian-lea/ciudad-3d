@@ -1137,6 +1137,152 @@ function stationEntry(doc, pid) {
   return p.net.find((n) => E.some((e) => (e.a === n || e.b === n) && !e.station && (e.rail === 'tren' || e.lane === 'tren'))) || null
 }
 
+// Barrios (27/12): cada barrio guarda el rectángulo que dibujó el usuario (p.rect {x0,z0,x1,z1}) y sus pts se
+// calculan: lo de adentro de su rectángulo es suyo y el hueco entre barrios (dentro del contorno de todos) va al más
+// cercano = mitad para cada uno. Grilla de 15 m, contorno de las celdas propias simplificado (Douglas-Peucker 9 m).
+export function layoutDistricts(doc) {
+  const B = Object.entries(doc.places || {}).filter(([, q]) => q.type === 'barrio')
+  if (!B.length) return doc
+  const R = B.map(([id, q]) => {
+    let r = q.rect
+    if (!r) {
+      // Barrio viejo (polígono a mano): su rectángulo = caja de sus puntos
+      const xs = (q.pts || []).map((c) => c.x)
+      const zs = (q.pts || []).map((c) => c.z)
+      if (!xs.length) return null
+      r = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), poly: q.pts }
+    }
+    return { id, r, a: (r.x1 - r.x0) * (r.z1 - r.z0) }
+  }).filter(Boolean)
+  // Contorno de todos: casco convexo de las esquinas de los rectángulos
+  const P = R.flatMap(({ r }) => [{ x: r.x0, z: r.z0 }, { x: r.x1, z: r.z0 }, { x: r.x1, z: r.z1 }, { x: r.x0, z: r.z1 }]).sort((a, b) => a.x - b.x || a.z - b.z)
+  const cr = (o, a, b) => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x)
+  const lo = []
+  for (const q of P) {
+    while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop()
+    lo.push(q)
+  }
+  const up = []
+  for (const q of [...P].reverse()) {
+    while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop()
+    up.push(q)
+  }
+  const hull = [...lo.slice(0, -1), ...up.slice(0, -1)]
+  const inHull = (x, z) => hull.length < 3 || hull.every((a, i) => cr(a, hull[(i + 1) % hull.length], { x, z }) >= -1e-6)
+  const C = 15
+  const X0 = Math.min(...P.map((q) => q.x))
+  const Z0 = Math.min(...P.map((q) => q.z))
+  const nx = Math.ceil((Math.max(...P.map((q) => q.x)) - X0) / C) + 1
+  const nz = Math.ceil((Math.max(...P.map((q) => q.z)) - Z0) / C) + 1
+  if (nx * nz > 2e6) return doc
+  const own = new Int16Array(nx * nz).fill(-1)
+  const dRect = (r, x, z) => {
+    if (!r.poly) return Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1))
+    // Polígono viejo: 0 adentro, si no la distancia al borde
+    let inside = false
+    let m = Infinity
+    const Q = r.poly
+    for (let i = 0, j = Q.length - 1; i < Q.length; j = i++) {
+      const A = Q[j]
+      const Bq = Q[i]
+      if (Bq.z > z !== A.z > z && x < ((A.x - Bq.x) * (z - Bq.z)) / (A.z - Bq.z || 1e-9) + Bq.x) inside = !inside
+      const dx = Bq.x - A.x
+      const dz = Bq.z - A.z
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      m = Math.min(m, Math.hypot(A.x + dx * t - x, A.z + dz * t - z))
+    }
+    return inside ? 0 : m
+  }
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < nz; j++) {
+      const x = X0 + (i + 0.5) * C
+      const z = Z0 + (j + 0.5) * C
+      if (R.length > 1 && !inHull(x, z)) continue
+      let best = -1
+      let bd = Infinity
+      R.forEach(({ r, a }, k) => {
+        const dd = dRect(r, x, z)
+        // Adentro de dos: gana el más chico (barrio dentro de otro)
+        const sc = dd === 0 ? -1 / a : dd
+        if (sc < bd) (bd = sc), (best = k)
+      })
+      if (R.length === 1 && bd > 0) continue
+      own[i * nz + j] = best
+    }
+  const places = { ...doc.places }
+  R.forEach(({ id }, k) => {
+    // Bordes de las celdas propias → lazos; el más largo es el contorno
+    const nxt = new Map()
+    const key = (i, j) => i + ',' + j
+    const is = (i, j) => i >= 0 && j >= 0 && i < nx && j < nz && own[i * nz + j] === k
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < nz; j++) {
+        if (!is(i, j)) continue
+        // Borde con sentido (celda a la izquierda): abajo, derecha, arriba, izquierda
+        if (!is(i, j - 1)) nxt.set(key(i, j), key(i + 1, j))
+        if (!is(i + 1, j)) nxt.set(key(i + 1, j) + '>', key(i + 1, j + 1))
+        if (!is(i, j + 1)) nxt.set(key(i + 1, j + 1) + '<', key(i, j + 1))
+        if (!is(i - 1, j)) nxt.set(key(i, j + 1) + '^', key(i, j))
+      }
+    // Unir por vértice (cada vértice puede tener varias salidas: se guardan en lista)
+    const out = new Map()
+    for (const [a, b] of nxt) {
+      const v = a.replace(/[<>^]$/, '')
+      if (!out.has(v)) out.set(v, [])
+      out.get(v).push(b)
+    }
+    let bestLoop = []
+    const usedE = new Set()
+    for (const [v0, outs] of out)
+      for (const b0 of outs) {
+        if (usedE.has(v0 + '>' + b0)) continue
+        const loop = [v0]
+        let v = v0
+        let b = b0
+        while (b && !usedE.has(v + '>' + b)) {
+          usedE.add(v + '>' + b)
+          loop.push(b)
+          v = b
+          b = (out.get(v) || []).find((c) => !usedE.has(v + '>' + c))
+        }
+        if (loop.length > bestLoop.length) bestLoop = loop
+      }
+    if (bestLoop.length < 4) return
+    let pts = bestLoop.map((s) => {
+      const [i, j] = s.split(',').map(Number)
+      return { x: X0 + i * C, z: Z0 + j * C }
+    })
+    // Douglas-Peucker
+    const dp = (a) => {
+      if (a.length < 3) return a
+      const A = a[0]
+      const Bp = a[a.length - 1]
+      let m = -1
+      let mi = 0
+      for (let i = 1; i < a.length - 1; i++) {
+        const dx = Bp.x - A.x
+        const dz = Bp.z - A.z
+        const l = Math.hypot(dx, dz) || 1
+        const dd = Math.abs((a[i].x - A.x) * dz - (a[i].z - A.z) * dx) / l
+        if (dd > m) (m = dd), (mi = i)
+      }
+      if (m < 9) return [A, Bp]
+      return [...dp(a.slice(0, mi + 1)).slice(0, -1), ...dp(a.slice(mi))]
+    }
+    // Lazo cerrado: se parte en el punto más lejano al primero y se simplifica cada mitad
+    {
+      let far = 0
+      for (let i = 1; i < pts.length; i++) if (Math.hypot(pts[i].x - pts[0].x, pts[i].z - pts[0].z) > Math.hypot(pts[far].x - pts[0].x, pts[far].z - pts[0].z)) far = i
+      pts = [...dp(pts.slice(0, far + 1)).slice(0, -1), ...dp(pts.slice(far)).slice(0, -1)]
+    }
+    if (pts.length < 3) return
+    const q = places[id]
+    const r = R[k].r
+    places[id] = { ...q, rect: q.rect || { x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1, poly: r.poly }, pts: pts.map((c) => ({ x: +c.x.toFixed(1), z: +c.z.toFixed(1) })), x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 }
+  })
+  return { ...doc, places }
+}
+
 export function saveLine(doc, line) {
   const lines = { ...(doc.lines || {}) }
   const kind = line.kind || 'tranvia'
@@ -2018,6 +2164,8 @@ export function upgradeDoc(d) {
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
+  // Arreglo único: los barrios existentes reparten los huecos entre ellos
+  if (!fin.fix?.barrios27) fin = { ...layoutDistricts(fin), fix: { ...(fin.fix || {}), barrios27: true } }
   if (!fin.fix?.lines27) {
     const st = Object.entries(fin.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') === 'central')
     const aero = Object.values(fin.places || {}).find((p) => p.type === 'aeropuerto')
@@ -3154,8 +3302,17 @@ export function setBridgeStyle(doc, key, style) {
 
 // Cambiar datos de un lugar (tipo, estilo, tamaño)
 export function updatePlace(doc, id, patch) {
-  if (!doc.places?.[id]) return doc
-  return { ...doc, places: { ...doc.places, [id]: { ...doc.places[id], ...patch } } }
+  const q = doc.places?.[id]
+  if (!q) return doc
+  if (q.type === 'barrio' && q.rect && (patch.x != null || patch.z != null)) {
+    // Barrio movido: su rectángulo va con él y se vuelven a repartir los huecos
+    const dx = (patch.x ?? q.x) - q.x
+    const dz = (patch.z ?? q.z) - q.z
+    const r = q.rect
+    const nq = { ...q, ...patch, rect: { x0: r.x0 + dx, x1: r.x1 + dx, z0: r.z0 + dz, z1: r.z1 + dz } }
+    return layoutDistricts({ ...doc, places: { ...doc.places, [id]: nq } })
+  }
+  return { ...doc, places: { ...doc.places, [id]: { ...q, ...patch } } }
 }
 
 // ---------- Lugares sueltos (locales, plazas) ----------
@@ -3167,8 +3324,9 @@ export function addPlace(doc, place) {
 export function deletePlace(doc, id) {
   if (!doc.places?.[id]) return doc
   const places = { ...doc.places }
+  const wasBarrio = places[id].type === 'barrio'
   delete places[id]
-  return { ...doc, places }
+  return wasBarrio ? layoutDistricts({ ...doc, places }) : { ...doc, places }
 }
 
 // kind: 'block' o 'place'
