@@ -3013,14 +3013,14 @@ function addDirectionSigns(L, doc) {
           cz = P.z - uz * back + rz * hw * 0.5
           const y0 = heightAt(doc.terrain, cx, cz)
           top = y0 + 6.5 + rows.length * rh
-          for (const o of [-hw * 0.5 - 1.5, hw * 0.5 + 1.5]) L.boxes.push({ x: cx + rx * o, z: cz + rz * o, y: Math.max(0, y0), w: 0.35, d: 0.35, h: top - y0 + 0.6, ry, color: '#9aa0a6' })
-          L.boxes.push({ x: cx, z: cz, y: top + 0.1, w: hw + 3.4, d: 0.35, h: 0.45, ry, color: '#9aa0a6' })
+          for (const o of [-hw * 0.5 - 1.5, hw * 0.5 + 1.5]) L.boxes.push({ x: cx + rx * o + ux * 0.45, z: cz + rz * o + uz * 0.45, y: Math.max(0, y0), w: 0.35, d: 0.35, h: top - y0 + 0.6, ry, color: '#9aa0a6' })
+          L.boxes.push({ x: cx + ux * 0.45, z: cz + uz * 0.45, y: top + 0.1, w: hw + 3.4, d: 0.35, h: 0.45, ry, color: '#9aa0a6' })
         } else {
           cx = P.x - ux * back + rx * (hw + 2)
           cz = P.z - uz * back + rz * (hw + 2)
           const y0 = heightAt(doc.terrain, cx, cz)
           top = y0 + 2.4 + rows.length * rh
-          for (const o of [-w * 0.35, w * 0.35]) L.boxes.push({ x: cx + rx * o, z: cz + rz * o, y: Math.max(0, y0), w: 0.12, d: 0.12, h: top - y0, ry, color: '#7d8186' })
+          for (const o of [-w * 0.35, w * 0.35]) L.boxes.push({ x: cx + rx * o + ux * 0.2, z: cz + rz * o + uz * 0.2, y: Math.max(0, y0), w: 0.12, d: 0.12, h: top - y0, ry, color: '#7d8186' })
         }
         L.boxes.push({ x: cx + ux * 0.06, z: cz + uz * 0.06, y: top - rows.length * rh - 0.1, w: w + 0.3, d: 0.06, h: rows.length * rh + 0.2, ry, color: bg })
         rows.forEach((t, k) => L.signs.push({ x: cx - ux * 0.02, z: cz - uz * 0.02, y: top - (k + 0.5) * rh, ry, w, h: rh * 0.92, text: t, bg, fg: '#ffffff' }))
