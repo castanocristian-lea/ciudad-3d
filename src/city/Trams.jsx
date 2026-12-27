@@ -34,7 +34,7 @@ export function buildTramNet(tn, docLines) {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, next: [[], []] })
+    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {
@@ -284,11 +284,13 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
     const rnd = mulberry(91)
     const trams = []
     let tot = 0
-    for (const t of net.T) tot += t.total
-    const n = Math.min(40, Math.round(tot / 260))
+    // Más tranvías donde la ciudad es más densa (cada vía pesa según los edificios de su zona)
+    for (const t of net.T) tot += t.total * (0.7 + (t.dens || 0) * 1.2)
+    const n = Math.min(48, Math.round(tot / 260))
     // Repartidos según el largo de cada vía
     let acc = 0
-    const step = tot / Math.max(1, n)
+    const raw = net.T.reduce((t, x) => t + x.total, 0)
+    const step = raw / Math.max(1, n)
     let next = step / 2
     net.T.forEach((t, ti) => {
       while (next < acc + t.total && trams.length < n) {

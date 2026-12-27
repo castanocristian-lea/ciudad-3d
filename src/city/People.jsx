@@ -101,7 +101,7 @@ export function buildWalkNet(doc, layout) {
         c.push(b)
       }
   }
-  return { lines, bands, areas, floors, block, gy }
+  return { lines, bands, areas, floors, block, gy, dens: layout?.densAt }
 }
 
 const inRect = (a, x, z, m = 0) => {
@@ -242,10 +242,18 @@ export function People({ net, enabled, onSelect, look }) {
       })
       .filter((l) => l.len > 2)
     const people = []
-    const MAX = 260
+    // Más gente donde hay más edificios: cada línea pesa según la densidad de su zona; el total crece con la ciudad
+    const densOf = (l) => {
+      const m = l.pts[Math.floor(l.pts.length / 2)]
+      return net.dens && m ? net.dens(m.x, m.z) : 0.3
+    }
+    const want = lines.map((l) => (l.len / (l.kind === 'vereda' ? 16 : 10)) * (0.25 + 1.75 * densOf(l)))
+    const tot = want.reduce((a, b) => a + b, 0)
+    const MAX = Math.round(Math.min(520, Math.max(200, tot * 0.5)))
+    const scale = Math.min(1, MAX / (tot || 1))
     for (let li = 0; li < lines.length; li++) {
       const l = lines[li]
-      const n = Math.floor(l.len / (l.kind === 'vereda' ? 16 : 10) + rnd())
+      const n = Math.floor(want[li] * scale + rnd())
       for (let k = 0; k < n && people.length < MAX; k++) people.push({ mode: 'line', li, s: rnd() * l.len, dir: rnd() < 0.5 ? 1 : -1, v: 1.1 + rnd() * 0.6, ph: rnd() * 6 })
     }
     for (let ai = 0; ai < net.areas.length; ai++) {

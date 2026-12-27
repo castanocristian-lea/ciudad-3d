@@ -912,6 +912,11 @@ export function buildLayout(doc) {
   }
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
+  L.densAt = makeDensity(L)
+  for (const t of L.tramNet.tracks) {
+    const m = t.pts[Math.floor(t.pts.length / 2)]
+    t.dens = m ? L.densAt(m.x, m.z) : 0
+  }
   addCars(L, doc, prints)
   return L
 }
@@ -2071,6 +2076,30 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
 }
 
 // Autos en las calles (siempre los mismos para cada calle)
+// Densidad edificada (0…1) por celdas de 64 m: volumen de torres, locales y casas de la celda y sus vecinas.
+// Más edificios → más autos, más gente en las veredas y más tranvías.
+function makeDensity(L) {
+  const C = 64
+  const vol = new Map()
+  for (const list of [L.towers, L.shops, L.houses])
+    for (const b of list || []) {
+      const k = Math.floor(b.x / C) + ',' + Math.floor(b.z / C)
+      vol.set(k, (vol.get(k) || 0) + (b.w || 0) * (b.d || 0) * (b.h || 0))
+    }
+  const cache = new Map()
+  return (x, z) => {
+    const cx = Math.floor(x / C)
+    const cz = Math.floor(z / C)
+    const k = cx + ',' + cz
+    if (cache.has(k)) return cache.get(k)
+    let v = 0
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) v += (vol.get(cx + i + ',' + (cz + j)) || 0) * (i || j ? 0.5 : 1)
+    const d = Math.min(1, Math.sqrt(v / 160000))
+    cache.set(k, d)
+    return d
+  }
+}
+
 function addCars(L, doc, prints = []) {
   const half = doc.road / 2
   for (const [ri, r] of L.roads.entries()) {
@@ -2088,7 +2117,9 @@ function addCars(L, doc, prints = []) {
     const ra = Math.max(rh, L.nodeR?.[na] || 0) + 6
     const rb = Math.max(rh, L.nodeR?.[nb] || 0) + 6
     // Autopistas y avenidas más cargadas; calles comunes, pocos autos
-    const busy = HW[r.kind] || AVE[r.kind] ? 0.4 : 0.72
+    const mid = pts[Math.floor(pts.length / 2)]
+    const dens = L.densAt ? L.densAt(mid.x, mid.z) : 0.3
+    const busy = Math.max(0.12, (HW[r.kind] || AVE[r.kind] ? 0.45 : 0.8) - dens * 0.55)
     for (let d = ra; d < total - rb; d += range(rnd, 9, 20)) {
       if (rnd() < busy) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
