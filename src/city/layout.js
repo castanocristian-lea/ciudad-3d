@@ -1055,6 +1055,7 @@ export function buildLayout(doc) {
   clearStationPlatforms(L, doc)
   addForecourts(L, doc)
   joinFootBridges(L, doc)
+  joinAirports(L, doc)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
@@ -1561,6 +1562,49 @@ function addForecourts(L, doc) {
       return Math.abs(lx) < bw / 2 + 0.5 && lz > d / 2 - 0.2 && lz < d / 2 + gap + 0.5
     }
     L.trees = L.trees.filter((t) => t.keep || !on(t))
+  }
+}
+
+// Calles que llegan al aeropuerto: una punta suelta a ≤ 150 m delante del frente (o dentro del predio) se une con
+// asfalto (del ancho de la calle, con cordones) al portón; ahí sigue la calle de acceso hasta la de ascenso
+function joinAirports(L, doc) {
+  if (!L.airFronts?.length) return
+  const deg = {}
+  for (const r of L.roads) if (r.a) for (const n of [r.a, r.b]) deg[n] = (deg[n] || 0) + 1
+  for (const F of L.airFronts) {
+    const { p, W, D, roadZ, tw } = F
+    const T = placeFrame(p)
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    const loc = (q) => ({ lx: (q.x - p.x) * c - (q.z - p.z) * sn, lz: (q.x - p.x) * sn + (q.z - p.z) * c })
+    for (const r of L.roads) {
+      if (r.rail || r.hidden || r.kind === 'peatonal' || !r.a || r.bridge) continue
+      for (const end of [0, 1]) {
+        if (deg[end ? r.b : r.a] > 1) continue
+        const E = end ? r.pts[r.pts.length - 1] : r.pts[0]
+        const q = loc(E)
+        if (Math.abs(q.lx) > W / 2 + 60 || q.lz < roadZ - 10 || q.lz > D / 2 + 150) continue
+        // Dentro del predio: hasta la calle de ascenso (frente a la terminal); afuera: hasta el portón
+        const G = q.lz < D / 2 ? T.W(Math.max(-tw / 2 - 20, Math.min(tw / 2 + 20, q.lx)), roadZ) : T.W(Math.max(-30, Math.min(30, q.lx)), D / 2 - 4)
+        const dx = G.x - E.x
+        const dz = G.z - E.z
+        const l = Math.hypot(dx, dz)
+        if (l < 1) continue
+        const ry = Math.atan2(dx, dz)
+        const half = r.half || 6
+        const k = Math.max(1, Math.ceil(l / 4))
+        for (let i = 0; i < k; i++) {
+          const t = (i + 0.5) / k
+          const x = E.x + dx * t
+          const z = E.z + dz * t
+          const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+          L.boxes.push({ x, y: g - 0.4, z, w: 2 * half, d: l / k + 0.15, h: 0.46, ry, color: '#3a3c40', keep: true })
+          if (i % 2 === 0) L.boxes.push({ x, y: g + 0.06, z, w: 0.2, d: Math.min(3, l / k), h: 0.02, ry, color: '#f2f2f2', keep: true })
+        }
+        L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [E, G]) > half + 1)
+        L.airJoins = (L.airJoins || 0) + 1
+      }
+    }
   }
 }
 
@@ -7719,6 +7763,24 @@ function airport(rnd, p, L, id) {
   B(0, termZ + td / 2 + 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
   B(0, termZ - td / 2 - 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
   L.signs.push({ ...P(0, termZ + td / 2 + 0.5), y: y + th - 3, ry: p.ry, w: Math.min(tw * 0.45, 70), h: big ? 5 : 3, text: (p.name || (big ? 'AEROPUERTO INTERNACIONAL' : 'AEROPUERTO')).toUpperCase(), bg: '#12284c', fg: '#ffffff' })
+  // Entradas a todo lo largo del frente: puertas de vidrio con marco, alerito y cartel amarillo con letra y número
+  // (A1, A2… B1…; sectores de hasta 5 puertas), con luz arriba. El cartel del nombre queda en el medio sin puerta.
+  {
+    const fz = termZ + td / 2
+    const step = big ? 22 : 14
+    const xs = []
+    for (let x = -tw / 2 + step / 2 + 3; x <= tw / 2 - step / 2 - 3; x += step) if (Math.abs(x) > Math.min(tw * 0.45, 70) / 2 + 3 || !big) xs.push(x)
+    const per = Math.max(2, Math.min(5, Math.ceil(xs.length / 4)))
+    xs.forEach((x, i) => {
+      const label = String.fromCharCode(65 + Math.floor(i / per)) + ((i % per) + 1)
+      B(x, fz + 0.4, 6.4, 0.5, 0.1, 4.2, '#2b2f33')
+      B(x, fz + 0.6, 5.6, 0.2, 0.15, 3.9, '#5f8fae')
+      B(x, fz + 0.75, 0.12, 0.1, 0.15, 3.9, '#2b2f33')
+      B(x, fz + 2.2, 7.5, 3.6, 4.4, 0.25, '#d8dde1')
+      L.signs.push({ ...P(x, fz + 0.9), y: y + 5.4, ry: p.ry, w: 3.2, h: 1.5, text: label, bg: '#f5c400', fg: '#111111' })
+      L.lamps.push({ ...P(x, fz + 3.4), y: y + 4.2 - 5.85, bare: true })
+    })
+  }
   if (big) {
     // Dos muelles con mangas y aviones a los dos lados
     for (const px of [-W * 0.13, W * 0.13]) {
@@ -7824,6 +7886,13 @@ function airport(rnd, p, L, id) {
           const k = rnd()
           L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
         }
+  }
+  // Calle de acceso del portón a la calle de ascenso (las calles que lleguen al portón se unen ahí)
+  {
+    const roadZ = big ? termZ + td / 2 + 12 : termZ + td / 2 + 22
+    B(0, (roadZ + D / 2) / 2, 14, D / 2 - roadZ, 0.12, 0.09, ASPH)
+    for (let z = roadZ + 6; z < D / 2 - 3; z += 6) B(0, z, 0.2, 3, 0.22, 0.02, WHITE)
+    ;(L.airFronts ||= []).push({ p, W, D, roadZ, tw })
   }
   // Manga de viento junto a la cabecera
   const ws = P(-W * 0.42, r1z + (big ? 40 : 22))
