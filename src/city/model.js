@@ -1507,11 +1507,12 @@ export function connectStations(doc) {
     for (const [k] of gone) delete out.streets[k]
     out = prune(out)
   }
-  for (const [pid, p] of Object.entries(doc.places || {})) {
+  for (const [pid, p0] of Object.entries(doc.places || {})) {
+    let p = p0
     if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
     const w = p.w || 60
     const d = p.d || 44
-    const sig = 'v2:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig = 'v3:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -1521,8 +1522,8 @@ export function connectStations(doc) {
     for (const [k, st] of Object.entries(out.streets)) if (st.station === pid) delete out.streets[k]
     out = prune(out)
     out = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, places: { ...out.places } }
-    const c = Math.cos(p.ry || 0)
-    const sn = Math.sin(p.ry || 0)
+    let c = Math.cos(p.ry || 0)
+    let sn = Math.sin(p.ry || 0)
     const W2 = (lx, lz) => ({ x: p.x + lx * c + lz * sn, z: p.z - lx * sn + lz * c })
     const fd = Math.min(18, d * 0.4)
     const back = d - fd
@@ -1532,7 +1533,7 @@ export function connectStations(doc) {
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) plat.push(lx)
     const axes = plat.filter((_, k) => k % 2 === 1)
     if (!axes.length) axes.push(plat[0] + 3.5)
-    const y = p.y || 0
+    let y = p.y || 0
     const id = () => `n${out.nextId++}`
     const add = (a, b, extra) => {
       const k = edgeKey(a, b)
@@ -1541,18 +1542,57 @@ export function connectStations(doc) {
     }
     const spread = axes[axes.length - 1] - axes[0]
     const mid = (axes[0] + axes[axes.length - 1]) / 2
-    const throat = Math.max(28, spread * 1.6)
-    // ¿Ya llega una vía de tren que termina suelta detrás de la estación? El abanico sale de esa punta (si no, se
-    // armaba más atrás y la vía volvía haciendo media vuelta)
+    const throat = Math.max(40, spread * 2.2)
     const loc = (P) => ({ lx: (P.x - p.x) * c - (P.z - p.z) * sn, lz: (P.x - p.x) * sn + (P.z - p.z) * c })
+    // Vías de tren que terminan sueltas cerca (≤ 250 m): candidatas a entrar a la garganta
+    const tE = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.station && !e.hidden)
+    const dg = {}
+    for (const e of tE) for (const m of [e.a, e.b]) dg[m] = (dg[m] || 0) + 1
+    const outDir = (m) => {
+      const e = tE.find((e) => e.a === m || e.b === m)
+      const pts = sampleEdge(out, e.a, e.b)
+      const [P, Q] = e.a === m ? [pts[0], pts[1]] : [pts[pts.length - 1], pts[pts.length - 2]]
+      const l = Math.hypot(P.x - Q.x, P.z - Q.z) || 1
+      return { x: (P.x - Q.x) / l, z: (P.z - Q.z) / l }
+    }
+    const ends = Object.entries(dg)
+      .filter(([m, k]) => k === 1 && !out.nodes[m]?.lv && Math.hypot(out.nodes[m].x - p.x, out.nodes[m].z - p.z) < 250)
+      .map(([m]) => m)
+      .sort((a, b) => Math.hypot(out.nodes[a].x - p.x, out.nodes[a].z - p.z) - Math.hypot(out.nodes[b].x - p.x, out.nodes[b].z - p.z))
     let E = null
-    {
-      const tE = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.station && !e.hidden)
-      const dg = {}
-      for (const e of tE) for (const m of [e.a, e.b]) dg[m] = (dg[m] || 0) + 1
+    // Una sola vez: la estación se pone en línea con la vía que llega (sigue derecho desde su punta, garganta en el
+    // medio). Si ahí pisa calles, se queda donde está.
+    if (!p.fitDone && ends.length) {
+      const m = ends[0]
+      const t = outDir(m)
+      const M0 = out.nodes[m]
+      const ry2 = Math.atan2(t.x, t.z)
+      const c2 = Math.cos(ry2)
+      const s2 = Math.sin(ry2)
+      const along = throat + d / 2 + 3
+      const nx = M0.x + t.x * along - c2 * mid
+      const nz = M0.z + t.z * along + s2 * mid
+      const busy = Object.entries(out.nodes).some(([k, N]) => {
+        if (N.lot || k === m) return false
+        const dx = N.x - nx
+        const dz = N.z - nz
+        const lx2 = dx * c2 - dz * s2
+        const lz2 = dx * s2 + dz * c2
+        return Math.abs(lx2) < w / 2 + 6 && lz2 > -d / 2 - throat + 4 && lz2 < d / 2 + 6
+      })
+      if (!busy) {
+        p = { ...p, x: nx, z: nz, ry: ry2, y: Math.max(0, heightAt(out.terrain, nx, nz)) }
+        c = c2
+        sn = s2
+        y = p.y
+        E = m
+      }
+    }
+    p = { ...p, fitDone: true }
+    if (!E) {
+      // Punta suelta justo detrás (sin mover la estación)
       let bd = Infinity
-      for (const [m, k] of Object.entries(dg)) {
-        if (k !== 1 || out.nodes[m]?.lv) continue
+      for (const m of ends) {
         const L0 = loc(out.nodes[m])
         const behind = -d / 2 - 3 - L0.lz
         if (behind < 8 || behind > throat + 80 || Math.abs(L0.lx - mid) > w / 2 + 40) continue
@@ -1565,6 +1605,8 @@ export function connectStations(doc) {
       const Q = W2(mid, -d / 2 - 3 - throat)
       out.nodes[E] = { x: Q.x, y, z: Q.z }
     }
+    // Las demás vías sueltas cercanas también entran a la garganta (varias líneas salen de la estación)
+    const extra = ends.filter((m) => m !== E)
     const eL = loc(out.nodes[E])
     out.curves = { ...(out.curves || {}) }
     const net = [E]
@@ -1585,7 +1627,20 @@ export function connectStations(doc) {
       }
       net.push(A, Bn)
     }
-    out.places[pid] = { ...p, net, netSig: sig }
+    for (const m of extra) {
+      if (net.includes(m)) continue
+      const k = edgeKey(m, E)
+      const [x1, x2] = k.split('|')
+      out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tren', station: pid, hook: true }
+      // Curva: sale derecho de su punta y entra a la garganta
+      const t = outDir(m)
+      const M0 = out.nodes[m]
+      const N0 = out.nodes[E]
+      const dd = Math.hypot(N0.x - M0.x, N0.z - M0.z)
+      out.curves[k] = { x: M0.x + t.x * dd * 0.5, z: M0.z + t.z * dd * 0.5 }
+    }
+    const sig2 = 'v3:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    out.places[pid] = { ...p, net, netSig: sig2 }
     out = hookStation(out, pid, E)
   }
   return out
