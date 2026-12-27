@@ -6563,18 +6563,33 @@ function fuelStation(rnd, p, L, id) {
   // Entrada y salida: bajada de asfalto desde el frente hasta la calle de adelante (≤ 40 m), con flecha, sin árboles ni
   // faroles en el medio; calle oculta para poder entrar manejando
   const ends = []
-  for (const [k, lx] of [['in', -(cw / 2 - 3)], ['out', cw / 2 - 3]]) {
-    const F = T.W(lx, d / 2)
-    const rn = roadNear(L, F.x, F.z, true)
+  // Lado con calle: el de adelante si hay una a ≤ 40 m; si no, el lado (costados o fondo) con la calle más cercana
+  const SIDES = [
+    { n: [0, 1], t: [1, 0], half: d / 2, len: cw },
+    { n: [1, 0], t: [0, -1], half: w / 2, len: d - 4 },
+    { n: [-1, 0], t: [0, 1], half: w / 2, len: d - 4 },
+    { n: [0, -1], t: [-1, 0], half: d / 2, len: w - 4 },
+  ]
+  let side = null
+  for (const S of SIDES) {
+    const M = T.W(S.n[0] * S.half, S.n[1] * S.half)
+    const rn = roadNear(L, M.x, M.z, true)
     if (!rn || rn.dist > 40) continue
+    if (!side || rn.dist + (S === SIDES[0] ? 0 : 6) < side.dist) side = { S, dist: rn.dist + (S === SIDES[0] ? 0 : 6) }
+  }
+  for (const [k, o] of side ? [['in', -1], ['out', 1]] : []) {
+    const S = side.S
+    const off = o * Math.max(3, S.len / 2 - 3)
+    const F = T.W(S.n[0] * S.half + S.t[0] * off, S.n[1] * S.half + S.t[1] * off)
+    const rn = roadNear(L, F.x, F.z, true, 70)
+    if (!rn || rn.dist > 70) continue
     const R = rn.closest
     const dx = R.x - F.x
     const dz = R.z - F.z
     const dd = Math.hypot(dx, dz) || 1
-    // Tiene que estar adelante (la estación mira a la calle)
-    const fx = Math.sin(p.ry || 0)
-    const fz = Math.cos(p.ry || 0)
-    if ((dx * fx + dz * fz) / dd < 0.5) continue
+    // La calle tiene que estar hacia afuera de ese lado
+    const N = { x: T.W(S.n[0], S.n[1]).x - T.W(0, 0).x, z: T.W(S.n[0], S.n[1]).z - T.W(0, 0).z }
+    if ((dx * N.x + dz * N.z) / dd < 0.15) continue
     const reach = Math.max(0, dd - (rn.half - 0.3))
     const E = { x: F.x + (dx / dd) * reach, z: F.z + (dz / dd) * reach }
     const ry = Math.atan2(dx, dz)
@@ -6585,7 +6600,6 @@ function fuelStation(rnd, p, L, id) {
       const t = (i + 0.5) / n
       L.boxes.push({ x: F.x + (E.x - F.x) * t, y: top - 0.9, z: F.z + (E.z - F.z) * t, w: 7, d: reach / n + 0.1, h: 0.9, ry, color: '#3d3f43', keep: true })
     }
-    // Flecha pintada (entra hacia la estación / sale hacia la calle)
     const M = { x: (F.x + E.x) / 2, z: (F.z + E.z) / 2 }
     L.boxes.push({ x: M.x, y: top + 0.005, z: M.z, w: 0.3, d: 2.4, h: 0.012, ry, color: '#f2f2ee', keep: true })
     const tip = k === 'in' ? -1 : 1
@@ -6600,8 +6614,11 @@ function fuelStation(rnd, p, L, id) {
     const yy = y + 0.15
     const g = (s2) => 'gas:' + id + ':' + s2
     const [I, O] = ends
-    const A = T.W(-(cw / 2 - 3), cz + cd / 2 + 1.5)
-    const Bq = T.W(cw / 2 - 3, cz + cd / 2 + 1.5)
+    // Por adelante de las islas (entre la marquesina y la calle), del lado de la entrada al de la salida
+    const loc = (P) => ({ lx: (P.x - p.x) * Math.cos(p.ry || 0) - (P.z - p.z) * Math.sin(p.ry || 0) })
+    const sgn = loc(I.F).lx <= loc(O.F).lx ? 1 : -1
+    const A = T.W(-sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
+    const Bq = T.W(sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
     L.roads.push({ key: g('in'), pts: [I.Q, { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true })
     L.roads.push({ key: g('pass'), pts: [{ ...I.F, y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...O.F, y: yy }], half: 3.5, hidden: true, a: g('fi'), b: g('fo'), oneway: 1, gas: true, gasPass: true })
     L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true })
@@ -6766,10 +6783,10 @@ function police(rnd, p, L, id) {
 }
 
 // Calle más cercana a (x, z) entre las ya dibujadas: medio ancho y altura del piso en cada punto
-function roadNear(L, x, z, visible = false) {
+function roadNear(L, x, z, visible = false, maxD = 40) {
   let best = null
   let bpt = null
-  let bd = 40
+  let bd = maxD
   for (const r of L.roads || []) {
     if (r.rail || (visible && (r.hidden || r.kind === 'peatonal'))) continue
     for (let i = 0; i < r.pts.length - 1; i++) {
