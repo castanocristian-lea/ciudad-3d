@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Chips as ToolChips } from './Toolbar'
-import { LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { ROOF_ERAS, LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
 import { setLane, setStreetProp, deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
@@ -203,6 +203,12 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
             />
           </>
         )}
+        {q.type === 'sendero' && (
+          <>
+            <div className={label}>Techo</div>
+            <Chips items={ROOF_ERAS} value={q.roof === true ? q.variant || 'austro' : q.roof || 'sin'} onPick={(v) => apply((d) => updatePlace(d, sel.id, { roof: v === 'sin' ? undefined : v }))} />
+          </>
+        )}
         {PLACES[q.type]?.line && (
           <>
             <div className={label}>Estirar</div>
@@ -271,6 +277,14 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
             <button className={`rounded-lg px-2.5 py-1 text-xs ${st.foot ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setStreetProp(d, sel.id, 'foot', !st.foot))}>
               {st.foot ? '☑' : '☐'} 🚶 Veredas para peatones
             </button>
+          </div>
+          {(st.foot || st.kind === 'peatonal') && (
+            <>
+              <div className={label}>Techo para peatones</div>
+              <Chips items={ROOF_ERAS} value={st.roof || 'sin'} onPick={(v) => apply((d) => setStreetProp(d, sel.id, 'roof', v === 'sin' ? undefined : v))} />
+            </>
+          )}
+          <div className="mt-1 flex flex-wrap gap-1.5">
             {!st.rail && st.kind !== 'peatonal' && (
               <button className={`rounded-lg px-2.5 py-1 text-xs ${doc.lanes?.[sel.id] === 'tranvia' ? 'bg-emerald-500' : 'bg-white/15 hover:bg-white/25'}`} onClick={() => apply((d) => setLane(d, sel.id, doc.lanes?.[sel.id] === 'tranvia' ? 'quitar' : 'tranvia'))}>
                 {doc.lanes?.[sel.id] === 'tranvia' ? '☑' : '☐'} 🚋 Tranvía

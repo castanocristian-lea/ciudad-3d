@@ -1790,6 +1790,28 @@ export function upgradeDoc(d) {
     if (q?.type === 'tren' && q.fitDone && Math.abs(q.x + 276) < 3 && Math.abs(q.z + 8504) < 3) places.p5590 = { ...q, x: -159.4, z: -8471.2, ry: 0, netSig: undefined }
     doc = { ...doc, places, fix: { ...(doc.fix || {}), stationBack: true } }
   }
+  // Arreglo único: pasarelas peatonales junto a un aeropuerto llevan techo (2026) y los senderos que llegan a ellas también
+  if (!doc.fix?.aeroRoof) {
+    const aeros = Object.values(doc.places || {}).filter((q) => q.type === 'aeropuerto')
+    const streets = { ...doc.streets }
+    const ends = []
+    for (const [k, st] of Object.entries(streets)) {
+      if (!st.bridge || (st.kind !== 'peatonal' && !st.foot) || st.roof) continue
+      const A = doc.nodes[st.a]
+      const B = doc.nodes[st.b]
+      if (!A || !B) continue
+      if (!aeros.some((q) => Math.min(Math.hypot(A.x - q.x, A.z - q.z), Math.hypot(B.x - q.x, B.z - q.z)) < Math.hypot(q.w || 600, q.d || 300) / 2 + 400)) continue
+      streets[k] = { ...st, roof: 'actual' }
+      ends.push(A, B)
+    }
+    const places = { ...doc.places }
+    for (const [id, q] of Object.entries(places)) {
+      if (q.type !== 'sendero' || q.roof || !q.pts?.length || !ends.length) continue
+      const P = [q.pts[0], q.pts[q.pts.length - 1]]
+      if (P.some((c) => ends.some((n) => Math.hypot(n.x - c.x, n.z - c.z) < 30))) places[id] = { ...q, roof: 'actual' }
+    }
+    doc = { ...doc, streets, places, fix: { ...(doc.fix || {}), aeroRoof: true } }
+  }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
     // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
     const OS = Math.round(Math.sqrt(doc.terrain.length)) - 1

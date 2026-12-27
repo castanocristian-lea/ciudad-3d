@@ -600,6 +600,8 @@ export function buildLayout(doc) {
             strip(L, sp, sd * (hw + 1.3), 2.5, 0.02, 0.16, '#bdb8ad')
             strip(L, sp, sd * (hw + 0.1), 0.25, 0.02, 0.2, '#8f8b84')
           }
+      const roofEra = doc.streets?.[e.key]?.roof
+      if (roofEra && roofEra !== 'sin' && (e.kind === 'peatonal' || e.foot)) coveredWalk(L, pts, e.foot ? hw + 2.6 : hw, roofEra)
       // Punta del puente en una esquina con otras calles: barandas, muros, torres y faroles del puente no se meten
       // en el cruce (terminan en el borde de la calle más ancha que llega ahí)
       const trims = []
@@ -952,7 +954,26 @@ export function buildLayout(doc) {
       const kind = p.variant || 'redondo'
       L.trees.push({ x: p.x, y: p.y, z: p.z, s: range(rnd, 0.9, 1.15), color: pick(rnd, ['#4f7f38', '#5a8a3c', '#467535', '#63913f']), kind })
       L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: 2.5, d: 2.5, h: 8, ry: 0 })
-    } else if (p.type === 'sendero') footPath(p, L, id, doc.terrain, joinsFor(doc, id))
+    } else if (p.type === 'sendero') {
+      const J = joinsFor(doc, id)
+      footPath(p, L, id, doc.terrain, J)
+      if (p.roof && p.roof !== 'sin') {
+        // Techo sobre el sendero (época del sendero o la elegida)
+        const raw = J.idx >= 0 ? J.all[J.idx].pts : p.pts || []
+        const dense = []
+        for (let i = 0; i < raw.length; i++) {
+          if (i) {
+            const A = raw[i - 1]
+            const B = raw[i]
+            const n = Math.max(1, Math.ceil(Math.hypot(B.x - A.x, B.z - A.z) / 4))
+            for (let k = 1; k < n; k++) dense.push({ x: A.x + ((B.x - A.x) * k) / n, z: A.z + ((B.z - A.z) * k) / n })
+          }
+          dense.push({ x: raw[i].x, z: raw[i].z })
+        }
+        const P3 = dense.map((c) => ({ x: c.x, z: c.z, y: Math.max(WATER_Y + 0.1, heightAt(doc.terrain, c.x, c.z)) + 0.08 }))
+        if (P3.length > 1) coveredWalk(L, P3, (PATH_W[p.variant || 'austro'] || 3) / 2, p.roof === true ? p.variant || 'austro' : p.roof)
+      }
+    }
     else if (p.type === 'costanera') waterfront(p, L, doc.terrain)
     else if (p.type === 'muralla') cityWall(p, L, id, doc.terrain, gateRects(places))
     else if (p.type === 'baranda') {
@@ -980,6 +1001,7 @@ export function buildLayout(doc) {
   clearPolesFromRoads(L, doc)
   clearStationPlatforms(L, doc)
   addForecourts(L, doc)
+  joinFootBridges(L, doc)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
@@ -1259,6 +1281,58 @@ function spans(pts, d0, d1) {
   }
   return { out, total: acc }
 }
+// Techo de pasarela o sendero por época: postes a los dos lados y cubierta (pts con y = piso)
+const COVER = {
+  medieval: { post: '#5b4030', pw: 0.32, H: 3.1, every: 4, roof: ['#6b4a35', '#5e412e', '#523726'], beam: '#4a3324' },
+  austro: { post: '#2f3f36', pw: 0.2, H: 3.4, every: 6, roof: ['#6f9a86', '#7aa892'], beam: '#2f3f36', gold: true },
+  paris: { post: '#2a2a2a', pw: 0.16, H: 3.6, every: 5, roof: ['#a8c3cc'], beam: '#2a2a2a', ribs: 2.5 },
+  ochenta: { post: '#9c9a94', pw: 0.5, H: 3, every: 8, roof: ['#a5a39c'], thick: 0.45, beam: '#8f8d86' },
+  noventa: { post: '#2f5d9a', pw: 0.22, H: 3.2, every: 6, roof: ['#3b6fb0', '#4a7fc0', '#5a8fcc'], beam: '#244a7c' },
+  dosmil: { post: '#c0c4c8', pw: 0.14, H: 3.2, every: 4, roof: ['#9fc0cc'], beam: '#c0c4c8', walls: '#a9c8d2' },
+  actual: { post: '#ecebe6', pw: 0.18, H: 3.4, every: 5, roof: ['#b0875a'], beam: '#ecebe6', slats: 1.2 },
+}
+function coveredWalk(L, pts, half, era) {
+  const S = COVER[era] || COVER.actual
+  const { out, total } = spans(pts, 0, pathLen(pts))
+  if (!out.length) return
+  const H = S.H
+  // Cubierta: capas que se angostan (a dos aguas / bóveda) por tramo
+  for (const sp of out) {
+    S.roof.forEach((c, i) => {
+      const w = (2 * half + 1) * (1 - i * 0.3)
+      strip(L, sp, 0, w, H + i * 0.22, S.thick || 0.16, c)
+    })
+    for (const sd of [-1, 1]) strip(L, sp, sd * (half + 0.3), 0.18, H - 0.3, 0.3, S.beam)
+    if (S.walls) for (const sd of [-1, 1]) strip(L, sp, sd * (half + 0.3), 0.06, 1.1, H - 1.2, S.walls)
+  }
+  // Postes, cerchas, nervios
+  const at = (s) => {
+    let acc = 0
+    for (const sp of out) {
+      if (s <= acc + sp.l) {
+        const t = (s - acc) / (sp.l || 1)
+        return { sp, x: sp.a.x + (sp.b.x - sp.a.x) * t, y: sp.a.y + (sp.b.y - sp.a.y) * t, z: sp.a.z + (sp.b.z - sp.a.z) * t }
+      }
+      acc += sp.l
+    }
+    return null
+  }
+  for (let s = 0.5; s <= total - 0.4; s += S.every) {
+    const q = at(s)
+    if (!q) continue
+    for (const sd of [-1, 1]) {
+      L.boxes.push({ x: q.x + q.sp.rx * sd * (half + 0.3), y: q.y, z: q.z + q.sp.rz * sd * (half + 0.3), w: S.pw, d: S.pw, h: H, ry: q.sp.ry, color: S.post, keep: true })
+      if (S.gold) L.boxes.push({ x: q.x + q.sp.rx * sd * (half + 0.3), y: q.y + H - 0.5, z: q.z + q.sp.rz * sd * (half + 0.3), w: S.pw + 0.1, d: S.pw + 0.1, h: 0.12, ry: q.sp.ry, color: '#c9a440', keep: true })
+    }
+    L.boxes.push({ x: q.x, y: q.y + H - 0.25, z: q.z, w: 2 * half + 0.8, d: S.pw, h: 0.22, ry: q.sp.ry, color: S.beam, keep: true })
+  }
+  const rib = S.ribs || S.slats
+  if (rib)
+    for (let s = 0.3; s <= total - 0.3; s += rib) {
+      const q = at(s)
+      if (q) L.boxes.push({ x: q.x, y: q.y + H + 0.16, z: q.z, w: 2 * half + 1, d: S.slats ? 0.5 : 0.08, h: 0.06, ry: q.sp.ry, color: S.slats ? '#9a7248' : S.beam, keep: true })
+    }
+}
 const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
 
 // Calles y vías sueltas siguen el relieve (lomas y bajadas) en vez de ir en línea recta
@@ -1434,6 +1508,91 @@ function addForecourts(L, doc) {
       return Math.abs(lx) < bw / 2 + 0.5 && lz > d / 2 - 0.2 && lz < d / 2 + gap + 0.5
     }
     L.trees = L.trees.filter((t) => t.keep || !on(t))
+  }
+}
+
+// Punta suelta de una pasarela/calle peatonal: camino de baldosas hasta lo más cercano donde se camina (vereda de una
+// calle, sendero, otra pasarela o la vereda de un edificio suelto), a ≤ 80 m; si no quedaba en el pasto
+function joinFootBridges(L, doc) {
+  const deg = {}
+  for (const r of L.roads) if (r.a) for (const n of [r.a, r.b]) deg[n] = (deg[n] || 0) + 1
+  const near = (pts, x, z) => {
+    let b = null
+    for (let i = 0; i < pts.length - 1; i++) {
+      const A = pts[i]
+      const B = pts[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const px = A.x + dx * t
+      const pz = A.z + dz * t
+      const dd = Math.hypot(px - x, pz - z)
+      if (!b || dd < b.dd) b = { x: px, z: pz, dd, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t }
+    }
+    return b
+  }
+  for (const r of L.roads) {
+    if (r.kind !== 'peatonal' || r.rail || !r.a) continue
+    for (const end of [0, 1]) {
+      const n = end ? r.b : r.a
+      if (deg[n] > 1) continue
+      const E = end ? r.pts[r.pts.length - 1] : r.pts[0]
+      const ey = heightAt(doc.terrain, E.x, E.z)
+      let best = null
+      const take = (x, z, dd, y, why) => {
+        if (dd < 80 && (!best || dd < best.dd)) best = { x, z, dd, y, why }
+      }
+      for (const o of L.roads) {
+        if (o === r || o.rail || o.hidden || !o.pts?.length) continue
+        const q = near(o.pts, E.x, E.z)
+        if (!q || Math.abs(q.y - ey) > 3) continue
+        const side = o.kind === 'peatonal' ? 0 : (o.half || 6) + (o.foot ? 2.6 : 1.4)
+        const dd = Math.max(0, q.dd - side)
+        const u = q.dd > 0.01 ? side / q.dd : 0
+        take(q.x + (E.x - q.x) * u, q.z + (E.z - q.z) * u, dd, q.y, 'road')
+      }
+      for (const p of Object.values(doc.places || {})) {
+        if (p.type === 'sendero' && p.pts?.length > 1) {
+          const q = near(p.pts, E.x, E.z)
+          const hw = (PATH_W[p.variant || 'austro'] || 3) / 2
+          if (q) take(q.x + ((E.x - q.x) * Math.min(1, hw / (q.dd || 1))), q.z + ((E.z - q.z) * Math.min(1, hw / (q.dd || 1))), Math.max(0, q.dd - hw), ey, 'path')
+        } else if (!p.pts && p.x != null && p.sx == null && !NO_FORECOURT.has(p.type)) {
+          const { w, d } = sizeOf(p)
+          if (!w || !d || w * d <= 150) continue
+          // Borde de la vereda de 2,5 m del edificio
+          const c = Math.cos(p.ry || 0)
+          const sn = Math.sin(p.ry || 0)
+          const dx = E.x - p.x
+          const dz = E.z - p.z
+          const lx = dx * c - dz * sn
+          const lz = dx * sn + dz * c
+          const cx = Math.max(-w / 2 - 2.5, Math.min(w / 2 + 2.5, lx))
+          const cz = Math.max(-d / 2 - 2.5, Math.min(d / 2 + 2.5, lz))
+          const dd = Math.hypot(lx - cx, lz - cz)
+          take(p.x + cx * c + cz * sn, p.z - cx * sn + cz * c, dd, p.y || ey, 'place')
+        }
+      }
+      if (!best || best.dd < 0.6) continue
+      // Camino de baldosas de 4 m (pedazos de ≤ 3 m apoyados en el suelo) con cordones
+      const dx = best.x - E.x
+      const dz = best.z - E.z
+      const l = Math.hypot(dx, dz)
+      const ry = Math.atan2(dx, dz)
+      const k = Math.max(1, Math.ceil(l / 3))
+      for (let i = 0; i < k; i++) {
+        const t = (i + 0.5) / k
+        const x = E.x + dx * t
+        const z = E.z + dz * t
+        const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+        L.boxes.push({ x, y: g - 0.45, z, w: 4, d: l / k + 0.1, h: 0.6, ry, color: '#c9c3b8', keep: true })
+        for (const sd of [-1, 1]) L.boxes.push({ x: x + Math.cos(ry) * 2 * sd, y: g - 0.3, z: z - Math.sin(ry) * 2 * sd, w: 0.25, d: l / k + 0.1, h: 0.6, ry, color: '#9a958c', keep: true })
+      }
+      ;(L.walkLinks ||= []).push([
+        { x: E.x, y: (E.y ?? ey) + 0.15, z: E.z },
+        { x: best.x, y: best.y + 0.15, z: best.z },
+      ])
+      L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [E, best]) > 2.5)
+    }
   }
 }
 
@@ -3309,7 +3468,7 @@ function joinsFor(doc, id) {
       lines.push({ id: pid, pts, hw: (PATH_W[q.variant || 'austro'] || 3) / 2 })
     }
     const hwR = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : doc.road / 2)
-    for (const e of deriveEdges(doc).values()) lines.push({ id: 'road', road: true, pts: sampleEdge(doc, e.a, e.b), hw: hwR(doc.streets?.[e.key] || {}) + 2 })
+    for (const e of deriveEdges(doc).values()) lines.push({ id: 'road', road: true, ped: e.kind === 'peatonal' || !!doc.streets?.[e.key]?.foot, pts: sampleEdge(doc, e.a, e.b), hw: hwR(doc.streets?.[e.key] || {}) + 2 })
     extendPaths(lines)
     // Plazas empedradas: un sendero que entra no pone cordones ni postes encima
     for (const [pid, q] of Object.entries(doc.places || {})) {
@@ -3380,6 +3539,19 @@ function extendPaths(lines) {
       const N = end ? P[P.length - 2] : P[1]
       const l = Math.hypot(E.x - N.x, E.z - N.z) || 1
       let e = 0
+      // Punta de una pasarela/calle peatonal a ≤ 30 m: el sendero sigue hasta ahí (antes quedaba un hueco de pasto)
+      let to = null
+      for (const q of lines) {
+        if (!q.ped) continue
+        for (const c of [q.pts[0], q.pts[q.pts.length - 1]]) {
+          const dc = Math.hypot(c.x - E.x, c.z - E.z)
+          if (dc > 0.8 && dc < 30 && (!to || dc < to.d)) to = { d: dc, x: c.x, z: c.z }
+        }
+      }
+      if (to) {
+        ext.push({ o, end, to })
+        continue
+      }
       for (let b = 0; b < lines.length; b++) {
         if (b === a) continue
         const q = lines[b]
@@ -3402,7 +3574,12 @@ function extendPaths(lines) {
     }
   }
   for (const o of lines) if (!o.road) o.pts = o.pts.map((c) => ({ x: c.x, z: c.z }))
-  for (const { o, end, x, z } of ext) {
+  for (const { o, end, x, z, to } of ext) {
+    if (to) {
+      if (end) o.pts.push({ x: to.x, z: to.z })
+      else o.pts.unshift({ x: to.x, z: to.z })
+      continue
+    }
     const E = end ? o.pts[o.pts.length - 1] : o.pts[0]
     E.x += x
     E.z += z

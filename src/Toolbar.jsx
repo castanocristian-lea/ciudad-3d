@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BRIDGE_USES, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, STYLE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
+import { BRIDGE_USES, ROOF_ERAS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, GROUPS, LOT_SCALES, PLACES, LOT_SIZES, lotSize, floorChips, LEVELS, PLACE_ERAS, STYLE_ERAS, TOOL_BY_ID, VARIANTS } from './city/constants'
 
 function Slider({ label, value, min, max, onChange, unit = 'm', log = false }) {
   // log: la barra avanza en escala logarítmica (fino en lo chico, rápido en lo grande)
@@ -273,6 +273,18 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
                   return { ...o, bridgeUses: next.length ? next : [id] }
                 })} />
                 <p className="mt-1 text-[11px] text-white/50">Marcá todo lo que pasa por arriba: por ejemplo autos + peatones + tranvía.</p>
+                {(options.bridgeUses || [options.bridgeUse || 'autos']).includes('peatones') && (
+                  <>
+                    <Title>Techo para peatones</Title>
+                    <Chips items={ROOF_ERAS} value={options.bridgeRoof || 'sin'} onPick={set('bridgeRoof')} color="bg-amber-500" />
+                  </>
+                )}
+              </>
+            )}
+            {tool === 'sendero' && (
+              <>
+                <Title>Techo</Title>
+                <Chips items={[{ id: 'sin', label: 'Sin techo' }, { id: 'con', label: 'Con techo (de su época)' }]} value={options.pathRoof || 'sin'} onPick={set('pathRoof')} color="bg-amber-500" />
               </>
             )}
             {turnable && (

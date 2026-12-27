@@ -79,6 +79,8 @@ export const PLACES = {
 // Cada cuánto una muralla pone torre o pilar (m), por época
 export const WALL_TOWER = { medieval: 34, austro: 55, paris: 9, ochenta: 0, noventa: 3, dosmil: 4, actual: 2.5 }
 
+// Techo de pasarelas y senderos: sin techo o el de una época
+export const ROOF_ERAS = [{ id: 'sin', label: 'Sin techo' }]
 export const STYLE_ERAS = [
     { id: 'medieval', label: 'Medieval' },
     { id: 'austro', label: 'Austrohúngara (Praga)' },
@@ -88,6 +90,7 @@ export const STYLE_ERAS = [
     { id: 'dosmil', label: '2000' },
     { id: 'actual', label: '2026' },
   ]
+ROOF_ERAS.push(...STYLE_ERAS)
 
 // Estilos para elegir (para que no sea todo igual)
 export const VARIANTS = {
