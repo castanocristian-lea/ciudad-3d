@@ -522,11 +522,20 @@ export function buildLayout(doc) {
     }
     for (const e of ped) if (!bad.has(f(e.a))) pedGround.add(e.key)
   }
+  const degOf = {}
+  for (const e of deriveEdges(doc).values()) (degOf[e.a] = (degOf[e.a] || 0) + 1), (degOf[e.b] = (degOf[e.b] || 0) + 1)
   for (const e of deriveEdges(doc).values()) {
     CAT_KEY = e.key
     let groundPed = null
-    const lvA = doc.nodes[e.a].lv || 0
-    const lvB = doc.nodes[e.b].lv || 0
+    let lvA = doc.nodes[e.a].lv || 0
+    let lvB = doc.nodes[e.b].lv || 0
+    let humpE = doc.streets?.[e.key]?.lv || 0
+    // Bajo nivel con la punta suelta (no sigue ninguna calle): rampa hasta el suelo (antes era un pozo sin salida)
+    const looseA = lvA < 0 && degOf[e.a] === 1
+    const looseB = lvB < 0 && degOf[e.b] === 1
+    if (looseA && looseB) (humpE = Math.min(lvA, lvB)), (lvA = 0), (lvB = 0)
+    else if (looseA) lvA = 0
+    else if (looseB) lvB = 0
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
     const hw = e.hw ? e.hw : e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
@@ -543,7 +552,11 @@ export function buildLayout(doc) {
       if ((c.x - P0.x) * nx + (c.z - P0.z) * nz > 0) (nx = -nx), (nz = -nz)
       pts = pts.map((p) => ({ ...p, x: p.x + nx * sh, z: p.z + nz * sh }))
     }
-    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, doc.streets?.[e.key]?.lv || 0, liftNode.has(e.a), liftNode.has(e.b), rampFlat(e, e.a, lvA, lvB), rampFlat(e, e.b, lvB, lvA))
+    if (looseA || looseB) {
+      const n = pts.length - 1
+      pts = pts.map((p, i) => ({ ...p, y: p.y - (looseA ? (doc.nodes[e.a].lv || 0) * (1 - i / n) : 0) - (looseB ? (doc.nodes[e.b].lv || 0) * (i / n) : 0) }))
+    }
+    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, humpE, liftNode.has(e.a), liftNode.has(e.b), rampFlat(e, e.a, lvA, lvB), rampFlat(e, e.b, lvB, lvA))
     // Elevada que cruza por arriba de una calle a nivel: ahí sube al menos 5,6 m (gálibo de 4,5 m bajo el tablero)
     // y la rampa se ajusta a ≤ 14 % para llegar
     const leveledE = !e.inBlock && !e.bridge && (lvA > 0 || lvB > 0 || (doc.streets?.[e.key]?.lv || 0) > 0)
@@ -1066,7 +1079,7 @@ export function buildLayout(doc) {
     const loc = (q) => ({ lx: (q.x - F.p.x) * c - (q.z - F.p.z) * sn, lz: (q.x - F.p.x) * sn + (q.z - F.p.z) * c })
     const onAirRoad = (q) => {
       const l = loc(q)
-      return (Math.abs(l.lx) < 7.2 && l.lz > F.roadZ - 8 && l.lz < F.D / 2 + 3) || (Math.abs(l.lx) < F.tw / 2 + 20 && Math.abs(l.lz - F.roadZ) < 8.2) || (F.lots || []).some((r) => l.lx > r.x0 && l.lx < r.x1 && l.lz > r.z0 && l.lz < r.z1)
+      return (Math.abs(l.lx) < 7.2 && l.lz > F.roadZ - 8 && l.lz < F.D / 2 + 3) || (Math.abs(l.lx) < F.tw / 2 + 20 && Math.abs(l.lz - F.roadZ) < 8.2)
     }
     for (const R of L.pedRanges || []) {
       const drop = new Set()
@@ -1074,6 +1087,30 @@ export function buildLayout(doc) {
         const b = L.boxes[i]
         if (!b || !onAirRoad(b)) continue
         if (b.h <= 0.7 || (b.w < 0.7 && b.d < 0.7)) drop.add(i)
+      }
+      // Punta de la pasarela en el predio, del lado de la terminal: sigue derecho hasta la vereda del frente con senda
+      for (const E of [R.pts[0], R.pts[R.pts.length - 1]]) {
+        const l = loc(E)
+        if (Math.abs(l.lx) > F.tw / 2 + 20 || l.lz < F.roadZ - 8 || l.lz > F.roadZ + 90) continue
+        const T = placeFrame(F.p)
+        const Sw = T.W(l.lx, F.fz + F.sw)
+        const dx = Sw.x - E.x
+        const dz = Sw.z - E.z
+        const len = Math.hypot(dx, dz)
+        if (len < 1) continue
+        const ry = Math.atan2(dx, dz)
+        const yy = F.y + 0.13
+        const k = Math.ceil(len / 2)
+        for (let i = 0; i < k; i++) {
+          const t = (i + 0.5) / k
+          const x = E.x + dx * t
+          const z = E.z + dz * t
+          const onR = Math.abs(loc({ x, z }).lz - F.roadZ) < 7.2
+          if (onR) for (let o = -R.hw + 0.4; o <= R.hw - 0.4; o += 1.1) L.boxes.push({ x: x + Math.cos(ry) * o, y: F.y + 0.24, z: z - Math.sin(ry) * o, w: 0.55, d: len / k + 0.05, h: 0.03, ry, color: '#f2f2ee', keep: true })
+          else L.boxes.push({ x, y: yy, z, w: R.hw * 2, d: len / k + 0.05, h: 0.12, ry, color: '#c9c3b8', keep: true })
+        }
+        L.walkLinks.push([{ x: E.x, y: F.y + 0.3, z: E.z }, { x: Sw.x, y: F.y + 0.3, z: Sw.z }])
+        L.cars = L.cars.filter((c) => !c.air || segDist(c.x, c.z, [E, Sw]) > R.hw + 4)
       }
       if (!drop.size) continue
       for (const i of drop) L.boxes[i] = null
@@ -1094,7 +1131,25 @@ export function buildLayout(doc) {
   // Autos estacionados del aeropuerto que quedan debajo de una calle o pasarela del usuario: se sacan
   if (L.airFronts?.length) {
     const rs = L.roads.filter((r) => !r.air && !r.rail && r.pts.length > 1)
-    L.cars = L.cars.filter((c) => !c.air || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + 2.5))
+    L.cars = L.cars.filter((c) => !c.air || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
+    // Cerco del aeropuerto: hueco donde pasa una calle, vía o pasarela (con vereda)
+    const G = 40
+    const grid = new Map()
+    for (const r of L.roads) {
+      if (r.air || r.airJoin) continue
+      const h = (r.half || 6) + (r.rail ? 1 : 3)
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const A = r.pts[i]
+        const Bq = r.pts[i + 1]
+        for (let gx = Math.floor((Math.min(A.x, Bq.x) - h) / G); gx <= Math.floor((Math.max(A.x, Bq.x) + h) / G); gx++)
+          for (let gz = Math.floor((Math.min(A.z, Bq.z) - h) / G); gz <= Math.floor((Math.max(A.z, Bq.z) + h) / G); gz++) {
+            const k = gx + ',' + gz
+            if (!grid.has(k)) grid.set(k, [])
+            grid.get(k).push({ seg: [A, Bq], h })
+          }
+      }
+    }
+    L.boxes = L.boxes.filter((b) => !b.fence || !(grid.get(Math.floor(b.x / G) + ',' + Math.floor(b.z / G)) || []).some((q) => segDist(b.x, b.z, q.seg) < q.h + 2))
   }
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
@@ -7802,8 +7857,21 @@ function airport(rnd, p, L, id) {
   const YEL = '#f1c40f'
   // Predio y cerco perimetral (con portón al frente)
   B(0, 0, W, D, 0, 0.12, '#6e9450')
-  for (const [lx, lz, w, d] of [[0, -D / 2, W, 0.15], [-W / 2, 0, 0.15, D], [W / 2, 0, 0.15, D], [-W / 4 - 20, D / 2, W / 2 - 40, 0.15], [W / 4 + 20, D / 2, W / 2 - 40, 0.15]]) B(lx, lz, w, d, 0.1, 2.4, '#9aa0a6')
-  for (let x = -W / 2; x <= W / 2; x += 25) B(x, -D / 2, 0.25, 0.25, 0.1, 2.8, '#6b7076')
+  // Cerco en paños de ≤ 6 m (fence: true): donde lo cruza una calle o pasarela del usuario se saca (después, en buildLayout)
+  for (const [lx, lz, w, d] of [[0, -D / 2, W, 0.15], [-W / 2, 0, 0.15, D], [W / 2, 0, 0.15, D], [-W / 4 - 20, D / 2, W / 2 - 40, 0.15], [W / 4 + 20, D / 2, W / 2 - 40, 0.15]]) {
+    const along = w > d
+    const len = along ? w : d
+    const n = Math.ceil(len / 6)
+    for (let i = 0; i < n; i++) {
+      const o = -len / 2 + (i + 0.5) * (len / n)
+      B(along ? lx + o : lx, along ? lz : lz + o, along ? len / n + 0.02 : w, along ? d : len / n + 0.02, 0.1, 2.4, '#9aa0a6')
+      L.boxes[L.boxes.length - 1].fence = true
+    }
+  }
+  for (let x = -W / 2; x <= W / 2; x += 25) {
+    B(x, -D / 2, 0.25, 0.25, 0.1, 2.8, '#6b7076')
+    L.boxes[L.boxes.length - 1].fence = true
+  }
   // Pista: asfalto, bordes, eje, zona de toque, "piano" en las cabeceras, luces de borde y de aproximación
   const runway = (rz, rl, rw) => {
     B(0, rz, rl, rw, 0.12, 0.08, ASPH)
@@ -8042,7 +8110,7 @@ function airport(rnd, p, L, id) {
     for (const sx of [-1, 1]) L.walkLinks.push([W3(sx * 8.6, fz + sw / 2), W3(sx * 8.6, roadZ + 8), W3(sx * 8.6, D / 2 + 1)])
     // Playas de estacionamiento (rectángulos locales) para que una pasarela que las cruce lleve senda
     const lots = big ? [{ x0: tw * 0.25 - tw * 0.225, x1: tw * 0.25 + tw * 0.225, z0: roadZ + 40 - 28, z1: roadZ + 40 + 28 }] : [{ x0: -tw * 0.6, x1: tw * 0.6, z0: termZ + td / 2 + 7, z1: termZ + td / 2 + 37 }]
-    ;(L.airFronts ||= []).push({ p, W, D, roadZ, tw, lots, nodes: [Ng, Nl, Nc, Nr] })
+    ;(L.airFronts ||= []).push({ p, W, D, roadZ, tw, lots, fz, sw, y, nodes: [Ng, Nl, Nc, Nr] })
   }
   // Manga de viento junto a la cabecera
   const ws = P(-W * 0.42, r1z + (big ? 40 : 22))

@@ -45,9 +45,11 @@ export const CUT_N = 4096
 export const cutUniforms = {
   uCut: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(CUT_N * CUT_N), CUT_N, CUT_N, THREE.RedFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t })() },
   uCutOn: { value: 0 },
+  // Recuadro que cubre la máscara (x0, z0, lado): solo la zona con trincheras → píxeles de centímetros, no de 7 m
+  uCutBox: { value: new THREE.Vector3(-WORLD / 2, -WORLD / 2, WORLD) },
 }
-const CUT_GLSL = `uniform sampler2D uCut; uniform float uCutOn;`
-const CUT_TEST = (pos) => `if (uCutOn > 0.5 && texture2D(uCut, ${pos}.xz / ${WORLD.toFixed(1)} + 0.5).r > 0.5) discard;`
+const CUT_GLSL = `uniform sampler2D uCut; uniform float uCutOn; uniform vec3 uCutBox;`
+const CUT_TEST = (pos) => `if (uCutOn > 0.5) { vec2 cuv = (${pos}.xz - uCutBox.xy) / uCutBox.z; if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0 && texture2D(uCut, cuv).r > 0.5) discard; }`
 
 // Material con ventanas dibujadas por shader según la posición en el mundo,
 // así no se estiran aunque el edificio sea alto o ancho.
@@ -201,6 +203,7 @@ function withGround(mat, kind) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCut = cutUniforms.uCut
     shader.uniforms.uCutOn = cutUniforms.uCutOn
+    shader.uniforms.uCutBox = cutUniforms.uCutBox
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;\nvarying vec3 vGNrm;')
       .replace(
@@ -323,6 +326,7 @@ function waterMat(opts) {
     shader.uniforms.uSky = waterUniforms.uSky
     shader.uniforms.uCut = cutUniforms.uCut
     shader.uniforms.uCutOn = cutUniforms.uCutOn
+    shader.uniforms.uCutBox = cutUniforms.uCutBox
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')

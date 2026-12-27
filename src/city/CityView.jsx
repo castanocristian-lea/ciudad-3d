@@ -546,19 +546,29 @@ function useCuts(cuts) {
     const tex = cutUniforms.uCut.value
     const data = tex.image.data
     data.fill(0)
-    const k = CUT_N / WORLD
+    // Recuadro justo alrededor de los huecos (+ 20 m), cuadrado, ≥ 300 m
+    let bx0 = Infinity, bz0 = Infinity, bx1 = -Infinity, bz1 = -Infinity
+    for (const c of cuts || []) {
+      const r = Math.hypot(c.w, c.d) / 2 + 20
+      bx0 = Math.min(bx0, c.x - r); bz0 = Math.min(bz0, c.z - r); bx1 = Math.max(bx1, c.x + r); bz1 = Math.max(bz1, c.z + r)
+    }
+    const side = cuts?.length ? Math.min(WORLD * 1.1, Math.max(300, bx1 - bx0, bz1 - bz0)) : WORLD
+    const ox = cuts?.length ? (bx0 + bx1) / 2 - side / 2 : -WORLD / 2
+    const oz = cuts?.length ? (bz0 + bz1) / 2 - side / 2 : -WORLD / 2
+    cutUniforms.uCutBox.value.set(ox, oz, side)
+    const k = CUT_N / side
     for (const c of cuts || []) {
       const co = Math.cos(c.ry)
       const si = Math.sin(c.ry)
       const r = Math.hypot(c.w, c.d) / 2
-      const x0 = Math.max(0, Math.floor((c.x - r + WORLD / 2) * k))
-      const x1 = Math.min(CUT_N - 1, Math.ceil((c.x + r + WORLD / 2) * k))
-      const z0 = Math.max(0, Math.floor((c.z - r + WORLD / 2) * k))
-      const z1 = Math.min(CUT_N - 1, Math.ceil((c.z + r + WORLD / 2) * k))
+      const x0 = Math.max(0, Math.floor((c.x - r - ox) * k))
+      const x1 = Math.min(CUT_N - 1, Math.ceil((c.x + r - ox) * k))
+      const z0 = Math.max(0, Math.floor((c.z - r - oz) * k))
+      const z1 = Math.min(CUT_N - 1, Math.ceil((c.z + r - oz) * k))
       for (let iz = z0; iz <= z1; iz++)
         for (let ix = x0; ix <= x1; ix++) {
-          const dx = (ix + 0.5) / k - WORLD / 2 - c.x
-          const dz = (iz + 0.5) / k - WORLD / 2 - c.z
+          const dx = (ix + 0.5) / k + ox - c.x
+          const dz = (iz + 0.5) / k + oz - c.z
           if (Math.abs(dx * co - dz * si) < c.w / 2 && Math.abs(dx * si + dz * co) < c.d / 2) data[iz * CUT_N + ix] = 255
         }
     }
