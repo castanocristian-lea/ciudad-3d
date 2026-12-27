@@ -1045,6 +1045,12 @@ export function tramThroughRings(doc) {
 
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
+  // Aeropuerto internacional viejo (560 × 240) → central nuevo (1200 × 520), una sola vez
+  if (!doc.fix?.aero) {
+    const places = { ...doc.places }
+    for (const [k, p] of Object.entries(places)) if (p.type === 'aeropuerto' && (p.variant || 'internacional') === 'internacional' && (p.w || 560) < 1000) places[k] = { ...p, w: 1200, d: 520, h: 70 }
+    doc = { ...doc, places, fix: { ...(doc.fix || {}), aero: true } }
+  }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
     // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
     const OS = Math.round(Math.sqrt(doc.terrain.length)) - 1

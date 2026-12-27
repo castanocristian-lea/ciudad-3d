@@ -6782,79 +6782,210 @@ function plane(L, x, y, z, ry, k = 1, color = '#c62828') {
   B(0, 11, 0.4, 0.4, 0, 1.6, '#3a3d40')
 }
 
+// Aeropuertos: central (2 pistas, muelles con mangas, carga, hangares, combustible, bomberos, radar, cocheras),
+// regional (1 pista, terminal chica, aviones en la plataforma) y aeródromo (avionetas). Frente = local +z (la ciudad).
 function airport(rnd, p, L, id) {
   const T = placeFrame(p)
   const y = p.y
-  const W = p.w || 560
-  const D = p.d || 240
-  const big = W > 400
+  const kind = p.variant === 'internacional' || p.variant === 'central' ? 'central' : p.variant === 'regional' ? 'regional' : 'chico'
+  const W = p.w || (kind === 'central' ? 1200 : kind === 'regional' ? 700 : 320)
+  const D = p.d || (kind === 'central' ? 520 : kind === 'regional' ? 300 : 150)
+  const big = kind === 'central'
   const B = (lx, lz, w, d, by, h, c) => L.boxes.push(T.box(lx, lz, w, d, y + by, h, c))
-  // Pasto del predio
+  const S = (lx, lz, w, d, by, h, c) => L.shops.push(T.box(lx, lz, w, d, y + by, h, c))
+  const P = (lx, lz) => T.W(lx, lz)
+  const air = () => pick(rnd, AIRLINES)
+  const CONC = '#9e9c97'
+  const ASPH = '#3a3c40'
+  const TAXI = '#45474c'
+  const WHITE = '#f2f2f2'
+  const YEL = '#f1c40f'
+  // Predio y cerco perimetral (con portón al frente)
   B(0, 0, W, D, 0, 0.12, '#6e9450')
-  // Pista: asfalto, eje punteado, cabeceras con "piano" y bordes
-  const rz = -D * 0.3
-  const rw = big ? 45 : 30
-  const rl = W * 0.92
-  B(0, rz, rl, rw, 0.12, 0.08, '#3a3c40')
-  for (let x = -rl / 2 + 30; x < rl / 2 - 30; x += 18) B(x, rz, 9, 0.9, 0.2, 0.02, '#f2f2f2')
-  for (const sd of [-1, 1]) {
-    B(0, rz + sd * (rw / 2 - 1), rl - 4, 0.6, 0.2, 0.02, '#f2f2f2')
-    for (let k = -4; k <= 4; k++) B(sd * (rl / 2 - 12), rz + k * (rw / 10), 16, 1.6, 0.2, 0.02, '#f2f2f2')
-    // Luces de pista
-    for (let x = -rl / 2; x <= rl / 2; x += 30) L.boxes.push({ ...T.box(x, rz + sd * (rw / 2 + 1.5), 0.5, 0.5, y + 0.12, 0.5, '#ffd54f') })
+  for (const [lx, lz, w, d] of [[0, -D / 2, W, 0.15], [-W / 2, 0, 0.15, D], [W / 2, 0, 0.15, D], [-W / 4 - 20, D / 2, W / 2 - 40, 0.15], [W / 4 + 20, D / 2, W / 2 - 40, 0.15]]) B(lx, lz, w, d, 0.1, 2.4, '#9aa0a6')
+  for (let x = -W / 2; x <= W / 2; x += 25) B(x, -D / 2, 0.25, 0.25, 0.1, 2.8, '#6b7076')
+  // Pista: asfalto, bordes, eje, zona de toque, "piano" en las cabeceras, luces de borde y de aproximación
+  const runway = (rz, rl, rw) => {
+    B(0, rz, rl, rw, 0.12, 0.08, ASPH)
+    B(0, rz, rl + 14, rw + 8, 0.11, 0.08, '#55585c')
+    for (let x = -rl / 2 + 60; x < rl / 2 - 60; x += 50) B(x, rz, 30, 0.9, 0.2, 0.02, WHITE)
+    for (const sd of [-1, 1]) {
+      B(0, rz + sd * (rw / 2 - 1.2), rl - 4, 0.9, 0.2, 0.02, WHITE)
+      for (let k = -5; k <= 5; k++) if (k) B(sd * (rl / 2 - 14), rz + k * (rw / 12), 24, 1.8, 0.2, 0.02, WHITE)
+      for (const off of [150, 300]) for (const ls of [-1, 1]) B(sd * (rl / 2 - off), rz + ls * rw * 0.22, 22, 3.5, 0.2, 0.02, WHITE)
+      for (let x = -rl / 2; x <= rl / 2; x += 30) for (const e of [-1, 1]) B(x, rz + e * (rw / 2 + 2), 0.5, 0.5, 0.12, 0.45, sd > 0 ? '#ffd54f' : '#ffd54f')
+      // Luces de aproximación (en el pasto, más allá de la cabecera)
+      for (let k = 1; k * 18 + rl / 2 < W / 2 - 4; k++) {
+        const ax = sd * (rl / 2 + k * 18)
+        B(ax, rz, 0.4, k % 3 === 0 ? rw * 0.6 : 3, 0.12, 0.8, '#ffe082')
+        L.lamps.push({ ...P(ax, rz), y: y + 1.2, bare: true })
+      }
+    }
   }
-  // Calle de rodaje y conexiones
-  const tz = rz + rw / 2 + 28
-  B(0, tz, rl * 0.85, 18, 0.12, 0.08, '#45474c')
-  for (let x = -rl * 0.4; x < rl * 0.4; x += 15) B(x, tz, 6, 0.4, 0.2, 0.02, '#f1c40f')
-  for (const x of [-rl * 0.42, 0, rl * 0.42]) B(x, (rz + tz) / 2, 18, tz - rz, 0.12, 0.08, '#45474c')
-  // Plataforma de aviones
-  const az0 = tz + 9
-  const az1 = D * 0.32
-  B(0, (az0 + az1) / 2, W * 0.62, az1 - az0, 0.12, 0.1, '#a9a7a2')
-  // Terminal de vidrio con techo ondulado
-  const tw = W * (big ? 0.5 : 0.36)
-  const termZ = az1 + 14
-  L.shops.push(T.box(0, termZ, tw, 26, y + 0.1, big ? 16 : 10, '#dfe4e8'))
-  B(0, termZ, tw + 1, 27, (big ? 16 : 10) + 0.1, 0.6, '#c9d3da')
-  for (let k = 0; k < 6; k++) B(-tw / 2 + tw * (k + 0.5) / 6, termZ, tw / 6 - 0.5, 28, (big ? 16.7 : 10.7), 0.8 + (k % 2) * 0.8, '#e9edf0')
-  B(0, termZ - 13.2, tw - 4, 0.2, 1, (big ? 13 : 8), '#7fa6bd')
-  L.signs.push({ ...T.W(0, termZ + 13.3), y: y + (big ? 12 : 7.5), ry: p.ry, w: Math.min(tw * 0.5, 40), h: 3, text: (p.name || 'AEROPUERTO').toUpperCase(), bg: '#1e3a5f', fg: '#ffffff' })
-  // Mangas hacia los aviones
-  const gates = big ? 5 : 2
-  for (let g = 0; g < gates; g++) {
-    const gx = -tw / 2 + tw * (g + 0.5) / gates
-    B(gx, termZ - 13 - 9, 3, 18, 4, 3, '#cfd4d8')
-    plane(L, T.W(gx, termZ - 13 - 18 - 17).x, y + 0.2, T.W(gx, termZ - 13 - 18 - 17).z, p.ry, big ? 1.1 : 0.85, pick(rnd, AIRLINES))
+  const taxi = (lx, lz, w, d) => {
+    B(lx, lz, w, d, 0.12, 0.08, TAXI)
+    if (w > d) for (let x = lx - w / 2 + 6; x < lx + w / 2 - 6; x += 12) B(x, lz, 6, 0.45, 0.2, 0.02, YEL)
+    else for (let z = lz - d / 2 + 6; z < lz + d / 2 - 6; z += 12) B(lx, z, 0.45, 6, 0.2, 0.02, YEL)
   }
-  // Un avión despegando en la pista y otro rodando
-  const a1 = T.W(-rl * 0.25, rz)
-  plane(L, a1.x, y + 0.2, a1.z, p.ry + Math.PI / 2, big ? 1.1 : 0.85, pick(rnd, AIRLINES))
-  const a2 = T.W(rl * 0.3, tz)
-  plane(L, a2.x, y + 0.2, a2.z, p.ry - Math.PI / 2, 0.85, pick(rnd, AIRLINES))
+  let r1z
+  let apron0
+  let apron1
+  let apW
+  if (big) {
+    r1z = -D / 2 + 60
+    const r2z = r1z + 105
+    runway(r1z, W * 0.9, 60)
+    runway(r2z, W * 0.75, 45)
+    const tz = (r1z + r2z) / 2
+    taxi(0, tz, W * 0.82, 23)
+    const t2 = r2z + 45
+    taxi(0, t2, W * 0.78, 23)
+    for (const fx of [-0.4, -0.15, 0.15, 0.4]) {
+      taxi(fx * W * 0.9, (r1z + tz) / 2, 23, tz - r1z)
+      taxi(fx * W * 0.75, (tz + r2z) / 2, 23, r2z - tz)
+      taxi(fx * W * 0.75, (r2z + t2) / 2, 23, t2 - r2z)
+    }
+    apron0 = t2 + 11
+    apron1 = D / 2 - 120
+    apW = W * 0.7
+    for (const fx of [-0.3, 0, 0.3]) taxi(fx * W, (t2 + apron0) / 2, 23, apron0 - t2)
+  } else {
+    r1z = -D / 2 + (kind === 'regional' ? 45 : 30)
+    const rw = kind === 'regional' ? 30 : 18
+    runway(r1z, W * 0.88, rw)
+    const tz = r1z + rw / 2 + 26
+    taxi(0, tz, W * 0.8, kind === 'regional' ? 16 : 10)
+    for (const fx of [-0.38, 0.38]) taxi(fx * W * 0.88, (r1z + tz) / 2, kind === 'regional' ? 16 : 10, tz - r1z)
+    apron0 = tz + 8
+    apron1 = D / 2 - (kind === 'regional' ? 85 : 50)
+    apW = W * (kind === 'regional' ? 0.45 : 0.35)
+    taxi(0, (tz + apron0) / 2, 14, apron0 - tz)
+  }
+  // Plataforma con marcas de estacionamiento
+  B(0, (apron0 + apron1) / 2, apW, apron1 - apron0, 0.12, 0.1, CONC)
+  for (let x = -apW / 2 + 10; x < apW / 2 - 10; x += 8) B(x, apron0 + 6, 4, 0.4, 0.23, 0.02, YEL)
+  // Terminal
+  const tw = big ? W * 0.42 : W * (kind === 'regional' ? 0.26 : 0.2)
+  const th = big ? 20 : kind === 'regional' ? 10 : 6
+  const termZ = apron1 + (big ? 22 : 14)
+  const td = big ? 40 : 24
+  S(0, termZ, tw, td, 0.1, th, '#dfe4e8')
+  B(0, termZ, tw + 2, td + 6, th + 0.1, 0.8, '#c9d3da')
+  for (let k = 0; k < 8; k++) B(-tw / 2 + (tw * (k + 0.5)) / 8, termZ, tw / 8 - 0.6, td + 7, th + 0.9, 0.6 + (k % 2) * 1.2, '#eef1f3')
+  B(0, termZ + td / 2 + 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
+  B(0, termZ - td / 2 - 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
+  L.signs.push({ ...P(0, termZ + td / 2 + 0.5), y: y + th - 3, ry: p.ry, w: Math.min(tw * 0.45, 70), h: big ? 5 : 3, text: (p.name || (big ? 'AEROPUERTO INTERNACIONAL' : 'AEROPUERTO')).toUpperCase(), bg: '#12284c', fg: '#ffffff' })
+  if (big) {
+    // Dos muelles con mangas y aviones a los dos lados
+    for (const px of [-W * 0.13, W * 0.13]) {
+      const pz0 = termZ - td / 2
+      const pz1 = apron0 + 40
+      S(px, (pz0 + pz1) / 2, 18, pz0 - pz1, 0.1, 10, '#dde3e7')
+      B(px, (pz0 + pz1) / 2, 19, pz0 - pz1 + 1, 10.1, 0.6, '#c9d3da')
+      for (let gz = pz1 + 18; gz < pz0 - 20; gz += 52)
+        for (const sd of [-1, 1]) {
+          B(px + sd * 17, gz, 16, 3.2, 4.2, 3, '#cfd4d8')
+          const a = P(px + sd * 44, gz)
+          plane(L, a.x, y + 0.2, a.z, p.ry - sd * (Math.PI / 2), 1.3, air())
+        }
+    }
+    // Aviones en la pista y el rodaje
+    const a1 = P(-W * 0.2, r1z)
+    plane(L, a1.x, y + 0.2, a1.z, p.ry + Math.PI / 2, 1.3, air())
+    const a2 = P(W * 0.25, r1z + 105)
+    plane(L, a2.x, y + 0.2, a2.z, p.ry - Math.PI / 2, 1.2, air())
+    const a3 = P(-W * 0.32, r1z + 52)
+    plane(L, a3.x, y + 0.2, a3.z, p.ry + Math.PI / 2, 1.1, air())
+  } else {
+    const n = kind === 'regional' ? 4 : 3
+    for (let g = 0; g < n; g++) {
+      const gx = -apW / 2 + (apW * (g + 0.5)) / n
+      const a = P(gx, apron1 - 25)
+      plane(L, a.x, y + 0.2, a.z, p.ry, kind === 'regional' ? 0.75 : 0.4, air())
+    }
+    const a1 = P(-W * 0.25, r1z)
+    plane(L, a1.x, y + 0.2, a1.z, p.ry + Math.PI / 2, kind === 'regional' ? 0.8 : 0.4, air())
+  }
   // Torre de control
-  const tc = T.W(tw / 2 + 30, termZ - 6)
-  L.cyls.push({ ...tc, y: y + 0.1, r: 2.6, h: big ? 38 : 24, color: '#e2e2de' })
-  L.cyls.push({ ...tc, y: y + (big ? 38 : 24), r: 5.2, h: 4.5, color: '#3f6f8f' })
-  L.cyls.push({ ...tc, y: y + (big ? 42.5 : 28.5), r: 5.6, h: 0.8, color: '#d6d6d2' })
-  L.boxes.push({ ...tc, y: y + (big ? 43.3 : 29.3), w: 0.2, d: 0.2, h: 6, ry: p.ry, color: '#c62828' })
-  // Hangares
-  const hn = big ? 3 : 2
-  for (let k = 0; k < hn; k++) {
-    const hx = -W / 2 + 40 + k * 52
-    L.shops.push(T.box(hx, az1 - 10, 46, 40, y + 0.1, 13, '#b9bcbf'))
-    L.roofs.push(T.box(hx, az1 - 10, 47, 41, y + 13.1, 6, '#8d949b'))
-    B(hx, az1 - 30.2, 38, 0.3, 0.2, 11, '#6f767d')
+  const towerH = big ? 62 : kind === 'regional' ? 26 : 14
+  const tc = P(tw / 2 + (big ? 60 : 28), termZ)
+  L.cyls.push({ ...tc, y: y + 0.1, r: big ? 3.6 : 2.4, h: towerH, color: '#e2e2de' })
+  L.cyls.push({ ...tc, y: y + towerH * 0.55, r: big ? 4.4 : 3, h: 1, color: '#cfcfca' })
+  L.cyls.push({ ...tc, y: y + towerH, r: big ? 7 : 4.6, h: 5, color: '#3f6f8f' })
+  L.cyls.push({ ...tc, y: y + towerH + 5, r: big ? 7.6 : 5, h: 1, color: '#d6d6d2' })
+  L.boxes.push({ ...tc, y: y + towerH + 6, w: 0.25, d: 0.25, h: 7, ry: p.ry, color: '#c62828' })
+  L.lamps.push({ ...tc, y: y + towerH + 13, bare: true })
+  // Hangares (techo de dos aguas, portón hacia la plataforma) con una avioneta adelante
+  const hangar = (lx, lz, w, d, h) => {
+    S(lx, lz, w, d, 0.1, h, '#b9bcbf')
+    L.roofs.push(T.box(lx, lz, w + 1, d + 1, y + h + 0.1, h * 0.35, '#8d949b'))
+    B(lx, lz - d / 2 - 0.2, w * 0.86, 0.3, 0.2, h * 0.9, '#5f666d')
+    B(lx, lz - d / 2 - 12, w, 22, 0.12, 0.08, CONC)
   }
-  // Estacionamiento con autos frente a la terminal
-  const pz = termZ + 13 + 20
-  B(0, pz, tw * 0.9, 34, 0.12, 0.08, '#4a4c50')
-  for (let x = -tw * 0.42; x < tw * 0.42; x += 3.2) for (const zz of [-10, 2, 10]) if (rnd() < 0.7) {
-    const q = T.W(x, pz + zz)
-    const k = rnd()
-    L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+  if (big) {
+    for (let k = 0; k < 4; k++) hangar(-W / 2 + 70 + k * 80, apron1 + 30, 70, 56, 22)
+    const hp = P(-W / 2 + 110, apron1 - 20)
+    plane(L, hp.x, y + 0.2, hp.z, p.ry, 0.9, air())
+    // Carga: depósito, contenedores y un carguero
+    S(W / 2 - 110, apron1 + 30, 150, 60, 0.1, 15, '#c7c2b8')
+    B(W / 2 - 110, apron1 + 30, 152, 62, 15.1, 0.8, '#9c968c')
+    const cc = ['#c0392b', '#1f618d', '#239b56', '#d68910', '#7d3c98', '#5d6d7e']
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 10; c++) if (rnd() < 0.8) B(W / 2 - 180 + c * 7, apron1 - 10 - r * 4, 6, 2.5, 0.2 + (rnd() < 0.3 ? 2.6 : 0), 2.6, pick(rnd, cc))
+    const cp = P(W / 2 - 110, apron1 - 45)
+    plane(L, cp.x, y + 0.2, cp.z, p.ry + Math.PI, 1.35, '#5d4037')
+    // Tanques de combustible
+    for (let k = 0; k < 4; k++) {
+      const q = P(W / 2 - 40 - (k % 2) * 26, D / 2 - 40 - Math.floor(k / 2) * 26)
+      L.cyls.push({ ...q, y: y + 0.1, r: 10, h: 11, color: '#eceff1' })
+      L.cyls.push({ ...q, y: y + 11.1, r: 10.2, h: 0.5, color: '#b0bec5' })
+    }
+    // Bomberos del aeropuerto (rojo y blanco) con autobombas
+    S(-W * 0.36, apron0 - 30, 46, 22, 0.1, 9, '#eceae4')
+    B(-W * 0.36, apron0 - 30, 47, 23, 9.1, 1.2, '#c62828')
+    for (let k = 0; k < 3; k++) B(-W * 0.36 - 15 + k * 15, apron0 - 30 + 16, 4, 10, 0.2, 3.6, '#d32f2f')
+    // Radar
+    const rd = P(W * 0.42, r1z + 52 + 30)
+    L.cyls.push({ ...rd, y: y + 0.1, r: 1.4, h: 18, color: '#d7d7d2' })
+    L.cyls.push({ ...rd, y: y + 18, r: 6, h: 6, color: '#f5f5f2' })
+    // Edificio de cocheras + playa de estacionamiento + calle de ascenso/descenso con alero
+    const dz = termZ + td / 2 + 12
+    B(0, dz, tw + 40, 16, 0.12, 0.08, '#4a4c50')
+    for (let x = -tw / 2 - 16; x < tw / 2 + 16; x += 10) B(x, dz, 5, 0.4, 0.2, 0.02, WHITE)
+    B(0, termZ + td / 2 + 7, tw, 12, th - 4, 0.6, '#e9edf0')
+    const gz = dz + 40
+    S(-tw * 0.25, gz, tw * 0.45, 50, 0.1, 15, '#b8b5ae')
+    for (let k = 1; k <= 4; k++) B(-tw * 0.25, gz, tw * 0.45 + 0.4, 50.4, k * 3.6, 0.5, '#8f8b84')
+    const lotX = tw * 0.25
+    B(lotX, gz, tw * 0.45, 56, 0.12, 0.08, '#4a4c50')
+    for (let x = lotX - tw * 0.2; x < lotX + tw * 0.2; x += 3.2)
+      for (const zz of [-20, -8, 8, 20])
+        if (rnd() < 0.7) {
+          const q = P(x, gz + zz)
+          const k = rnd()
+          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+        }
+  } else {
+    const hn = kind === 'regional' ? 2 : 1
+    for (let k = 0; k < hn; k++) hangar(-W / 2 + 50 + k * 60, apron1 + 10, kind === 'regional' ? 50 : 30, 36, kind === 'regional' ? 13 : 8)
+    for (let k = 0; k < (kind === 'regional' ? 2 : 1); k++) {
+      const q = P(W / 2 - 30 - k * 18, apron1 + 20)
+      L.cyls.push({ ...q, y: y + 0.1, r: 6, h: 7, color: '#eceff1' })
+    }
+    const pz = termZ + td / 2 + 22
+    B(0, pz, tw * 1.2, 30, 0.12, 0.08, '#4a4c50')
+    for (let x = -tw * 0.55; x < tw * 0.55; x += 3.2)
+      for (const zz of [-8, 8])
+        if (rnd() < 0.65) {
+          const q = P(x, pz + zz)
+          const k = rnd()
+          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+        }
   }
-  addPlaceMeta(L, id, p, T, W, D, 30)
+  // Manga de viento junto a la cabecera
+  const ws = P(-W * 0.42, r1z + (big ? 40 : 22))
+  L.cyls.push({ ...ws, y: y + 0.1, r: 0.12, h: 7, color: '#dcdcdc' })
+  L.boxes.push({ ...P(-W * 0.42 + 1.6, r1z + (big ? 40 : 22)), y: y + 6.2, w: 3, d: 0.8, h: 0.8, ry: p.ry, color: '#ff6f00' })
+  addPlaceMeta(L, id, p, T, W, D, big ? 70 : 30)
 }
 
 // ---------- Zoológico ----------

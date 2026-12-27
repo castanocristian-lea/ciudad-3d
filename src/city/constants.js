@@ -62,7 +62,7 @@ export const PLACES = {
   baranda: { label: 'Baranda', icon: '🚧', w: 0.4, d: 2, h: 1.1, spot: true, line: true },
   pasoNivel: { label: 'Paso a nivel', icon: '🚸', w: 14, d: 16, h: 4, mid: true },
   pasoBajo: { label: 'Puente sobre la calle', icon: '🌁', w: 18, d: 30, h: 8, mid: true },
-  aeropuerto: { label: 'Aeropuerto', icon: '✈️', w: 560, d: 240, h: 30, spot: true },
+  aeropuerto: { label: 'Aeropuerto', icon: '✈️', w: 1200, d: 520, h: 70, spot: true },
   parque: { label: 'Plaza', icon: '⛲', free: true },
   bosque: { label: 'Bosque', icon: '🌲', free: true },
   puesto: { label: 'Puestos de mercado', icon: '🎪', w: 4, d: 3, h: 3.5, spot: true },
@@ -262,8 +262,9 @@ export const VARIANTS = {
     { id: 'lomo', label: 'Lomo de burro' },
   ],
   aeropuerto: [
-    { id: 'chico', label: 'Aeródromo', w: 320, d: 150, h: 20 },
-    { id: 'internacional', label: 'Internacional', w: 560, d: 240, h: 30 },
+    { id: 'chico', label: 'Aeródromo (avionetas)', w: 320, d: 150, h: 20 },
+    { id: 'regional', label: 'Regional (1 pista, terminal chica)', w: 700, d: 300, h: 26 },
+    { id: 'internacional', label: 'Central (2 pistas, muelles, carga)', w: 1200, d: 520, h: 70 },
   ],
   pasoBajo: [
     { id: 'tren', label: 'El tren pasa por arriba' },
