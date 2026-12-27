@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
+import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
@@ -232,10 +233,13 @@ export function tramAt(ray, maxT = Infinity) {
 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
+const tmpColor = new THREE.Color()
 const HEAD = new THREE.Color('#fff6dc')
 const TAIL = new THREE.Color('#ff2a1a')
 const M = {
   red: new THREE.MeshStandardMaterial({ color: '#b3141c', roughness: 0.45, metalness: 0.15 }),
+  // Pintura de la línea (color por instancia = color de la línea)
+  livery: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.15 }),
   cream: new THREE.MeshStandardMaterial({ color: '#efe5cc', roughness: 0.5 }),
   // De noche: interior prendido (luz cálida que se ve por las ventanas)
   glass: new THREE.MeshStandardMaterial({ color: '#1b2730', roughness: 0.08, metalness: 0.6, emissive: '#ffd9a0', emissiveIntensity: 0 }),
@@ -514,11 +518,13 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           o.translateZ(zz)
           o.scale.set(p[4], p[5], p[6])
           o.updateMatrix()
+          if (p[0] === 'red') m.setColorAt(c, tmpColor.set(lineColor(net.lines[tr.line]?.num)))
           m.setMatrixAt(c++, o.matrix)
         })
       }
       m.count = c
       m.instanceMatrix.needsUpdate = true
+      if (m.instanceColor) m.instanceColor.needsUpdate = true
     }
   })
 
@@ -533,14 +539,64 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           ref={(m) => {
             refs.current[key] = m
           }}
-          args={[box, M[p[0]], n * (per === 'all' ? NSEC : 1)]}
+          args={[box, p[0] === 'red' ? M.livery : M[p[0]], n * (per === 'all' ? NSEC : 1)]}
           castShadow={per === 'all'}
           frustumCulled={false}
           raycast={() => null}
         />
       ))}
+      <TramDecals trams={sim.trams} net={net} />
     </group>
   )
+}
+
+// Número de línea adelante y atrás (cartel LED) y logo de Transportes Nacionales Govinda a los costados
+const decalGeo = new THREE.PlaneGeometry(1, 1)
+const signMats = new Map()
+const signMat = (num) => {
+  if (!signMats.has(num)) signMats.set(num, new THREE.MeshBasicMaterial({ map: lineSignTexture(num), toneMapped: false }))
+  return signMats.get(num)
+}
+const logoMat = new THREE.MeshStandardMaterial({ map: logoTexture(), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })
+function TramDecals({ trams, net }) {
+  const refs = useRef([])
+  useFrame(() => {
+    trams.forEach((tr, i) => {
+      const g = refs.current[i]
+      if (!g || !tr.secs) return
+      const [front, back, l1, l2] = g.children
+      const num = net.lines[tr.line]?.num || 0
+      for (const m of [front, back]) if (m.userData.num !== num) (m.material = signMat(num)), (m.userData.num = num)
+      const put = (m, s, x, y, z, rot) => {
+        m.position.set(s.x, s.y, s.z)
+        m.rotation.set(0, s.ry, 0)
+        m.translateX(x)
+        m.translateY(y)
+        m.translateZ(z)
+        m.rotateY(rot)
+      }
+      put(front, tr.secs[0], 0, 2.95, SEC / 2 + 0.08, 0)
+      put(back, tr.secs[NSEC - 1], 0, 2.95, -SEC / 2 - 0.08, Math.PI)
+      const mid = tr.secs[1]
+      const hide = tr === tramLive.ridden
+      l1.visible = l2.visible = !hide
+      put(l1, mid, 1.262, 0.95, 0, Math.PI / 2)
+      put(l2, mid, -1.262, 0.95, 0, -Math.PI / 2)
+    })
+  })
+  return trams.map((tr, i) => (
+    <group
+      key={i}
+      ref={(g) => {
+        refs.current[i] = g
+      }}
+    >
+      <mesh geometry={decalGeo} material={signMat(0)} scale={[1.5, 0.3, 1]} raycast={() => null} />
+      <mesh geometry={decalGeo} material={signMat(0)} scale={[1.5, 0.3, 1]} raycast={() => null} />
+      <mesh geometry={decalGeo} material={logoMat} scale={[4.6, 0.86, 1]} raycast={() => null} />
+      <mesh geometry={decalGeo} material={logoMat} scale={[4.6, 0.86, 1]} raycast={() => null} />
+    </group>
+  ))
 }
 
 // Manejar un tranvía: ↑/W acelera, ↓/S frena, Espacio = freno de emergencia, ←/→ eligen el desvío de la próxima esquina,
@@ -888,7 +944,7 @@ export function TramHud({ onExit }) {
   const banner = (
     <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 text-center">
       {showAnn && <div className="mb-1 rounded-xl bg-[#111]/85 px-5 py-2 font-mono text-lg font-semibold tracking-wide text-amber-300 shadow-xl">🔊 {c.ann}</div>}
-      {lineNum && <div className="mr-1 inline-block rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">Línea {lineNum}</div>}
+      {lineNum && <div className="mr-1 inline-block rounded-full px-3 py-1 text-xs font-bold text-white" style={{ background: lineColor(lineNum) }}>Línea {lineNum}</div>}
       {c.nextName && <div className="inline-block rounded-full bg-black/60 px-3 py-1 text-xs text-white/85">Próxima estación: <b>{c.nextName}</b></div>}
     </div>
   )
