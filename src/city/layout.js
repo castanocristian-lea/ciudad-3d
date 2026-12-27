@@ -522,6 +522,15 @@ export function buildLayout(doc) {
     }
     for (const e of ped) if (!bad.has(f(e.a))) pedGround.add(e.key)
   }
+  // Predios de aeropuerto (para pasar a playa de estacionamiento las calles que quedan adentro)
+  const airLots = Object.values(doc.places || {}).filter((p) => p.type === 'aeropuerto').map((p) => {
+    const kind = p.variant === 'internacional' || p.variant === 'central' ? 'central' : p.variant === 'regional' ? 'regional' : 'chico'
+    const W = p.w || (kind === 'central' ? 1200 : kind === 'regional' ? 700 : 320)
+    const D = p.d || (kind === 'central' ? 520 : kind === 'regional' ? 300 : 150)
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    return { inside: (n) => n && Math.abs((n.x - p.x) * c - (n.z - p.z) * sn) < W / 2 - 2 && Math.abs((n.x - p.x) * sn + (n.z - p.z) * c) < D / 2 - 2 }
+  })
   const degOf = {}
   for (const e of deriveEdges(doc).values()) (degOf[e.a] = (degOf[e.a] || 0) + 1), (degOf[e.b] = (degOf[e.b] || 0) + 1)
   for (const e of deriveEdges(doc).values()) {
@@ -533,9 +542,11 @@ export function buildLayout(doc) {
     // Bajo nivel con la punta suelta (no sigue ninguna calle): rampa hasta el suelo (antes era un pozo sin salida)
     const looseA = lvA < 0 && degOf[e.a] === 1
     const looseB = lvB < 0 && degOf[e.b] === 1
-    if (looseA && looseB) (humpE = Math.min(lvA, lvB)), (lvA = 0), (lvB = 0)
-    else if (looseA) lvA = 0
-    else if (looseB) lvB = 0
+    const lvMin = Math.min(lvA, lvB)
+    if (looseA) lvA = 0
+    if (looseB) lvB = 0
+    // Quedó a nivel en las dos puntas: baja por el medio (rampa en cada punta)
+    if ((looseA || looseB) && !lvA && !lvB) humpE = Math.min(humpE, lvMin)
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
     const hw = e.hw ? e.hw : e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : e.rail === 'tren' ? 5.25 : e.rail === 'tranvia' ? 3.5 : half
     let pts = sampleEdge(doc, e.a, e.b)
@@ -737,6 +748,35 @@ export function buildLayout(doc) {
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0, !!e.station)
+      continue
+    }
+    // Calle del usuario entera dentro del predio de un aeropuerto: se dibuja como playa de estacionamiento (pasillo con
+    // cocheras a los dos lados y autos); se sigue pudiendo manejar (la calle queda oculta en L.roads)
+    if (!e.rail && !e.kind && !e.bridge && !e.inBlock && !lvA && !lvB && airLots.some((F) => F.inside(doc.nodes[e.a]) && F.inside(doc.nodes[e.b]))) {
+      const r = L.roads.findLast((q) => q.key === e.key)
+      if (r) (r.hidden = true), (r.airLot = true)
+      const aisle = Math.max(hw, 3.5)
+      for (let i = 0; i < pts.length - 1; i++) {
+        const A = pts[i]
+        const Bq = pts[i + 1]
+        const l = len(A, Bq)
+        if (l < 0.5) continue
+        const ry = Math.atan2(Bq.x - A.x, Bq.z - A.z)
+        const tx = (Bq.x - A.x) / l
+        const tz = (Bq.z - A.z) / l
+        const mx = (A.x + Bq.x) / 2
+        const mz = (A.z + Bq.z) / 2
+        const yy = Math.max(A.y, Bq.y)
+        L.boxes.push({ x: mx, y: yy - 0.2, z: mz, w: aisle * 2 + 11, d: l + 0.3, h: 0.32, ry, color: '#4a4c50', keep: true })
+        for (let s = 1.3; s < l; s += 2.6)
+          for (const sd of [-1, 1]) {
+            const cx = A.x + tx * s + tz * sd * (aisle + 2.75)
+            const cz = A.z + tz * s - tx * sd * (aisle + 2.75)
+            L.boxes.push({ x: A.x + tx * (s - 1.3) + tz * sd * (aisle + 2.75), y: yy + 0.13, z: A.z + tz * (s - 1.3) - tx * sd * (aisle + 2.75), w: 5, d: 0.15, h: 0.02, ry, color: '#f2f2ee', keep: true })
+            const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233) * 43758.5453) % 1
+            if (h < 0.72 && s > 3 && s < l - 3) L.cars.push({ x: cx, y: yy + 0.2, z: cz, ry: ry + Math.PI / 2 * sd, color: CAR_COLORS[Math.floor(h * 97) % CAR_COLORS.length], kind: h < 0.3 ? 'sedan' : h < 0.55 ? 'hatch' : 'suv', parked: true, air: true })
+          }
+      }
       continue
     }
     if (e.kind !== 'peatonal') roadNodes.add(e.a).add(e.b)
@@ -1130,7 +1170,7 @@ export function buildLayout(doc) {
   L.boxes = L.boxes.filter(Boolean)
   // Autos estacionados del aeropuerto que quedan debajo de una calle o pasarela del usuario: se sacan
   if (L.airFronts?.length) {
-    const rs = L.roads.filter((r) => !r.air && !r.rail && r.pts.length > 1)
+    const rs = L.roads.filter((r) => !r.air && !r.airLot && !r.rail && r.pts.length > 1)
     L.cars = L.cars.filter((c) => !c.air || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
     // Cerco del aeropuerto: hueco donde pasa una calle, vía o pasarela (con vereda)
     const G = 40

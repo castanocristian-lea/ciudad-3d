@@ -1645,6 +1645,34 @@ export function smartTraffic(doc) {
 // Puntas sueltas de calles/avenidas que quedaron encima del asfalto de otra (recta o curva) sin unirse: se parte la
 // otra justo ahí (en una curva, la Bézier se parte en dos con de Casteljau, misma forma) y la punta se funde en ese
 // nodo; si cae cerca de una esquina de la otra, se funde en esa esquina. Corre en upgradeDoc y al trazar.
+// Dos puntas sueltas de calle (no vías ni puentes) a ≤ 4 m: son la misma esquina → se funden (queda la que está a nivel)
+export function joinLooseEnds(doc) {
+  let out = doc
+  for (let guard = 0; guard < 200; guard++) {
+    const E = [...deriveEdges(out).values()]
+    const deg = {}
+    for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+    const loose = []
+    for (const e of E) {
+      if (e.rail || e.bridge || e.inBlock || e.kind === 'peatonal') continue
+      for (const n of [e.a, e.b]) if (deg[n] === 1) loose.push(n)
+    }
+    let pair = null
+    for (let i = 0; i < loose.length && !pair; i++)
+      for (let j = i + 1; j < loose.length; j++) {
+        const A = out.nodes[loose[i]]
+        const B = out.nodes[loose[j]]
+        if (Math.hypot(A.x - B.x, A.z - B.z) <= 4) {
+          pair = (A.lv || 0) && !(B.lv || 0) ? [loose[i], loose[j]] : [loose[j], loose[i]]
+          break
+        }
+      }
+    if (!pair) break
+    out = mergeNodes(out, pair[0], pair[1])
+  }
+  return out
+}
+
 export function joinEndsOnRoads(doc) {
   let out = doc
   for (let guard = 0; guard < 300; guard++) {
@@ -2160,7 +2188,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(fitTrainStops(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))))))), null, true)
+  const up = assignTramLines(connectStations(fitTrainStops(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
