@@ -6605,8 +6605,8 @@ function fuelStation(rnd, p, L, id) {
   const cand = []
   for (const S of SIDES) {
     const M = T.W(S.n[0] * S.half, S.n[1] * S.half)
-    const rn = roadNear(L, M.x, M.z, true)
-    if (!rn || rn.dist > 40) continue
+    const rn = roadNear(L, M.x, M.z, true, 70)
+    if (!rn || rn.dist > 70) continue
     cand.push({ S, dist: rn.dist + (S === SIDES[0] ? 0 : 6) })
   }
   cand.sort((a, b) => a.dist - b.dist)
@@ -6622,6 +6622,8 @@ function fuelStation(rnd, p, L, id) {
     return (dx * N.x + dz * N.z) / (Math.hypot(dx, dz) || 1) >= 0.15
   }
   const side = cand.find((c) => okEnd(c.S, -1) && okEnd(c.S, 1)) || null
+  // Toda la playa se puede manejar (Drive: L.driveAreas), aunque no haya calle cerca
+  ;(L.driveAreas ||= []).push({ x: p.x, z: p.z, ry: p.ry || 0, w: w - 1, d: d - 1, y: y + 0.15 })
   for (const [k, o] of side ? [['in', -1], ['out', 1]] : []) {
     const S = side.S
     const off = o * Math.max(3, S.len / 2 - 3)

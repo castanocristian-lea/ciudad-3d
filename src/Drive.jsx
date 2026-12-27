@@ -165,6 +165,17 @@ function nearestRoad(segs, x, z) {
     const score = d - (s.half - 0.6)
     if (!best || score < best.score) best = { score, y: s.a.y + (s.b.y - s.a.y) * t }
   }
+  // Playas donde se puede manejar (estaciones de servicio)
+  for (const A of segs.areas || []) {
+    const dx = x - A.x
+    const dz = z - A.z
+    const c = Math.cos(A.ry)
+    const sn = Math.sin(A.ry)
+    const lx = dx * c - dz * sn
+    const lz = dx * sn + dz * c
+    const out = Math.max(Math.abs(lx) - A.w / 2, Math.abs(lz) - A.d / 2)
+    if (out < 0.5 && (!best || out - 0.5 < best.score)) best = { score: Math.min(0, out) - 0.01, y: A.y }
+  }
   return best
 }
 
@@ -201,8 +212,10 @@ export function Drive({ car, roads, layout, onExit }) {
       if (r.rail) continue
       for (let i = 0; i < r.pts.length - 1; i++) out.push({ a: r.pts[i], b: r.pts[i + 1], half: r.half || 6 })
     }
-    return indexSegs(out)
-  }, [roads])
+    const S = indexSegs(out)
+    S.areas = layout?.driveAreas || []
+    return S
+  }, [roads, layout])
   const grid = useMemo(() => buildGrid(layout, car?.src || car), [layout, car])
   const spot = useRef()
   const tail = useRef()
