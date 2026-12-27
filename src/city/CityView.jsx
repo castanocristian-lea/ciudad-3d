@@ -1074,6 +1074,45 @@ function Sign({ s }) {
   )
 }
 
+// Carteles de paso de peatones: miles → dos InstancedMesh (frente con la chapa, dorso gris)
+function PedSigns({ list }) {
+  const front = useRef()
+  const back = useRef()
+  const geo = useMemo(() => new THREE.PlaneGeometry(0.75, 0.75), [])
+  useLayoutEffect(() => {
+    const m = new THREE.Matrix4()
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    const one = new THREE.Vector3(1, 1, 1)
+    list.forEach((s, i) => {
+      e.set(0, s.ry, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(s.x, s.y, s.z), q, one)
+      front.current?.setMatrixAt(i, m)
+      e.set(0, s.ry + Math.PI, 0)
+      q.setFromEuler(e)
+      m.compose(new THREE.Vector3(s.x - Math.sin(s.ry) * 0.015, s.y, s.z - Math.cos(s.ry) * 0.015), q, one)
+      back.current?.setMatrixAt(i, m)
+    })
+    for (const r of [front, back])
+      if (r.current) {
+        r.current.instanceMatrix.needsUpdate = true
+        r.current.computeBoundingSphere()
+      }
+  }, [list])
+  if (!list?.length) return null
+  return (
+    <>
+      <instancedMesh key={'f' + list.length} ref={(o) => { front.current = o }} args={[geo, undefined, list.length]} raycast={noRaycast}>
+        <meshBasicMaterial map={euroTexture('peatonal', '', false)} transparent alphaTest={0.5} toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh key={'b' + list.length} ref={(o) => { back.current = o }} args={[geo, undefined, list.length]} raycast={noRaycast}>
+        <meshStandardMaterial map={euroTexture('peatonal', '', true)} transparent alphaTest={0.5} roughness={0.6} metalness={0.4} />
+      </instancedMesh>
+    </>
+  )
+}
+
 function Label({ l }) {
   return (
     <Html position={[l.x, l.y, l.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
@@ -1158,6 +1197,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Flags flags={layout.flags} />
       <CruiseShips ports={layout.ports} />
       <RoundRings rings={layout.roundRings} />
+      <PedSigns list={layout.pedSigns || []} />
       {layout.signs.map((s, i) => (
         <Sign key={i} s={s} />
       ))}

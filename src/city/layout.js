@@ -2810,6 +2810,21 @@ function addLane(L, pts, half, lane, midPoles = false) {
 }
 
 // Senda peatonal en cada calle que llega a un cruce; semáforos en cruces grandes
+// Cartel de paso de peatones (chapa azul europea con el peatón) en la vereda, mirando a los autos que llegan
+function pedSign(L, x, y, z, face) {
+  L.boxes.push({ x, y, z, w: 0.08, d: 0.08, h: 2.82, ry: face, color: '#8a8f94' })
+  // Van aparte (L.pedSigns, CityView PedSigns = instanciados): son miles
+  ;(L.pedSigns ||= []).push({ x: x + Math.sin(face) * 0.07, y: y + 2.1 + 0.375, z: z + Math.cos(face) * 0.07, ry: face })
+}
+// Un cartel a cada lado de la senda (a la derecha de cada sentido)
+function pedSigns(L, cx, cy, cz, dx, dz, half) {
+  const rx = dz
+  const rz = -dx
+  const o = half + 1.1
+  const y = cy + SIDEWALK_H
+  pedSign(L, cx - rx * o + dx * 1.9, y, cz - rz * o + dz * 1.9, Math.atan2(dx, dz))
+  pedSign(L, cx + rx * o - dx * 1.9, y, cz + rz * o - dz * 1.9, Math.atan2(-dx, -dz))
+}
 function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
   const deg = {}
   for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
@@ -2836,6 +2851,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
     for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
       L.boxes.push({ x: p.x + dx * at + rx * o, y, z: p.z + dz * at + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
     }
+    pedSigns(L, p.x + dx * at, p.y, p.z + dz * at, dx, dz, half)
     // Línea de frenado del lado que llega al cruce
     L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
     if (forced) (L.lightNodes ||= {})[node] = true
@@ -2879,6 +2895,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
     const rz = -dx
     const ry = Math.atan2(dx, dz)
     for (let o = -best.hw + 0.7; o <= best.hw - 0.6; o += 1.1) L.boxes.push({ x: best.x + rx * o, y: best.y + 0.05, z: best.z + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
+    pedSigns(L, best.x, best.y, best.z, dx, dz, best.hw)
   }
 }
 
