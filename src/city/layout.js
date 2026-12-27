@@ -617,6 +617,7 @@ export function buildLayout(doc) {
       // Lo que arma el puente no lo borra una plaza o un local que lo toque (si no, el puente quedaba cortado en el aire)
       const before = LISTS.map((k) => L[k].length)
       // Con peatones: el tablero es más ancho y lleva una vereda de cada lado (la calzada o las vías quedan en el medio)
+      const pedI0 = L.boxes.length
       if (groundPed) {
         // Camino de baldosas a nivel (fuera de las calles) + senda de cebra sobre cada calle que cruza
         const D = groundPed.dense
@@ -653,6 +654,7 @@ export function buildLayout(doc) {
           }
       const roofEra = doc.streets?.[e.key]?.roof
       if (roofEra && roofEra !== 'sin' && (e.kind === 'peatonal' || e.foot)) coveredWalk(L, pts, e.foot ? hw + 2.6 : hw, roofEra)
+      if (groundPed) (L.pedRanges ||= []).push({ key: e.key, i0: pedI0, i1: L.boxes.length, pts, hw })
       // Punta del puente en una esquina con otras calles: barandas, muros, torres y faroles del puente no se meten
       // en el cruce (terminan en el borde de la calle más ancha que llega ahí)
       const trims = []
@@ -1056,6 +1058,44 @@ export function buildLayout(doc) {
   addForecourts(L, doc)
   joinFootBridges(L, doc)
   joinAirports(L, doc)
+  // Pasarela a nivel que cruza la calle de acceso o la de ascenso del aeropuerto: ahí senda de cebra, sin baldosas,
+  // cordones ni postes del techo sobre el asfalto (el techo sigue arriba)
+  for (const F of L.airFronts || []) {
+    const c = Math.cos(F.p.ry || 0)
+    const sn = Math.sin(F.p.ry || 0)
+    const loc = (q) => ({ lx: (q.x - F.p.x) * c - (q.z - F.p.z) * sn, lz: (q.x - F.p.x) * sn + (q.z - F.p.z) * c })
+    const onAirRoad = (q) => {
+      const l = loc(q)
+      return (Math.abs(l.lx) < 7.2 && l.lz > F.roadZ - 8 && l.lz < F.D / 2 + 3) || (Math.abs(l.lx) < F.tw / 2 + 20 && Math.abs(l.lz - F.roadZ) < 8.2) || (F.lots || []).some((r) => l.lx > r.x0 && l.lx < r.x1 && l.lz > r.z0 && l.lz < r.z1)
+    }
+    for (const R of L.pedRanges || []) {
+      const drop = new Set()
+      for (let i = R.i0; i < R.i1; i++) {
+        const b = L.boxes[i]
+        if (!b || !onAirRoad(b)) continue
+        if (b.h <= 0.7 || (b.w < 0.7 && b.d < 0.7)) drop.add(i)
+      }
+      if (!drop.size) continue
+      for (const i of drop) L.boxes[i] = null
+      L.airZebra = (L.airZebra || 0) + drop.size
+      for (let i = 0; i < R.pts.length - 1; i++) {
+        const A = R.pts[i]
+        const B = R.pts[i + 1]
+        const m = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }
+        if (!onAirRoad(m)) continue
+        const l = Math.hypot(B.x - A.x, B.z - A.z)
+        const ry = Math.atan2(B.x - A.x, B.z - A.z)
+        for (let o = -R.hw + 0.4; o <= R.hw - 0.4; o += 1.1)
+          L.boxes.push({ x: m.x + Math.cos(ry) * o, y: F.p.y + 0.24, z: m.z - Math.sin(ry) * o, w: 0.55, d: l + 0.05, h: 0.03, ry, color: '#f2f2ee', keep: true })
+      }
+    }
+  }
+  L.boxes = L.boxes.filter(Boolean)
+  // Autos estacionados del aeropuerto que quedan debajo de una calle o pasarela del usuario: se sacan
+  if (L.airFronts?.length) {
+    const rs = L.roads.filter((r) => !r.air && !r.rail && r.pts.length > 1)
+    L.cars = L.cars.filter((c) => !c.air || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + 2.5))
+  }
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
@@ -1569,6 +1609,46 @@ function addForecourts(L, doc) {
 // asfalto (del ancho de la calle, con cordones) al portón; ahí sigue la calle de acceso hasta la de ascenso
 function joinAirports(L, doc) {
   if (!L.airFronts?.length) return
+  // Acceso peatonal: del portón a la vereda de la calle más cercana (≤ 200 m)
+  for (const F of L.airFronts) {
+    const T0 = placeFrame(F.p)
+    for (const sx of [-1, 1]) {
+      const G = T0.W(sx * 8.6, F.D / 2 + 1)
+      let best = null
+      for (const r of L.roads) {
+        if (r.rail || r.hidden || r.air || r.kind === 'autopista' || r.kind === 'autovia') continue
+        for (let i = 0; i < r.pts.length - 1; i++) {
+          const A = r.pts[i]
+          const B = r.pts[i + 1]
+          const dx = B.x - A.x
+          const dz = B.z - A.z
+          const t = Math.max(0, Math.min(1, ((G.x - A.x) * dx + (G.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+          const x = A.x + dx * t
+          const z = A.z + dz * t
+          const dd = Math.hypot(x - G.x, z - G.z)
+          if (dd < 200 && (!best || dd < best.dd)) best = { dd, x, z, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t, half: r.half || 6 }
+        }
+      }
+      if (!best || best.dd < best.half + 2) continue
+      const u = (best.half + 1.4) / best.dd
+      const S = { x: best.x + (G.x - best.x) * u, z: best.z + (G.z - best.z) * u }
+      const gy = (x, z) => Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+      const dx = S.x - G.x
+      const dz = S.z - G.z
+      const l = Math.hypot(dx, dz)
+      if (l > 1) {
+        const ry = Math.atan2(dx, dz)
+        const k = Math.ceil(l / 3)
+        for (let i = 0; i < k; i++) {
+          const t = (i + 0.5) / k
+          const x = G.x + dx * t
+          const z = G.z + dz * t
+          L.boxes.push({ x, y: gy(x, z) - 0.45, z, w: 3, d: l / k + 0.1, h: 0.6, ry, color: '#c9c3b8', keep: true })
+        }
+      }
+      L.walkLinks.push([{ x: G.x, y: gy(G.x, G.z) + 0.2, z: G.z }, { x: S.x, y: best.y + 0.2, z: S.z }])
+    }
+  }
   const deg = {}
   for (const r of L.roads) if (r.a) for (const n of [r.a, r.b]) deg[n] = (deg[n] || 0) + 1
   for (const F of L.airFronts) {
@@ -1603,6 +1683,10 @@ function joinAirports(L, doc) {
         }
         L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [E, G]) > half + 1)
         L.airJoins = (L.airJoins || 0) + 1
+        // Para manejar: la calle sigue (oculta) hasta el nodo del aeropuerto más cercano
+        const nd = F.nodes.reduce((b, n) => (Math.hypot(n.x - G.x, n.z - G.z) < Math.hypot(b.x - G.x, b.z - G.z) ? n : b))
+        const gy = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, G.x, G.z)) + 0.05
+        L.roads.push({ key: (end ? r.b : r.a) + '|' + nd.k, pts: [{ x: E.x, y: E.y, z: E.z }, { x: G.x, y: gy, z: G.z }, { x: nd.x, y: nd.y, z: nd.z }], half, hidden: true, a: end ? r.b : r.a, b: nd.k, airJoin: true })
       }
     }
   }
@@ -7905,7 +7989,7 @@ function airport(rnd, p, L, id) {
         if (rnd() < 0.7) {
           const q = P(x, gz + zz)
           const k = rnd()
-          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv', parked: true, air: true })
         }
   } else {
     const hn = kind === 'regional' ? 2 : 1
@@ -7921,7 +8005,7 @@ function airport(rnd, p, L, id) {
         if (rnd() < 0.65) {
           const q = P(x, pz + zz)
           const k = rnd()
-          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv' })
+          L.cars.push({ ...q, y: y + 0.2, ry: p.ry + (zz > 0 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv', parked: true, air: true })
         }
   }
   // Calle de acceso del portón a la calle de ascenso (las calles que lleguen al portón se unen ahí)
@@ -7929,7 +8013,28 @@ function airport(rnd, p, L, id) {
     const roadZ = big ? termZ + td / 2 + 12 : termZ + td / 2 + 22
     B(0, (roadZ + D / 2) / 2, 14, D / 2 - roadZ, 0.12, 0.09, ASPH)
     for (let z = roadZ + 6; z < D / 2 - 3; z += 6) B(0, z, 0.2, 3, 0.22, 0.02, WHITE)
-    ;(L.airFronts ||= []).push({ p, W, D, roadZ, tw })
+    // Se puede manejar: calle de acceso y calle de ascenso como calles de verdad (ocultas: el dibujo es el de arriba)
+    const nid = (k) => 'air:' + id + ':' + k
+    const yy = y + 0.21
+    const node = (k, lx, lz) => ({ k: nid(k), ...P(lx, lz), y: yy })
+    const Ng = node('g', 0, D / 2 + 2)
+    const Nc = node('c', 0, roadZ)
+    const Nl = node('l', -tw / 2 - 20, roadZ)
+    const Nr = node('r', tw / 2 + 20, roadZ)
+    for (const [A, Bn, half] of [[Ng, Nc, 7], [Nl, Nc, 7], [Nc, Nr, 7]])
+      L.roads.push({ key: A.k + '|' + Bn.k, pts: [{ x: A.x, y: yy, z: A.z }, { x: Bn.x, y: yy, z: Bn.z }], half, hidden: true, a: A.k, b: Bn.k, air: true })
+    // Veredas: frente de la terminal (donde están las puertas) y a los dos lados de la calle de acceso
+    const fz = termZ + td / 2
+    const sw = Math.max(3, Math.min(6, roadZ - 8 - fz))
+    B(0, fz + sw / 2, tw + 40, sw, 0.1, 0.16, '#c9c3b8')
+    for (const sx of [-1, 1]) B(sx * 8.6, (roadZ + 8 + D / 2) / 2, 3, D / 2 - roadZ - 8, 0.1, 0.16, '#c9c3b8')
+    const wy = y + 0.3
+    const W3 = (lx, lz) => ({ ...P(lx, lz), y: wy })
+    ;(L.walkLinks ||= []).push([W3(-tw / 2 - 18, fz + sw / 2), W3(0, fz + sw / 2), W3(tw / 2 + 18, fz + sw / 2)])
+    for (const sx of [-1, 1]) L.walkLinks.push([W3(sx * 8.6, fz + sw / 2), W3(sx * 8.6, roadZ + 8), W3(sx * 8.6, D / 2 + 1)])
+    // Playas de estacionamiento (rectángulos locales) para que una pasarela que las cruce lleve senda
+    const lots = big ? [{ x0: tw * 0.25 - tw * 0.225, x1: tw * 0.25 + tw * 0.225, z0: roadZ + 40 - 28, z1: roadZ + 40 + 28 }] : [{ x0: -tw * 0.6, x1: tw * 0.6, z0: termZ + td / 2 + 7, z1: termZ + td / 2 + 37 }]
+    ;(L.airFronts ||= []).push({ p, W, D, roadZ, tw, lots, nodes: [Ng, Nl, Nc, Nr] })
   }
   // Manga de viento junto a la cabecera
   const ws = P(-W * 0.42, r1z + (big ? 40 : 22))
