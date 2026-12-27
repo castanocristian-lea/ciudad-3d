@@ -605,6 +605,7 @@ export function buildLayout(doc) {
         })
       }
       let dryLift = false
+      let stairPts = false
       // Pasarela peatonal sobre tierra que solo cruza calles comunes/avenidas: va A NIVEL, con senda peatonal pintada
       // en cada calle que cruza (sobre autopistas, autovías y vías de tren sigue siendo puente)
       if (pedGround.has(e.key)) {
@@ -629,7 +630,11 @@ export function buildLayout(doc) {
           const holdB = lvB || bridgeAt[e.b] > 1
           dryLift = true
           // Tramito corto que baja de un puente: rampa hasta 20 % para llegar arriba sin escalón
-          const slope = holdA !== holdB ? Math.min(0.2, Math.max(0.14, 5.7 / (tot || 1))) : 0.14
+          // Pasarela peatonal: escaleras en las puntas (≈ 35°) → llega derecho a la altura de paso; con rampa de 14 % un
+          // puente corto no llegaba nunca arriba y el tablero quedaba como un arco bajo sobre la calle o la vía
+          const stairs = e.kind === 'peatonal' && !e.foot
+          const slope = stairs ? 0.7 : holdA !== holdB ? Math.min(0.2, Math.max(0.14, 5.7 / (tot || 1))) : 0.14
+          if (stairs) stairPts = true
           pts = dense.map((q, i) => {
             const want = Math.max(WATER_Y, gs[i]) + 5.6
             const ramp = Math.min(holdA ? Infinity : y0 + slope * S[i], holdB ? Infinity : y1 + slope * (tot - S[i]))
@@ -670,6 +675,21 @@ export function buildLayout(doc) {
         ;(L.zebras ||= []).push(...groundPed.hits.map((h, i) => (h ? D[i] : null)).filter(Boolean))
       } else
       pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge, dryLift ? 0 : 1)
+      if (stairPts) {
+        // Escalones (pedada 30 cm) donde el tablero sube empinado + zanca de hormigón debajo
+        const P = densify(pts, 0.5)
+        for (let i = 0; i < P.length - 1; i++) {
+          const A = P[i]
+          const B = P[i + 1]
+          const l = len(A, B)
+          if (l < 0.05 || Math.abs(B.y - A.y) / l < 0.3) continue
+          const ry = Math.atan2(B.x - A.x, B.z - A.z)
+          const top = Math.max(A.y, B.y)
+          const g = Math.max(WATER_Y, heightAt(doc.terrain, (A.x + B.x) / 2, (A.z + B.z) / 2))
+          L.boxes.push({ x: (A.x + B.x) / 2, y: top - 0.2, z: (A.z + B.z) / 2, w: hw * 2 - 0.2, d: l * 0.62, h: 0.2, ry, color: '#bdb7ab', keep: true })
+          L.boxes.push({ x: (A.x + B.x) / 2, y: g - 0.3, z: (A.z + B.z) / 2, w: hw * 2 - 0.6, d: l + 0.02, h: Math.max(0.3, Math.min(A.y, B.y) - g - 0.05), ry, color: '#8f8a80', keep: true })
+        }
+      }
       if (e.foot)
         for (const sp of spans(pts, 0, pathLen(pts)).out)
           for (const sd of [-1, 1]) {
