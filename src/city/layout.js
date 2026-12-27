@@ -6771,8 +6771,14 @@ function fuelStation(rnd, p, L, id) {
     // Por adelante de las islas (entre la marquesina y la calle), del lado de la entrada al de la salida
     const loc = (P) => ({ lx: (P.x - p.x) * Math.cos(p.ry || 0) - (P.z - p.z) * Math.sin(p.ry || 0) })
     const sgn = loc(I.F).lx <= loc(O.F).lx ? 1 : -1
-    const A = T.W(-sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
-    const Bq = T.W(sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
+    let A = T.W(-sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
+    let Bq = T.W(sgn * (cw / 2 - 3), cz + cd / 2 + 1.5)
+    // Entrada/salida por un costado o el fondo: va por adentro del borde de la playa (6 m), no cruzando la estación
+    if (side.S !== SIDES[0]) {
+      const N = { x: T.W(side.S.n[0], side.S.n[1]).x - T.W(0, 0).x, z: T.W(side.S.n[0], side.S.n[1]).z - T.W(0, 0).z }
+      A = { x: I.F.x - N.x * 6, z: I.F.z - N.z * 6 }
+      Bq = { x: O.F.x - N.x * 6, z: O.F.z - N.z * 6 }
+    }
     L.roads.push({ key: g('in'), pts: [I.Q, { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true })
     L.roads.push({ key: g('pass'), pts: [{ ...I.F, y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...O.F, y: yy }], half: 3.5, hidden: true, a: g('fi'), b: g('fo'), oneway: 1, gas: true, gasPass: true })
     L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true })
