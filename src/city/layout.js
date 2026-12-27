@@ -272,9 +272,12 @@ export function buildLayout(doc) {
   // Anillos de autos a nivel: la calzada la dibuja la corona (L.roundRings), no cada tramo curvo
   const carRingNode = new Set()
   const throughKey = new Set(Object.values(doc.roundabouts || {}).flatMap((r) => r.through || []))
-  for (const ro of Object.values(doc.roundabouts || {})) {
+  // De qué rotonda es cada nodo: un tramo es del anillo solo si sus dos puntas son de la MISMA (una autopista entre
+  // dos rotondas no es anillo)
+  const ringOf = {}
+  for (const [rid, ro] of Object.entries(doc.roundabouts || {})) {
     if (!ro.ring?.every((n) => doc.nodes[n])) continue
-    for (const n of ro.ring) roundNode.add(n)
+    for (const n of ro.ring) (roundNode.add(n), (ringOf[n] = rid))
     if ((ro.variant === 'calle' || ro.variant === 'avenida') && !ro.ring.some((n) => doc.nodes[n].lv)) for (const n of ro.ring) carRingNode.add(n)
     const V = { calle: 4.5 + 0.4, avenida: 7.5 + 0.4, tranvia: 3.5 + 1, tren: 5.25 + 1 }[ro.variant] || 5
     const r = ro.R - V
@@ -604,11 +607,12 @@ export function buildLayout(doc) {
             return along > -0.3 && along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
           })
       : null
-    const flatRing = !e.rail && !e.bridge && carRingNode.has(e.a) && carRingNode.has(e.b)
+    const sameRing = ringOf[e.a] !== undefined && ringOf[e.a] === ringOf[e.b]
+    const flatRing = !e.rail && !e.bridge && sameRing && carRingNode.has(e.a) && carRingNode.has(e.b)
     // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
     if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: roundNode.has(e.a) && roundNode.has(e.b), hidden: flatRing || !!e.hidden, a: e.a, b: e.b, off: e.off, station: e.station })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: sameRing, hidden: flatRing || !!e.hidden, a: e.a, b: e.b, off: e.off, station: e.station })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
@@ -2273,7 +2277,8 @@ function addDirectionSigns(L, doc) {
         const Q = N[seq[i - 1]]
         const l = Math.hypot(P.x - Q.x, P.z - Q.z)
         run += l
-        if ((deg[seq[i]] || 0) < 3 || i === seq.length - 1 || run - last < 400 || l < 80) continue
+        // También antes del último cruce (ej. autopista de una rotonda a otra, sin cruces en el medio)
+        if ((deg[seq[i]] || 0) < 3 || run - last < 400 || l < 80) continue
         const ux = (P.x - Q.x) / l
         const uz = (P.z - Q.z) / l
         const rx = -uz
