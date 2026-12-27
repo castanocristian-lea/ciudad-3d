@@ -1152,6 +1152,32 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
+  // Estaciones de servicio: la calle de adelante se parte donde llegan la entrada y la salida (nodo nuevo) → el tránsito
+  // puede doblar y entrar (antes de addCars: los índices de L.roads todavía no se usan)
+  for (const gl of L.gasLinks || [])
+    for (const [P, key, nk] of gl.at) {
+      let best = null
+      L.roads.forEach((r, ri) => {
+        if (r.key !== key && !r.key.startsWith(key + '~')) return
+        for (let i = 0; i < r.pts.length - 1; i++) {
+          const A = r.pts[i]
+          const Bq = r.pts[i + 1]
+          const dx = Bq.x - A.x
+          const dz = Bq.z - A.z
+          const t = Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+          const dd = Math.hypot(A.x + dx * t - P.x, A.z + dz * t - P.z)
+          if (!best || dd < best.dd) best = { dd, ri, i, t, Q: { x: A.x + dx * t, y: (A.y ?? 0) + ((Bq.y ?? 0) - (A.y ?? 0)) * t, z: A.z + dz * t } }
+        }
+      })
+      if (!best || best.dd > 2) continue
+      const r = L.roads[best.ri]
+      const head = [...r.pts.slice(0, best.i + 1), best.Q]
+      const tail = [best.Q, ...r.pts.slice(best.i + 1)]
+      if (head.length < 2 || tail.length < 2) continue
+      L.roads.push({ ...r, key: key + '~' + nk, pts: tail, a: nk, b: r.b })
+      r.pts = head
+      r.b = nk
+    }
   // Pasarela a nivel o sendero que cruza una trinchera (bajo nivel): el muro con baranda le cerraba el paso. Ahí el muro
   // baja hasta el piso (sin la parte que sobresale) y el piso del cruce lleva barandas a los dos lados (puentecito)
   {
@@ -6440,8 +6466,9 @@ function fuelStation(rnd, p, L, id) {
   const [kind, size] = (p.variant || 'nafta_mediana').split('_')
   const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
   const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
-  const COL = kind === 'electrica' ? '#00a86b' : kind === 'mixta' ? '#1565c0' : '#d32f2f'
-  const COL2 = kind === 'electrica' ? '#b2f2d4' : kind === 'mixta' ? '#ffd54f' : '#ffd54f'
+  // Estilo YPF (pedido del usuario): azul corporativo #0065BD (manual de marca), blanco, logo YPF; tienda FULL
+  const COL = '#0065BD'
+  const COL2 = kind === 'electrica' ? '#5ec8ff' : '#ffffff'
   // Playa de hormigón con juntas y cordón
   B(0, 0, w, d, y, 0.14, '#bdbab2')
   for (let lx = -w / 2 + 5; lx < w / 2; lx += 5) B(lx, 0, 0.06, d - 0.4, y + 0.14, 0.01, '#9c9890')
@@ -6456,7 +6483,7 @@ function fuelStation(rnd, p, L, id) {
   for (let k = 0; k < nIsl; k++) {
     const ix = islX(k)
     B(ix, cz, 1.4, 6, y + 0.14, 0.22, '#e0ddd5')
-    B(ix, cz, 1.6, 6.2, y + 0.14, 0.08, '#ffd54f')
+    B(ix, cz, 1.6, 6.2, y + 0.14, 0.08, COL)
     for (const s2 of [-1, 1]) {
       const elec = kind === 'electrica' || (kind === 'mixta' && k % 2 === 1)
       const lz = cz + s2 * 1.6
@@ -6486,8 +6513,10 @@ function fuelStation(rnd, p, L, id) {
   for (const s2 of [-1, 1]) B(s2 * (cw / 2 + 0.02), cz, 0.08, cd, y + h - 0.95, 1.0, COL)
   B(0, cz + cd / 2 + 0.07, cw, 0.06, y + h - 0.3, 0.12, COL2)
   for (let k = 0; k < nIsl; k++) for (const s2 of [-1, 1]) glow(islX(k), cz + s2 * 3.6, h - 0.75)
-  const brand = kind === 'electrica' ? '⚡ CARGA ELÉCTRICA' : kind === 'mixta' ? 'SERVICENTRO · NAFTA Y CARGA' : 'ESTACIÓN DE SERVICIO'
-  L.signs.push({ ...T.W(0, cz + cd / 2 + 0.12), y: y + h - 0.85, ry: p.ry, w: Math.min(cw - 2, brand.length * 0.55), h: 0.8, text: p.name ? p.name.toUpperCase() : brand, bg: COL, fg: '#ffffff' })
+  const brand = kind === 'electrica' ? 'YPF · CARGA ELÉCTRICA' : 'YPF'
+  L.signs.push({ ...T.W(0, cz + cd / 2 + 0.12), y: y + h - 0.88, ry: p.ry, w: kind === 'electrica' ? Math.min(cw - 2, 12) : 3.2, h: 0.85, text: p.name ? p.name.toUpperCase() : brand, bg: COL, fg: '#ffffff' })
+  // Logo YPF en las puntas de la marquesina (cuadro blanco con letras azules)
+  for (const s2 of [-1, 1]) L.signs.push({ ...T.W(s2 * (cw / 2 - 1.8), cz + cd / 2 + 0.12), y: y + h - 0.95, ry: p.ry, w: 2.4, h: 1.0, text: 'YPF', bg: '#ffffff', fg: COL })
   // Minimercado atrás (vidriera al frente) + cartel
   const mw = Math.min(w * 0.55, size === 'grande' ? 30 : size === 'mediana' ? 18 : 10)
   const md = size === 'chica' ? 6 : 9
@@ -6495,16 +6524,18 @@ function fuelStation(rnd, p, L, id) {
   B(0, mz, mw, md, y + 0.14, 4, '#ece8e0', L.shops)
   B(0, mz + md / 2 + 0.03, mw - 1.5, 0.06, y + 0.4, 2.6, '#9fc4d6')
   B(0, mz + md / 2 + 1, mw + 1, 2, y + 3.4, 0.2, COL)
-  const shop = kind === 'electrica' ? 'CAFÉ · CARGÁ Y DESCANSÁ' : 'MINIMERCADO 24 HS'
-  L.signs.push({ ...T.W(0, mz + md / 2 + 0.06), y: y + 3.15, ry: p.ry, w: Math.min(mw - 1, shop.length * 0.42), h: 0.6, text: shop, bg: '#ffffff', fg: COL })
+  const shop = 'FULL'
+  L.signs.push({ ...T.W(0, mz + md / 2 + 0.06), y: y + 3.1, ry: p.ry, w: 3.4, h: 0.75, text: shop, bg: COL, fg: '#ffffff' })
+  if (mw > 12) L.signs.push({ ...T.W(mw / 2 - 3, mz + md / 2 + 0.06), y: y + 3.1, ry: p.ry, w: 4, h: 0.55, text: 'CAFÉ · 24 HS', bg: '#ffffff', fg: COL })
   glow(0, mz + md / 2 + 1, 3.3)
   // Tótem con precios en la esquina de adelante
   const tx = w / 2 - 2.2
   const tz = d / 2 - 1.6
   B(tx, tz, 1.8, 0.5, y + 0.14, 7.5, '#2b2f33')
   B(tx, tz, 2.0, 0.55, y + 5.6, 2.0, COL)
-  const price = kind === 'electrica' ? 'kWh  RÁPIDA · ULTRA' : kind === 'mixta' ? 'SÚPER · PREMIUM · kWh' : 'SÚPER · PREMIUM · DIÉSEL'
-  L.signs.push({ ...T.W(tx, tz + 0.3), y: y + 3.0, ry: p.ry, w: 1.6, h: 2.4, text: price, bg: '#111111', fg: kind === 'electrica' ? '#7dffb6' : '#ffb300' })
+  L.signs.push({ ...T.W(tx, tz + 0.3), y: y + 5.9, ry: p.ry, w: 1.7, h: 1.4, text: 'YPF', bg: COL, fg: '#ffffff' })
+  const price = kind === 'electrica' ? 'CARGA RÁPIDA · ULTRA' : kind === 'mixta' ? 'SÚPER · INFINIA · DIESEL · kWh' : 'SÚPER · INFINIA · DIESEL 500 · INFINIA DIESEL'
+  L.signs.push({ ...T.W(tx, tz + 0.3), y: y + 2.8, ry: p.ry, w: 1.6, h: 2.6, text: price, bg: '#0a1f3a', fg: '#ffffff' })
   // Grande: lavadero (nafta/mixta) o café con mesas (eléctrica), aire y agua; lugares de estacionamiento con cargador
   if (size === 'grande') {
     if (kind === 'electrica') {
@@ -6561,15 +6592,22 @@ function fuelStation(rnd, p, L, id) {
     for (const s2 of [-1, 1]) L.boxes.push({ x: M.x + (dx / dd) * 1.2 * tip, y: top + 0.005, z: M.z + (dz / dd) * 1.2 * tip, w: 0.3, d: 1.1, h: 0.012, ry: ry + s2 * 0.6, color: '#f2f2ee', keep: true })
     L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [F, E]) > 4.5)
     L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
-    L.roads.push({ key: 'gas:' + id + ':' + k, pts: [{ x: E.x, y: ry2, z: E.z }, { x: F.x, y: y + 0.15, z: F.z }], half: 3.5, hidden: true, a: 'gas:' + id + ':' + k + 'a', b: 'gas:' + id + ':' + k + 'b', gas: true })
-    ends.push(F)
+    ends.push({ F, Q: { x: R.x, y: ry2, z: R.z }, key: rn.key, k })
   }
-  if (ends.length === 2) {
+  if (ends.length === 2 && ends[0].key && ends[1].key) {
+    // Calles ocultas de mano única: calle → entrada → frente a los surtidores → salida → calle. La calle de adelante se
+    // parte en los dos puntos (splitForGas, antes de addCars) para que el tránsito pueda doblar y entrar
     const yy = y + 0.15
+    const g = (s2) => 'gas:' + id + ':' + s2
+    const [I, O] = ends
     const A = T.W(-(cw / 2 - 3), cz + cd / 2 + 1.5)
     const Bq = T.W(cw / 2 - 3, cz + cd / 2 + 1.5)
-    L.roads.push({ key: 'gas:' + id + ':pass', pts: [{ ...ends[0], y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...ends[1], y: yy }], half: 3.5, hidden: true, a: 'gas:' + id + ':pa', b: 'gas:' + id + ':pb', gas: true })
-  }
+    L.roads.push({ key: g('in'), pts: [I.Q, { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true })
+    L.roads.push({ key: g('pass'), pts: [{ ...I.F, y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...O.F, y: yy }], half: 3.5, hidden: true, a: g('fi'), b: g('fo'), oneway: 1, gas: true, gasPass: true })
+    L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true })
+    ;(L.gasLinks ||= []).push({ at: [[I.Q, I.key, g('nin')], [O.Q, O.key, g('nout')]] })
+  } else
+    for (const E of ends) L.roads.push({ key: 'gas:' + id + ':' + E.k, pts: [E.Q, { ...E.F, y: y + 0.15 }], half: 3.5, hidden: true, a: 'gas:' + id + ':' + E.k + 'a', b: 'gas:' + id + ':' + E.k + 'b', gas: true })
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 

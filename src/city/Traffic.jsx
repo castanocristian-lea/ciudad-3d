@@ -439,6 +439,9 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           if (along > 0 && along < Math.max(20, 10 + (s.v * s.v) / 12) && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
         }
         // Paradas cortas: de vez en cuando uno frena unos segundos (bajar a alguien, buscar lugar)
+        // Frente a los surtidores: para a cargar 8–16 s (una vez por pasada)
+        if (x.r.gasPass && s.gasAt !== s.ri && (s.dir > 0 ? s.d : x.total - s.d) > x.total * 0.45) (s.gasAt = s.ri), (s.pause = 8 + (s.seed % 9))
+        if (!x.r.gasPass && s.gasAt !== undefined && !x.r.gas) s.gasAt = undefined
         if (!VMAX[x.r.kind] && !s.em && !onRing && !ringNode.has(node)) {
           if (s.pause > 0) {
             s.pause -= k
@@ -454,7 +457,10 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           // No entra a una calle con prohibido el paso, contramano para ese sentido o sentido único al revés
           const opts = (at[node] || []).filter((i) => i !== s.ri && (!R[i].r.oneway || R[i].r.oneway === (R[i].a === node ? 1 : -1)) && (s.em || !(R[i].signs || []).some((sg) => closedFor(sg, R[i].a === node ? 1 : -1))))
           s.seed = (s.seed * 1103515245 + 12345) >>> 0
-          const ni = opts.length ? opts[s.seed % opts.length] : s.ri
+          // Entrada de estación de servicio: entra 1 de cada ~6 que pasan (si no, la mitad de la calle cargaba nafta)
+          const opts2 = opts.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
+          const pool = opts2.length ? opts2 : opts
+          const ni = pool.length ? pool[s.seed % pool.length] : s.ri
           const nx = R[ni]
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))
           else (s.dir = -1), (s.d = Math.max(0, nx.total - over))
