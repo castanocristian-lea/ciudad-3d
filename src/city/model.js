@@ -1562,7 +1562,8 @@ export function connectStations(doc) {
     let E = null
     // Una sola vez: la estación se pone en línea con la vía que llega (sigue derecho desde su punta, garganta en el
     // medio). Si ahí pisa calles, se queda donde está.
-    if (!p.fitDone && ends.length) {
+    // (Desactivado 27/12: el usuario pone la estación mirando a su avenida; moverla la despegaba de la calle)
+    if (false && !p.fitDone && ends.length) {
       const m = ends[0]
       const t = outDir(m)
       const M0 = out.nodes[m]
@@ -1736,6 +1737,13 @@ export function upgradeDoc(d) {
       places[k] = { ...p, x, z, y: Math.max(0, heightAt(doc.terrain, x, z)), ...(p.sx != null ? { sx: p.sx + x - p.x, sz: p.sz + z - p.z } : {}) }
     }
     doc = { ...doc, places, fix: { ...(doc.fix || {}), pushBack: true } }
+  }
+  // La versión del 27/12 19:50 corrió y giró la estación central para alinearla con el puente: vuelve a su lugar
+  if (!doc.fix?.stationBack) {
+    const places = { ...doc.places }
+    const q = places.p5590
+    if (q?.type === 'tren' && q.fitDone && Math.abs(q.x + 276) < 3 && Math.abs(q.z + 8504) < 3) places.p5590 = { ...q, x: -159.4, z: -8471.2, ry: 0, netSig: undefined }
+    doc = { ...doc, places, fix: { ...(doc.fix || {}), stationBack: true } }
   }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
     // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
