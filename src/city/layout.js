@@ -6498,9 +6498,72 @@ function station(rnd, p, L, id) {
     const fd = Math.min(18, d * 0.4)
     const back = d - fd
     const bz = -d / 2 + back / 2
-    B(0, d / 2 - fd / 2, w, fd, y, h, '#cdb89a', L.shops)
-    B(0, d / 2 + 0.05, Math.min(10, w * 0.2), 0.3, y, 7, '#3a3a3a')
+    // Hall de entrada HUECO (antes un bloque macizo): fachada con puertas numeradas, hall con locales, boletería,
+    // tablero de salidas y bancos; abierto atrás hacia los andenes, que llevan su número
+    const STONE_H = '#cdb89a'
+    const z0 = d / 2 - fd
+    const zc = d / 2 - fd / 2
+    const nDoor = Math.max(3, Math.min(9, Math.floor(w / 14)))
+    const doorW = 4
+    const doorX = (k) => -w / 2 + (w / nDoor) * (k + 0.5)
+    B(0, zc, w, fd, y, 0.15, '#d9d3c7')
+    for (let lx = -w / 2 + 2; lx < w / 2; lx += 4) B(lx, zc, 0.06, fd - 0.4, y + 0.15, 0.01, '#bdb6a8')
+    // Fachada: paños entre puertas (hasta arriba) y dintel sobre cada puerta; ventanales altos
+    const fz = d / 2 - 0.3
+    let prev = -w / 2
+    for (let k = 0; k <= nDoor; k++) {
+      const x1 = k < nDoor ? doorX(k) - doorW / 2 : w / 2
+      if (x1 - prev > 0.05) B((prev + x1) / 2, fz, x1 - prev, 0.6, y, h, STONE_H)
+      if (k < nDoor) {
+        const cx = doorX(k)
+        B(cx, fz, doorW, 0.6, y + 4.6, h - 4.6, STONE_H)
+        // Puerta de vidrio de dos hojas con marco, alero y número
+        for (const s2 of [-1, 1]) B(cx + s2 * doorW * 0.25, fz, doorW / 2 - 0.12, 0.08, y + 0.15, 3.6, '#9fc4d6')
+        B(cx, fz, doorW + 0.3, 0.7, y + 3.75, 0.3, '#3a3f44')
+        B(cx, fz + 1.2, doorW + 1.2, 2.4, y + 4.3, 0.18, '#2f3a45')
+        L.signs.push({ ...T.W(cx, d / 2 + 0.05), y: y + 5.6, ry: p.ry, w: 2.6, h: 1.1, text: 'PUERTA ' + (k + 1), bg: '#1f3a5f', fg: '#ffffff' })
+        glow(cx, d / 2 + 1.6, 4.1)
+        // Ventanal arriba de la puerta
+        B(cx, fz + 0.32, doorW - 0.6, 0.06, y + 6.6, Math.max(1, h - 9), '#8fb8cf')
+      }
+      prev = k < nDoor ? doorX(k) + doorW / 2 : prev
+    }
+    // Costados, techo (con lucernario) y frente de los andenes abierto (columnas + viga alta)
+    for (const s2 of [-1, 1]) B(s2 * (w / 2 - 0.3), zc, 0.6, fd, y, h, STONE_H)
+    B(0, zc, w, fd, y + h - 0.7, 0.7, '#b9a586')
+    B(0, zc, w * 0.5, fd * 0.5, y + h - 0.05, 0.5, '#8fb8cf')
+    B(0, z0 + 0.3, w, 0.6, y + 7, h - 7, STONE_H)
+    for (let lx = -w / 2 + 1.5; lx <= w / 2 - 1.5; lx += 7) B(lx, z0 + 0.3, 0.7, 0.7, y, 7, '#a8957a')
     sign(L, T, p, d / 2 + 0.2, y + h - 3, Math.min(w * 0.6, 26), 2.4, 'ESTACIÓN CENTRAL', '#1f3a5f')
+    // Locales a los dos costados del hall (mirando adentro) con su cartel
+    const SHOPS = [['CAFÉ', '#6b4f3a'], ['KIOSCO', '#ff9800'], ['FARMACIA', '#2e7d32'], ['PANADERÍA', '#b5651d'], ['LIBROS', '#1565c0'], ['FLORES', '#c2185b'], ['SÁNDWICHES', '#8e1c1c'], ['VIAJES', '#00838f']]
+    let si = Math.floor(rnd() * SHOPS.length)
+    for (const s2 of [-1, 1]) {
+      for (let lz = z0 + 2; lz + 5 < d / 2 - 1.5; lz += 6) {
+        const [txt, col] = SHOPS[si++ % SHOPS.length]
+        const sx = s2 * (w / 2 - 2.1)
+        B(sx, lz + 2.5, 3, 5.6, y + 0.15, 3.6, '#efe9df')
+        B(sx - s2 * 1.52, lz + 2.5, 0.06, 4.4, y + 0.4, 2.6, '#9fc4d6')
+        B(sx - s2 * 1.55, lz + 2.5, 0.12, 5.6, y + 3.0, 0.75, col)
+        L.signs.push({ ...T.W(sx - s2 * 1.63, lz + 2.5), y: y + 3.0, ry: p.ry - s2 * Math.PI / 2, w: 4.4, h: 0.7, text: txt, bg: col, fg: '#ffffff' })
+      }
+    }
+    // Boletería y tablero de salidas en el medio; bancos; luces colgadas
+    B(0, zc + fd * 0.18, Math.min(16, w * 0.3), 2.4, y + 0.15, 1.2, '#6d4c41')
+    B(0, zc + fd * 0.18, Math.min(16, w * 0.3), 0.1, y + 1.35, 1.6, '#9fc4d6')
+    L.signs.push({ ...T.W(0, zc + fd * 0.18 + 1.25), y: y + 3.4, ry: p.ry, w: 5, h: 0.9, text: 'BOLETERÍA', bg: '#1f3a5f', fg: '#ffffff' })
+    const nAnd = Math.max(1, Math.floor((w - 8) / 7) + 1)
+    B(0, z0 + 2, Math.min(14, w * 0.3), 0.3, y + 5.2, 2.6, '#111')
+    L.signs.push({ ...T.W(0, z0 + 2.2), y: y + 5.4, ry: p.ry, w: Math.min(13, w * 0.28), h: 2.2, text: 'SALIDAS · ANDENES 1–' + nAnd, bg: '#111111', fg: '#ffb300' })
+    for (const lx of [-w * 0.28, w * 0.28]) for (const lz of [zc - 2, zc + 2]) B(lx, lz, 4, 0.6, y + 0.15, 0.5, '#7a5a3a')
+    for (const lx of [-w / 3, 0, w / 3]) glow(lx, zc, 6, h - 0.7)
+    // Número de cada andén, colgado en la cabecera (mirando al hall)
+    let na = 0
+    for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
+      na++
+      B(lx, z0 - 1.5, 0.08, 0.08, y + 4.6, 3.4, '#2b2f33')
+      L.signs.push({ ...T.W(lx, z0 - 1.5), y: y + 4.0, ry: p.ry, w: 2.6, h: 1.1, text: 'ANDÉN ' + na, bg: '#1f3a5f', fg: '#ffffff' })
+    }
     // Bóveda sobre los andenes
     for (let k = 0; k < 6; k++) B(0, bz, w * (1 - k * 0.15), back, y + 8 + k * 1.3, 1.3, k % 2 ? '#6b7b8c' : '#8fa1b3')
     for (const s of [-1, 1]) for (let lz = -back / 2 + 2; lz < back / 2; lz += 6) B((s * w) / 2 - s * 0.6, bz + lz, 0.8, 0.8, y, 8, '#55606b')
@@ -6522,6 +6585,16 @@ function station(rnd, p, L, id) {
     glow(0, d / 2 + 0.8, 3.4)
     if (!p.railFit) for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
     sign(L, T, p, d / 2 - 0.4, y + h - 1.2, Math.min(w * 0.5, 9), 1.1, 'ESTACIÓN', '#1f3a5f')
+    // Accesos: puerta con número a cada lado del edificio, boletería con ventanilla y cartel del andén
+    for (const [k, s2] of [[1, -1], [2, 1]]) {
+      const lx = s2 * w * 0.18
+      B(lx, d / 2 - 0.45, 1.8, 0.1, y, 2.6, '#9fc4d6')
+      B(lx, d / 2 - 0.35, 2.2, 0.3, y + 2.6, 0.2, '#3a3f44')
+      L.signs.push({ ...T.W(lx, d / 2 - 0.15), y: y + 3.1, ry: p.ry, w: 1.8, h: 0.6, text: 'ACCESO ' + k, bg: '#1f3a5f', fg: '#ffffff' })
+    }
+    B(0, d / 2 - 7.6, 2.4, 0.1, y + 1, 1.2, '#9fc4d6')
+    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: y + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
+    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
   } else if (p.type === 'subte' && big) {
     B(0, 0, w, d * 0.7, y, h, '#9fc5d8', L.shops)
     B(0, 0, w + 0.4, d * 0.7 + 0.4, y + h, 0.6, '#455a64')
