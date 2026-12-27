@@ -6529,6 +6529,47 @@ function fuelStation(rnd, p, L, id) {
     }
     B(-w / 2 + 2, d / 2 - 6, 0.5, 0.5, y + 0.14, 1.4, '#1565c0')
   }
+  // Entrada y salida: bajada de asfalto desde el frente hasta la calle de adelante (≤ 40 m), con flecha, sin árboles ni
+  // faroles en el medio; calle oculta para poder entrar manejando
+  const ends = []
+  for (const [k, lx] of [['in', -(cw / 2 - 3)], ['out', cw / 2 - 3]]) {
+    const F = T.W(lx, d / 2)
+    const rn = roadNear(L, F.x, F.z, true)
+    if (!rn || rn.dist > 40) continue
+    const R = rn.closest
+    const dx = R.x - F.x
+    const dz = R.z - F.z
+    const dd = Math.hypot(dx, dz) || 1
+    // Tiene que estar adelante (la estación mira a la calle)
+    const fx = Math.sin(p.ry || 0)
+    const fz = Math.cos(p.ry || 0)
+    if ((dx * fx + dz * fz) / dd < 0.5) continue
+    const reach = Math.max(0, dd - (rn.half - 0.3))
+    const E = { x: F.x + (dx / dd) * reach, z: F.z + (dz / dd) * reach }
+    const ry = Math.atan2(dx, dz)
+    const ry2 = rn.yAt(E.x, E.z)
+    const top = Math.max(y + 0.15, ry2 + 0.24)
+    const n = Math.max(1, Math.ceil(reach / 3))
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n
+      L.boxes.push({ x: F.x + (E.x - F.x) * t, y: top - 0.9, z: F.z + (E.z - F.z) * t, w: 7, d: reach / n + 0.1, h: 0.9, ry, color: '#3d3f43', keep: true })
+    }
+    // Flecha pintada (entra hacia la estación / sale hacia la calle)
+    const M = { x: (F.x + E.x) / 2, z: (F.z + E.z) / 2 }
+    L.boxes.push({ x: M.x, y: top + 0.005, z: M.z, w: 0.3, d: 2.4, h: 0.012, ry, color: '#f2f2ee', keep: true })
+    const tip = k === 'in' ? -1 : 1
+    for (const s2 of [-1, 1]) L.boxes.push({ x: M.x + (dx / dd) * 1.2 * tip, y: top + 0.005, z: M.z + (dz / dd) * 1.2 * tip, w: 0.3, d: 1.1, h: 0.012, ry: ry + s2 * 0.6, color: '#f2f2ee', keep: true })
+    L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [F, E]) > 4.5)
+    L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
+    L.roads.push({ key: 'gas:' + id + ':' + k, pts: [{ x: E.x, y: ry2, z: E.z }, { x: F.x, y: y + 0.15, z: F.z }], half: 3.5, hidden: true, a: 'gas:' + id + ':' + k + 'a', b: 'gas:' + id + ':' + k + 'b', gas: true })
+    ends.push(F)
+  }
+  if (ends.length === 2) {
+    const yy = y + 0.15
+    const A = T.W(-(cw / 2 - 3), cz + cd / 2 + 1.5)
+    const Bq = T.W(cw / 2 - 3, cz + cd / 2 + 1.5)
+    L.roads.push({ key: 'gas:' + id + ':pass', pts: [{ ...ends[0], y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...ends[1], y: yy }], half: 3.5, hidden: true, a: 'gas:' + id + ':pa', b: 'gas:' + id + ':pb', gas: true })
+  }
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 
@@ -6687,11 +6728,12 @@ function police(rnd, p, L, id) {
 }
 
 // Calle más cercana a (x, z) entre las ya dibujadas: medio ancho y altura del piso en cada punto
-function roadNear(L, x, z) {
+function roadNear(L, x, z, visible = false) {
   let best = null
+  let bpt = null
   let bd = 40
   for (const r of L.roads || []) {
-    if (r.rail) continue
+    if (r.rail || (visible && (r.hidden || r.kind === 'peatonal'))) continue
     for (let i = 0; i < r.pts.length - 1; i++) {
       const A = r.pts[i]
       const B = r.pts[i + 1]
@@ -6699,7 +6741,7 @@ function roadNear(L, x, z) {
       const dz = B.z - A.z
       const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
       const dd = Math.hypot(A.x + dx * t - x, A.z + dz * t - z)
-      if (dd < bd) (bd = dd), (best = r)
+      if (dd < bd) (bd = dd), (best = r), (bpt = { x: A.x + dx * t, z: A.z + dz * t })
     }
   }
   if (!best) return null
@@ -6718,7 +6760,7 @@ function roadNear(L, x, z) {
     }
     return by
   }
-  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key }
+  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key, closest: bpt }
 }
 
 // Punto más cercano de una línea: distancia a lo largo (s), lateral con signo (izquierda +) y el punto
