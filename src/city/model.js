@@ -1721,7 +1721,11 @@ function pushOutOfCircle(next, doc, cx, cz, clearR, skip) {
   let places = null
   for (const [id, p] of Object.entries(doc.places || {})) {
     if (p.pts || p.mid || p.x == null) continue
+    // Solo lo chico (locales, monumentos, árboles): un aeropuerto, puerto, castillo o plaza grande no se corre entero
+    // por una rotonda que toca su borde (antes un aeropuerto salía disparado 600 m)
+    if (['aeropuerto', 'puerto', 'castillo', 'barrio', 'parque', 'bosque', 'agua'].includes(p.type)) continue
     const r = Math.hypot(p.w || 8, p.d || 8) * 0.4
+    if (r > 40) continue
     const d = Math.hypot(p.x - cx, p.z - cz)
     if (d >= clearR + r || d < 0.01) continue
     const k = (clearR + r) / d
