@@ -271,3 +271,28 @@ export function makeTramSound() {
     },
   }
 }
+
+// Bocina de tren: acorde de 3 notas graves (tipo Nathan) con ataque suave, ~1,4 s
+export function trainHorn() {
+  const a = audio()
+  if (!a) return
+  const t0 = a.currentTime
+  const out = a.createGain()
+  out.gain.setValueAtTime(0, t0)
+  out.gain.linearRampToValueAtTime(0.22, t0 + 0.08)
+  out.gain.setValueAtTime(0.22, t0 + 1.2)
+  out.gain.linearRampToValueAtTime(0, t0 + 1.5)
+  const lp = a.createBiquadFilter()
+  lp.type = 'lowpass'
+  lp.frequency.value = 1800
+  lp.connect(out)
+  out.connect(a.destination)
+  for (const f of [277, 349, 415]) {
+    const o = a.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.value = f
+    o.connect(lp)
+    o.start(t0)
+    o.stop(t0 + 1.55)
+  }
+}

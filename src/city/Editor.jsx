@@ -6,6 +6,7 @@ import { Instanced } from './CityView'
 import { live } from './Traffic'
 import { personAt } from './People'
 import { tramAt } from './Trams'
+import { trainAt } from './Trains'
 import { draftKeys, lineDraft, useLineDraft } from './lineDraft'
 import { lineColor } from './transit'
 import { geometries, materials } from './materials'
@@ -1959,7 +1960,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         // Mirar: clic sobre un auto (o un tranvía) = manejarlo
         if (!onDrive || !cars) return
         const tr = tramAt(e.ray, e.distance ?? Infinity)
-        const c = tr ? { tram: tr } : carAt(e)
+        const tn = tr ? null : trainAt(e.ray, e.distance ?? Infinity)
+        const c = tr ? { tram: tr } : tn ? { train: tn } : carAt(e)
         // Espera un instante: si es un doble clic, lo resuelve onDoubleClick
         if (c) {
           clearTimeout(driveTimer.current)
@@ -1970,7 +1972,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         clearTimeout(driveTimer.current)
         // Mirar: doble clic sobre un auto = subirse; si no hay auto, vuela hasta ese punto
         const tr = navigating && onDrive ? tramAt(e.ray, e.distance ?? Infinity) : null
-        const c = tr ? { tram: tr } : navigating && onDrive && cars ? carAt(e) : null
+        const tn = !tr && navigating && onDrive ? trainAt(e.ray, e.distance ?? Infinity) : null
+        const c = tr ? { tram: tr } : tn ? { train: tn } : navigating && onDrive && cars ? carAt(e) : null
         if (c) onDrive(c)
         else if (navigating && onFly && e.point) onFly({ x: e.point.x, y: e.point.y, z: e.point.z })
         if (tool === 'medir') setMeas([])

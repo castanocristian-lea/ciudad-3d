@@ -61,7 +61,7 @@ import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
 import { TramDrive, TramHud, Trams } from './city/Trams'
-import { Trains } from './city/Trains'
+import { TrainDrive, TrainHud, Trains } from './city/Trains'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -368,7 +368,7 @@ export default function App() {
         <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
         <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} />
-        {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
+        {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving?.train ? <TrainDrive train={driving.train} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -458,7 +458,7 @@ export default function App() {
       >
         🚗
       </button>
-      {driving && (driving.tram ? <TramHud onExit={stopDrive} /> : <DriveHud onExit={stopDrive} />)}
+      {driving && (driving.tram ? <TramHud onExit={stopDrive} /> : driving.train ? <TrainHud onExit={stopDrive} /> : <DriveHud onExit={stopDrive} />)}
       {driving && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
       {doc && (
         <SearchBox

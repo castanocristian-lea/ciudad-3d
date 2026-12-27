@@ -1,7 +1,8 @@
-import { useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { advance, buildTramNet, headOf } from './Trams'
+import { advance, announce, buildTramNet, headOf } from './Trams'
+import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
 import { lineColor, lineSignTexture, logoTexture } from './transit'
@@ -15,6 +16,8 @@ const NSEC = 5
 const LEN = NSEC * SEC + (NSEC - 1) * GAP
 const VMAX = { rapido: 36, regional: 28, local: 22 }
 const ACC = 0.7
+// Tren que maneja o en el que viaja el usuario (como tramLive)
+export const trainLive = { trains: [], net: null, driven: null, ridden: null, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
 const DEC = 0.9
 
 function pushTrail(tr, p) {
@@ -145,11 +148,18 @@ export function Trains({ trainNet, lines, stations = [] }) {
           const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
           if (dd < 26 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
         }
-        if (best) t.stops.push({ d: best.d, central: s.central })
+        if (best) t.stops.push({ d: best.d, central: s.central, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
       }
     }
     return { trains, rnd }
   }, [net, stations])
+  useEffect(() => {
+    trainLive.trains = sim.trains
+    trainLive.net = net
+    return () => {
+      trainLive.trains = []
+    }
+  }, [sim, net])
 
   const refs = useRef({})
   const decals = useRef([])
@@ -168,6 +178,12 @@ export function Trains({ trainNet, lines, stations = [] }) {
     const { trains, rnd } = sim
     for (const tr of trains) {
       if (!tr.secs) tr.secs = sections(tr)
+      // El que maneja el usuario lo mueve TrainDrive: acá solo se le actualiza el rastro
+      if (tr === trainLive.driven) {
+        pushTrail(tr, headOf(tr, net))
+        tr.secs = sections(tr)
+        continue
+      }
       if (tr.pause > 0) {
         tr.pause -= k
         tr.v = 0
@@ -327,3 +343,307 @@ const signMat = (num) => {
   return signMats.get(num)
 }
 const logoMat = new THREE.MeshStandardMaterial({ map: logoTexture(), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })
+
+// Clic sobre un tren (Mirar): el más cercano al rayo
+export function trainAt(ray, maxT = Infinity) {
+  const o = ray.origin
+  const dv = ray.direction
+  let best = null
+  for (const tr of trainLive.trains) {
+    for (const s of tr.secs || []) {
+      const vx = s.x - o.x
+      const vy = s.y + 2.2 - o.y
+      const vz = s.z - o.z
+      const t = vx * dv.x + vy * dv.y + vz * dv.z
+      if (t < 0 || t > maxT + 14) continue
+      // A lo largo del coche: el punto más cercano del segmento de 20 m
+      const fx = Math.sin(s.ry)
+      const fz = Math.cos(s.ry)
+      const px = o.x + dv.x * t - s.x
+      const pz = o.z + dv.z * t - s.z
+      const along = Math.max(-SEC / 2, Math.min(SEC / 2, px * fx + pz * fz))
+      const d = Math.hypot(px - fx * along, o.y + dv.y * t - s.y - 2.2, pz - fz * along)
+      if (d < Math.max(3.5, t * 0.012) && (!best || t < best.t)) best = { t, tr }
+    }
+  }
+  return best?.tr || null
+}
+
+// Estaciones adelante en la vía actual: la que está acá (parado en ella) y la próxima
+function trainStops(tr, net) {
+  const t = net.T[tr.ti]
+  if (!t || (tr.li !== undefined && tr.li !== null)) return { here: null, next: null }
+  let here = null
+  let next = null
+  for (const st of t.stops || []) {
+    const ahead = (st.d - tr.d) * tr.dir
+    if (Math.abs(ahead) < LEN / 2 && Math.abs(tr.v) < 0.3) here = st
+    else if (ahead > 0 && (!next || ahead < next.ahead)) next = { ...st, ahead }
+  }
+  return { here, next }
+}
+
+// Manejar un tren (o ir sentado): ↑/↓ acelera y frena, Shift emergencia, ←/→ elige el próximo desvío, R cambia de
+// cabina (parado), Espacio bocina, C cámara, P pasajero/maquinista, Esc baja
+export function TrainDrive({ train, onExit }) {
+  const { camera, controls } = useThree()
+  const keys = useRef(new Set())
+  const view = useRef('adentro')
+  const cam = useRef(null)
+  const ann = useRef({ next: null, here: null, endSaid: false, exitAt: 0 })
+  const yaw = useRef(0)
+  const sound = useMemo(() => makeTramSound(), [train])
+  useEffect(() => () => sound.stop(), [sound])
+
+  useEffect(() => {
+    if (!train || !controls) return
+    trainLive.driven = train
+    trainLive.ctl = { pref: 0, v: train.v, stop: '', mode: trainLive.ctl.mode || 'manejar', ann: '', annT: 0, nextName: '', next: null }
+    train.pause = 0
+    train.endAt = false
+    const saved = { fov: camera.fov, near: camera.near, far: camera.far }
+    controls.enabled = false
+    camera.fov = 70
+    camera.near = 0.2
+    camera.far = 9000
+    camera.updateProjectionMatrix()
+    return () => {
+      trainLive.driven = null
+      trainLive.ridden = null
+      window.speechSynthesis?.cancel()
+      live.player = null
+      camera.fov = saved.fov
+      camera.near = saved.near
+      camera.far = saved.far
+      camera.updateProjectionMatrix()
+      const s = train.secs?.[0]
+      if (s) {
+        controls.target.set(s.x, s.y + 2, s.z)
+        camera.position.set(s.x - Math.sin(s.ry) * 60, s.y + 35, s.z - Math.cos(s.ry) * 60)
+      }
+      controls.enabled = true
+      controls.update()
+    }
+  }, [train, controls, camera])
+
+  const reverse = () => {
+    const net = trainLive.net
+    if (!net) return
+    train.v = 0
+    train.li = null
+    train.dir = -train.dir
+    const T2 = net.T[train.ti]
+    train.d = Math.max(0, Math.min(T2.total, train.d + train.dir * LEN))
+    resetTrail(train, net)
+    train.secs = sections(train)
+    train.endAt = false
+    train.lastStop = -1
+    trainLive.ctl.stop = ''
+  }
+
+  useEffect(() => {
+    const down = (e) => {
+      if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return
+      if (e.key === 'Escape' || e.code === 'KeyB') return onExit()
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault()
+        trainHorn()
+      }
+      if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'afuera' : 'adentro'
+      if (e.code === 'KeyP') trainLive.ctl.mode = trainLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
+      const rider = trainLive.ctl.mode === 'pasajero'
+      if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) trainLive.ctl.pref = trainLive.ctl.pref === 1 ? 0 : 1
+      if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) trainLive.ctl.pref = trainLive.ctl.pref === -1 ? 0 : -1
+      if (!rider && e.code === 'KeyR' && Math.abs(train.v) < 0.3) reverse()
+      keys.current.add(e.code)
+    }
+    const up = (e) => keys.current.delete(e.code)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+    }
+  }, [train, onExit]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useFrame((state, dt) => {
+    const net = trainLive.net
+    if (!train || !net) return
+    const k = Math.min(dt, 0.05)
+    const K = keys.current
+    const C = trainLive.ctl
+    const rider = C.mode === 'pasajero'
+    if (rider && trainLive.driven === train) {
+      trainLive.driven = null
+      trainLive.ridden = train
+      live.player = null
+    } else if (!rider && trainLive.ridden === train) {
+      trainLive.ridden = null
+      trainLive.driven = train
+      train.pause = 0
+    }
+    if (rider) {
+      if (K.has('ArrowLeft') || K.has('KeyA')) yaw.current = Math.min(1.9, yaw.current + 1.4 * k)
+      if (K.has('ArrowRight') || K.has('KeyD')) yaw.current = Math.max(-1.9, yaw.current - 1.4 * k)
+    }
+    // Anuncios
+    {
+      const A = ann.current
+      const { next, here } = trainStops(train, net)
+      C.nextName = next?.name || ''
+      C.next = next ? Math.round(next.ahead) : null
+      const say = (t) => {
+        C.ann = t
+        C.annT = performance.now()
+        announce(t)
+      }
+      if (train.endAt && !A.endSaid) {
+        A.endSaid = true
+        say('Fin del recorrido. Por favor, todos los pasajeros deben descender. Gracias por viajar con Transportes Nacionales Govinda.')
+        if (rider) A.exitAt = performance.now() + 11000
+      } else if (!train.endAt && A.endSaid && Math.abs(train.v) > 1) A.endSaid = false
+      if (here && here.name !== A.here) {
+        A.here = here.name
+        A.next = here.name
+        say(`Estación ${here.name}.`)
+      } else if (!here && next && next.name !== A.next && Math.abs(train.v) > 2 && !train.endAt) {
+        A.next = next.name
+        A.here = null
+        say(`Próxima estación: ${next.name}.`)
+      }
+      if (rider && A.exitAt && performance.now() > A.exitAt) {
+        A.exitAt = 0
+        return onExit()
+      }
+    }
+    if (!rider) {
+      const gas = K.has('ArrowUp') || K.has('KeyW')
+      const brake = K.has('ArrowDown') || K.has('KeyS')
+      const emer = K.has('ShiftLeft') || K.has('ShiftRight')
+      const top = VMAX[net.lines[train.line]?.type || 'rapido'] || 36
+      if (emer) train.v = Math.max(0, train.v - 3.5 * k)
+      else if (brake) train.v = Math.max(0, train.v - 1.3 * k)
+      else if (gas) train.v = Math.min(top, train.v + ACC * 1.2 * k)
+      else train.v = Math.max(0, train.v - 0.05 * k)
+      if (train.v > 0) {
+        const r = advance(train, net, train.v * k, C.pref, Math.random)
+        if (r === 'end') {
+          train.v = 0
+          train.endAt = true
+          C.stop = 'Fin de la vía: R para cambiar de cabina y volver'
+        } else if (C.stop && train.v > 0.5) C.stop = ''
+        if (train.ti !== train.lastTi) {
+          train.lastTi = train.ti
+          C.pref = 0
+        }
+      }
+      const h = headOf(train, net)
+      live.player = { x: h.x, y: h.y, z: h.z }
+      sound.set(train.v * 0.6, gas, document.hidden ? 0 : 1)
+    } else sound.set(train.v * 0.6, train.v > 0.3, document.hidden ? 0 : 0.6)
+    C.v = train.v
+    // Cámara: maquinista (adelante), pasajero (2.º coche, ventana) o afuera
+    const s0 = (rider ? train.secs?.[1] : train.secs?.[0]) || null
+    if (!s0) return
+    const fx = Math.sin(s0.ry)
+    const fz = Math.cos(s0.ry)
+    let px, py, pz, lx, ly, lz
+    if (view.current === 'adentro' && !rider) {
+      px = s0.x + fx * (SEC / 2 + 1.6)
+      py = s0.y + 3.4
+      pz = s0.z + fz * (SEC / 2 + 1.6)
+      lx = px + fx * 30
+      ly = py - 1.4
+      lz = pz + fz * 30
+    } else if (view.current === 'adentro') {
+      // Sentado junto a la ventana (afuera del vidrio para que no tape): mira adelante o al costado
+      const a = s0.ry + yaw.current
+      px = s0.x + fz * 1.7
+      py = s0.y + 3.1
+      pz = s0.z - fx * 1.7
+      lx = px + Math.sin(a) * 20
+      ly = py - 0.4
+      lz = pz + Math.cos(a) * 20
+    } else {
+      px = s0.x - fx * 45
+      py = s0.y + 16
+      pz = s0.z - fz * 45
+      lx = s0.x + fx * 15
+      ly = s0.y + 2
+      lz = s0.z + fz * 15
+    }
+    if (!cam.current) cam.current = new THREE.Vector3(px, py, pz)
+    cam.current.lerp(new THREE.Vector3(px, py, pz), view.current === 'adentro' ? 1 : Math.min(1, k * 4))
+    camera.position.copy(cam.current)
+    camera.lookAt(lx, ly, lz)
+  })
+  return null
+}
+
+export function TrainHud({ onExit }) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setTick((x) => x + 1), 120)
+    return () => clearInterval(id)
+  }, [])
+  const c = trainLive.ctl
+  const kmh = Math.round((c.v || 0) * 3.6)
+  const pref = c.pref === 1 ? '⬅ izquierda' : c.pref === -1 ? 'derecha ➡' : '⬆ derecho'
+  const rider = c.mode === 'pasajero'
+  const showAnn = c.ann && performance.now() - c.annT < 9000
+  const my = trainLive.ridden || trainLive.driven
+  const L = trainLive.net?.lines?.[my?.line]
+  const TYPE = { rapido: 'Rápido', regional: 'Regional', local: 'Local' }
+  const modes = (
+    <div className="flex overflow-hidden rounded-full bg-white/10 text-xs">
+      <button onClick={() => (c.mode = 'manejar')} className={`px-3 py-1 ${!rider ? 'bg-sky-500' : 'hover:bg-white/15'}`} title="Manejar el tren (P)">🕹 Manejar</button>
+      <button onClick={() => (c.mode = 'pasajero')} className={`px-3 py-1 ${rider ? 'bg-sky-500' : 'hover:bg-white/15'}`} title="Ir sentado de pasajero (P)">🪑 Sentarme</button>
+    </div>
+  )
+  return (
+    <>
+      <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 text-center">
+        {showAnn && <div className="mb-1 rounded-xl bg-[#111]/85 px-5 py-2 font-mono text-lg font-semibold tracking-wide text-amber-300 shadow-xl">🔊 {c.ann}</div>}
+        {L && (
+          <div className="mr-1 inline-block rounded-full px-3 py-1 text-xs font-bold text-white" style={{ background: L.color || lineColor(L.num) }}>
+            Tren {L.num}
+            {L.type ? ` · ${TYPE[L.type] || L.type}` : ''}
+            {L.name ? ` · ${L.name}` : ''}
+          </div>
+        )}
+        {c.nextName && <div className="inline-block rounded-full bg-black/60 px-3 py-1 text-xs text-white/85">Próxima estación: <b>{c.nextName}</b></div>}
+      </div>
+      <div className="pointer-events-auto absolute bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-black/65 px-4 py-2 text-white shadow-xl backdrop-blur">
+        <span className="text-2xl">{rider ? '🪑' : '🚆'}</span>
+        <div className="text-center">
+          <div className="text-2xl font-semibold tabular-nums">{kmh}</div>
+          <div className="text-[10px] uppercase tracking-wide text-white/60">km/h</div>
+        </div>
+        <div className="text-xs leading-5 text-white/80">
+          {rider ? (
+            <>
+              <div>Vas sentado de pasajero</div>
+              <div className="text-white/55">← → mirar por la ventana · C cámara · P manejar · Esc bajarse</div>
+            </>
+          ) : (
+            <>
+              <div>Próximo desvío: <b>{pref}</b> (←/→)</div>
+              <div className="text-white/55">↑ acelera · ↓ frena · Shift emergencia · Espacio bocina · R cambia de cabina · C cámara</div>
+              {c.next !== null && c.next !== undefined && c.next < 600 && <div className="text-sky-300">🚉 {c.next < 30 ? 'Estación: ¡acá!' : `Estación en ${c.next} m`}</div>}
+              {c.stop && <div className="text-amber-300">{c.stop}</div>}
+            </>
+          )}
+        </div>
+        {!rider && (
+          <button onClick={() => trainHorn()} title="Bocina (Espacio)" className="rounded-full bg-white/15 px-2.5 py-1 text-lg hover:bg-white/25">
+            📯
+          </button>
+        )}
+        {modes}
+        <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">
+          Bajarse
+        </button>
+      </div>
+    </>
+  )
+}
