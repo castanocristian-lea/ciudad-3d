@@ -817,7 +817,8 @@ function assignKindLines(doc, kind, extend = null, onlyBare = false) {
   }
   const used = new Set(Object.values(lines).filter((l) => kindOf(l) === kind).flatMap((l) => l.keys))
   const free = E.filter((e) => !used.has(e.key))
-  if (!free.length) return changed ? { ...doc, lines } : doc
+  // Líneas armadas (plan o a mano): las vías nuevas no forman líneas solas, las hace el usuario
+  if (!free.length || doc.linesManual?.[kind]) return changed ? { ...doc, lines } : doc
   const N = doc.nodes
   const at = {}
   for (const e of free) {
@@ -1003,6 +1004,139 @@ export function tracksPath(doc, kind, a, b) {
   return keys
 }
 // Guardar una línea (nueva si no trae id): { kind, keys, name, type: rapido/regional/local, color }
+// Plan de líneas (27/12): hasta `max` recorridos largos que cubren la red sin repetirse. Grafo de vías de esa clase
+// (sin estaciones ni cocheras); candidatos = puntas, cruces y entradas de estación (≤ 60, repartidos); Dijkstra por
+// estados (esquina, de dónde vino) sin media vuelta (giro > 110° prohibido) y giro cerrado (> 50°) +80 m. Se elige
+// de a una la ruta que más vía nueva suma (vía nueva − 0,3·vía ya cubierta), ≥ minLen. forced = [a, b] primero.
+export function planLines(doc, kind, max, { minLen = 500, forced = null, names = [], types = [] } = {}) {
+  const N = doc.nodes
+  const E = [...deriveEdges(doc).values()].filter((e) => trackOn(kind, e) && !e.station && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
+  if (!E.length) return doc
+  const len = {}
+  const adj = {}
+  const dirAt = (e, n) => {
+    const o = n === e.a ? e.b : e.a
+    const C = doc.curves?.[e.key]
+    const T = C || N[o]
+    const l = Math.hypot(T.x - N[n].x, T.z - N[n].z) || 1
+    return { x: (T.x - N[n].x) / l, z: (T.z - N[n].z) / l }
+  }
+  for (const e of E) {
+    const pts = sampleEdge(doc, e.a, e.b)
+    let L = 0
+    for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+    len[e.key] = L
+    for (const n of [e.a, e.b]) (adj[n] ||= []).push({ to: n === e.a ? e.b : e.a, key: e.key, out: dirAt(e, n), inn: dirAt(e, n === e.a ? e.b : e.a) })
+  }
+  // Candidatos
+  let J = Object.keys(adj).filter((n) => adj[n].length !== 2)
+  if (forced) for (const n of forced) if (adj[n] && !J.includes(n)) J.push(n)
+  if (J.length > 60) {
+    const cx = J.reduce((a, n) => a + N[n].x, 0) / J.length
+    const cz = J.reduce((a, n) => a + N[n].z, 0) / J.length
+    const pick = [J.reduce((b, n) => (Math.hypot(N[n].x - cx, N[n].z - cz) > Math.hypot(N[b].x - cx, N[b].z - cz) ? n : b))]
+    const dmin = Object.fromEntries(J.map((n) => [n, Infinity]))
+    while (pick.length < 60) {
+      const last = N[pick[pick.length - 1]]
+      let best = null
+      for (const n of J) {
+        dmin[n] = Math.min(dmin[n], Math.hypot(N[n].x - last.x, N[n].z - last.z))
+        if (!best || dmin[n] > dmin[best]) best = n
+      }
+      if (!best || dmin[best] < 1) break
+      pick.push(best)
+    }
+    for (const n of forced || []) if (adj[n] && !pick.includes(n)) pick.push(n)
+    J = pick
+  }
+  const Jset = new Set(J)
+  // Caminos de cada candidato a todos
+  const paths = []
+  for (const s of J) {
+    const dist = new Map()
+    const prev = new Map()
+    const best = new Map()
+    const k0 = s + '<'
+    dist.set(k0, 0)
+    const open = [[0, s, null, null]]
+    while (open.length) {
+      let bi = 0
+      for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i
+      const [dd, n, inDir, key] = open[bi]
+      open[bi] = open[open.length - 1]
+      open.pop()
+      const sk = n + '<' + (key || '')
+      if (dd > (dist.get(sk) ?? Infinity)) continue
+      if (Jset.has(n) && n !== s && (!best.has(n) || dd < best.get(n).d)) best.set(n, { d: dd, sk })
+      for (const a of adj[n] || []) {
+        if (a.key === key) continue
+        let c = len[a.key]
+        if (inDir) {
+          const dot = -(inDir.x * a.out.x + inDir.z * a.out.z)
+          if (dot < -0.34) continue
+          if (dot < 0.64) c += 80
+        }
+        const nk = a.to + '<' + a.key
+        if (dd + c < (dist.get(nk) ?? Infinity)) {
+          dist.set(nk, dd + c)
+          prev.set(nk, sk)
+          open.push([dd + c, a.to, a.inn, a.key])
+        }
+      }
+    }
+    for (const [t, b] of best) {
+      if (t < s && Jset.has(t)) continue
+      const keys = []
+      let k = b.sk
+      while (k && k !== k0) {
+        keys.push(k.split('<')[1])
+        k = prev.get(k)
+      }
+      keys.reverse()
+      let L = 0
+      for (const q of keys) L += len[q]
+      paths.push({ s, t, keys, L })
+    }
+  }
+  const covered = new Set()
+  const chosen = []
+  if (forced) {
+    const f = paths.filter((p) => (p.s === forced[0] && p.t === forced[1]) || (p.s === forced[1] && p.t === forced[0])).sort((a, b) => a.L - b.L)[0]
+    if (f) {
+      chosen.push(f)
+      for (const q of f.keys) covered.add(q)
+    }
+  }
+  while (chosen.length < max) {
+    let best = null
+    for (const p of paths) {
+      if (p.L < minLen) continue
+      let nw = 0
+      let old = 0
+      for (const q of p.keys) covered.has(q) ? (old += len[q]) : (nw += len[q])
+      const sc = nw - 0.3 * old
+      if (!best || sc > best.sc) best = { p, sc, nw }
+    }
+    if (!best || best.nw < 150) break
+    chosen.push(best.p)
+    for (const q of best.p.keys) covered.add(q)
+  }
+  const lines = {}
+  for (const [id, l] of Object.entries(doc.lines || {})) if (kindOf(l) !== kind) lines[id] = l
+  chosen.forEach((p, i) => {
+    const id = LINE_KINDS[kind].prefix + (i + 1)
+    lines[id] = { num: i + 1, kind, keys: p.keys, auto: false, ...(names[i] ? { name: names[i] } : {}), ...(types[i] ? { type: types[i] } : {}) }
+  })
+  return { ...doc, lines, linesManual: { ...(doc.linesManual || {}), [kind]: true } }
+}
+// Entradas de una estación central (nodos de p.net con vía que no es de la estación)
+function stationEntry(doc, pid) {
+  const p = doc.places?.[pid]
+  if (!p?.net) return null
+  const E = [...deriveEdges(doc).values()]
+  return p.net.find((n) => E.some((e) => (e.a === n || e.b === n) && !e.station && (e.rail === 'tren' || e.lane === 'tren'))) || null
+}
+
 export function saveLine(doc, line) {
   const lines = { ...(doc.lines || {}) }
   const kind = line.kind || 'tranvia'
@@ -1881,7 +2015,28 @@ export function upgradeDoc(d) {
     else if (doc.waterKind) delete doc.waterKind
   }
   const up = assignTramLines(connectStations(fitTrainStops(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))))))), null, true)
-  return up.smart ? smartTraffic(up) : up
+  let fin = up
+  // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
+  // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
+  if (!fin.fix?.lines27) {
+    const st = Object.entries(fin.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') === 'central')
+    const aero = Object.values(fin.places || {}).find((p) => p.type === 'aeropuerto')
+    let forced = null
+    let names = []
+    if (aero && st.length >= 2) {
+      const byA = [...st].sort((a, b) => Math.hypot(a[1].x - aero.x, a[1].z - aero.z) - Math.hypot(b[1].x - aero.x, b[1].z - aero.z))
+      const a = stationEntry(fin, byA[0][0])
+      const b = stationEntry(fin, byA[byA.length - 1][0])
+      if (a && b) {
+        forced = [a, b]
+        names = ['Aeropuerto – ' + (byA[byA.length - 1][1].name || 'Ciudad'), '']
+      }
+    }
+    fin = planLines(fin, 'tren', 2, { minLen: 300, forced, names, types: ['rapido', 'regional'] })
+    fin = planLines(fin, 'tranvia', 10, { minLen: 600 })
+    fin = { ...fin, fix: { ...(fin.fix || {}), lines27: true } }
+  }
+  return fin.smart ? smartTraffic(fin) : fin
 }
 
 // ---------- Rotondas ----------

@@ -5935,8 +5935,12 @@ function fireStation(rnd, p, L, id) {
   const y = p.y
   const big = p.variant === 'central'
   const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
-  const bd = d * 0.7
-  const bz = d / 2 - bd / 2
+  // Todo dentro del terreno: edificio atrás y playón con las autobombas adelante (antes el playón y las autobombas
+  // quedaban en la calle)
+  const ap = Math.min(10, d * 0.36)
+  const bd = d - ap
+  const bz = -d / 2 + bd / 2
+  const fz = bz + bd / 2
   B(0, bz, w, bd, y, h, '#b23a2e', L.shops)
   B(0, bz, w + 0.3, bd + 0.3, y + h, 0.5, '#e8e4dc')
   B(0, bz, w + 0.2, bd + 0.2, y + 4.6, 0.35, '#e8e4dc')
@@ -5945,12 +5949,12 @@ function fireStation(rnd, p, L, id) {
   const gw = Math.min(4.2, (w - 2) / n - 0.8)
   for (let k = 0; k < n; k++) {
     const lx = -w / 2 + (w / n) * (k + 0.5)
-    B(lx, d / 2 + 0.03, gw + 0.4, 0.1, y, 4.3, '#e8e4dc')
-    B(lx, d / 2 + 0.06, gw, 0.1, y, 3.9, k % 2 ? '#d9d4ca' : '#cfc9be')
-    for (let r = 0.6; r < 3.9; r += 0.55) B(lx, d / 2 + 0.12, gw, 0.03, y + r, 0.05, '#a8a296')
-    // Autobomba saliendo del portón
-    if (rnd() < 0.75) {
-      const tz = d / 2 + 4.2
+    B(lx, fz + 0.03, gw + 0.4, 0.1, y, 4.3, '#e8e4dc')
+    B(lx, fz + 0.06, gw, 0.1, y, 3.9, k % 2 ? '#d9d4ca' : '#cfc9be')
+    for (let r = 0.6; r < 3.9; r += 0.55) B(lx, fz + 0.12, gw, 0.03, y + r, 0.05, '#a8a296')
+    // Autobomba saliendo del portón (sobre el playón, sin pasar la línea del terreno)
+    if (rnd() < 0.75 && ap >= 8) {
+      const tz = fz + Math.min(4.2, ap - 4.6)
       B(lx, tz, 2.5, 7.5, y + 0.4, 2.6, '#d32f2f')
       B(lx, tz + 2.9, 2.5, 1.8, y + 0.4, 3.1, '#d32f2f')
       B(lx, tz + 3.75, 2.3, 0.08, y + 2.2, 1, '#263238')
@@ -5960,8 +5964,8 @@ function fireStation(rnd, p, L, id) {
       for (const s of [-1, 1]) for (const z of [-2.2, 2.4]) B(lx + s * 1.25, tz + z, 0.3, 1, y, 0.9, '#212121')
     }
   }
-  B(0, d / 2 + 4.2, w, 9, y, 0.05, '#55585e')
-  sign(L, T, p, d / 2 + 0.15, y + h - 1.4, Math.min(w * 0.7, 16), 1.2, 'BOMBEROS', '#b23a2e')
+  B(0, fz + ap / 2, w, ap, y, 0.05, '#55585e')
+  sign(L, T, p, fz + 0.15, y + h - 1.4, Math.min(w * 0.7, 16), 1.2, 'BOMBEROS', '#b23a2e')
   // Torre de práctica y sirena
   const tx = w / 2 - 2.2
   B(tx, -d / 2 + 2.2, 4, 4, y, h + (big ? 12 : 8), '#c9433a', L.shops)
@@ -6047,8 +6051,8 @@ function health(rnd, p, L, id) {
     B(0, bz, w + 0.3, bd + 0.3, y + h, 0.6, '#cfcac0')
     B(0, d / 2 + 0.2, w + 0.2, 0.3, y + 3.6, 0.9, look.band)
     // Entrada principal
-    B(-w / 6, d / 2 + 2.5, Math.min(14, w * 0.35), 5, y + 4, 0.35, '#e0e0e0')
-    for (const sx of [-1, 1]) B(-w / 6 + sx * Math.min(6.5, w * 0.16), d / 2 + 4.7, 0.3, 0.3, y, 4, '#9e9e9e')
+    B(-w / 6, d / 2 + 1.5, Math.min(14, w * 0.35), 3, y + 4, 0.35, '#e0e0e0')
+    for (const sx of [-1, 1]) B(-w / 6 + sx * Math.min(6.5, w * 0.16), d / 2 + 2.7, 0.3, 0.3, y, 4, '#9e9e9e')
     B(-w / 6, d / 2 + 0.05, 5, 0.15, y, 3.2, '#5d7d91')
     glow(-w / 6, d / 2 + 2.5, 3.8)
     sign(L, T, p, d / 2 + 0.2, y + h - 2.2, Math.min(w * 0.55, 30), Math.min(2.4, 0.9 + w / 40), look.text, look.band)
@@ -7763,22 +7767,39 @@ function airport(rnd, p, L, id) {
   B(0, termZ + td / 2 + 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
   B(0, termZ - td / 2 - 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
   L.signs.push({ ...P(0, termZ + td / 2 + 0.5), y: y + th - 3, ry: p.ry, w: Math.min(tw * 0.45, 70), h: big ? 5 : 3, text: (p.name || (big ? 'AEROPUERTO INTERNACIONAL' : 'AEROPUERTO')).toUpperCase(), bg: '#12284c', fg: '#ffffff' })
-  // Entradas a todo lo largo del frente: puertas de vidrio con marco, alerito y cartel amarillo con letra y número
-  // (A1, A2… B1…; sectores de hasta 5 puertas), con luz arriba. El cartel del nombre queda en el medio sin puerta.
+  // Entradas a todo lo largo del frente: fachada vidriada con parteluces, vestíbulos de vidrio salientes con marco
+  // del color del sector y cartel grande (A1, A2… B1…; sectores de hasta 5 puertas) y una columna alta con la letra
+  // al principio de cada sector. El cartel del nombre queda en el medio sin puerta.
   {
     const fz = termZ + td / 2
-    const step = big ? 22 : 14
+    const step = big ? 24 : 16
+    const SEC = ['#1565c0', '#2e7d32', '#ef6c00', '#6a1b9a', '#c62828', '#00838f']
+    for (let x = -tw / 2 + 3; x <= tw / 2 - 3; x += 3) B(x, fz + 0.45, 0.25, 0.3, 1, th - 3, '#3d4650')
+    B(0, fz + 0.5, tw - 4, 0.4, th - 2.2, 0.8, '#3d4650')
     const xs = []
-    for (let x = -tw / 2 + step / 2 + 3; x <= tw / 2 - step / 2 - 3; x += step) if (Math.abs(x) > Math.min(tw * 0.45, 70) / 2 + 3 || !big) xs.push(x)
+    const nameW = Math.min(tw * 0.45, 70)
+    for (let x = -tw / 2 + step / 2 + 4; x <= tw / 2 - step / 2 - 4; x += step) if (!big || Math.abs(x) > nameW / 2 + 6) xs.push(x)
     const per = Math.max(2, Math.min(5, Math.ceil(xs.length / 4)))
     xs.forEach((x, i) => {
-      const label = String.fromCharCode(65 + Math.floor(i / per)) + ((i % per) + 1)
-      B(x, fz + 0.4, 6.4, 0.5, 0.1, 4.2, '#2b2f33')
-      B(x, fz + 0.6, 5.6, 0.2, 0.15, 3.9, '#5f8fae')
-      B(x, fz + 0.75, 0.12, 0.1, 0.15, 3.9, '#2b2f33')
-      B(x, fz + 2.2, 7.5, 3.6, 4.4, 0.25, '#d8dde1')
-      L.signs.push({ ...P(x, fz + 0.9), y: y + 5.4, ry: p.ry, w: 3.2, h: 1.5, text: label, bg: '#f5c400', fg: '#111111' })
-      L.lamps.push({ ...P(x, fz + 3.4), y: y + 4.2 - 5.85, bare: true })
+      const sec = Math.floor(i / per)
+      const col = SEC[sec % SEC.length]
+      const label = String.fromCharCode(65 + sec) + ((i % per) + 1)
+      const vw = big ? 10 : 7
+      const vh = big ? 6.5 : 4.5
+      // Vestíbulo de vidrio saliente
+      B(x, fz + 2.2, vw, 4, 0.1, vh, '#6f9fbf')
+      B(x, fz + 2.2, vw + 0.4, 4.4, vh + 0.1, 0.6, col)
+      for (const sd of [-1, 1]) B(x + (sd * vw) / 2, fz + 2.2, 0.35, 4.2, 0.1, vh, '#2b2f33')
+      B(x, fz + 4.25, 3.6, 0.15, 0.1, 3, '#1f2a33')
+      B(x, fz + 4.3, 0.1, 0.1, 0.1, 3, '#9aa5ad')
+      L.signs.push({ ...P(x, fz + 4.5), y: y + vh + 0.8, ry: p.ry, w: big ? 4.6 : 3.4, h: big ? 2.2 : 1.6, text: label, bg: '#f5c400', fg: '#111111' })
+      L.lamps.push({ ...P(x, fz + 5), y: y + vh - 0.3 - 5.85, bare: true })
+      // Columna con la letra del sector (al principio de cada sector)
+      if (i % per === 0) {
+        const cx = x - step / 2
+        B(cx, fz + 3, 2.2, 2.2, 0.1, big ? 15 : 10, col)
+        L.signs.push({ ...P(cx, fz + 4.15), y: y + (big ? 11 : 7), ry: p.ry, w: 2.2, h: 2.6, text: String.fromCharCode(65 + sec), bg: col, fg: '#ffffff' })
+      }
     })
   }
   if (big) {
