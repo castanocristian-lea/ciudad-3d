@@ -769,6 +769,9 @@ export function buildLayout(doc) {
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0, !!e.station)
+      // Puente de vías con veredas para peatones: faroles en el borde de afuera de cada vereda
+      if (e.bridge && e.foot) addStreetLamps(L.lamps, pts, hw + 2.6 + 0.25, 6, 6)
+      if (e.bridge) bridgeFlood(L, pts, hw + (e.foot ? 2.6 : 0), doc.terrain)
       continue
     }
     // Calle del usuario entera dentro del predio de un aeropuerto: se dibuja como playa de estacionamiento (pasillo con
@@ -871,7 +874,9 @@ export function buildLayout(doc) {
         const os = (atNode[n] || []).filter((o) => o.key !== e.key)
         return os.length ? Math.max(...os.map((o) => o.hw || half)) + 3 : 4
       }
-      addStreetLamps(L.lamps, pts, hw + 0.25, sk(e.a), sk(e.b), ['avenida', 'bulevar', 'autopista', 'autovia'].includes(e.kind) && !e.pave)
+      // Con veredas (foot): en el borde de afuera de la vereda, no en la calzada
+      addStreetLamps(L.lamps, pts, hw + (e.foot ? 2.6 : 0) + 0.25, sk(e.a), sk(e.b), ['avenida', 'bulevar', 'autopista', 'autovia'].includes(e.kind) && !e.pave)
+      bridgeFlood(L, pts, hw + (e.foot ? 2.6 : 0), doc.terrain)
     }
   }
   // Esquinas elevadas o bajo nivel: piso propio y muro alrededor donde no llega ninguna calle (si no, en las curvas
@@ -1155,7 +1160,12 @@ export function buildLayout(doc) {
     }
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
-    else if (p.type === 'castillo') castle(rnd, p, L, id)
+    else if (p.type === 'castillo') {
+      const mark = { towers: L.towers.length, houses: L.houses.length, shops: L.shops.length, boxes: L.boxes.length }
+      castle(rnd, p, L, id)
+      // Palacio (praga / palacio): iluminación de monumento en todas sus fachadas
+      if (p.variant === 'praga' || p.variant === 'palacio') floodlight(L, ['towers', 'houses', 'shops', 'boxes'].flatMap((k) => L[k].slice(mark[k])))
+    }
     else if (p.type === 'aeropuerto') airport(rnd, p, L, id)
     else if (p.type === 'banco') bank(rnd, p, L, id)
     else if (p.type === 'teatro') theatre(rnd, p, L, id)
@@ -1739,6 +1749,11 @@ function coveredWalk(L, pts, half, era) {
       if (S.gold) L.boxes.push({ x: q.x + q.sp.rx * sd * (half + 0.3), y: q.y + H - 0.5, z: q.z + q.sp.rz * sd * (half + 0.3), w: S.pw + 0.1, d: S.pw + 0.1, h: 0.12, ry: q.sp.ry, color: '#c9a440', keep: true })
     }
     L.boxes.push({ x: q.x, y: q.y + H - 0.25, z: q.z, w: 2 * half + 0.8, d: S.pw, h: 0.22, ry: q.sp.ry, color: S.beam, keep: true })
+  }
+  // Luces colgadas bajo el techo (se prenden de noche con los faroles), una cada ~8 m por el medio
+  for (let s = 4; s <= total - 2; s += 8) {
+    const q = at(s)
+    if (q) L.lamps.push({ x: q.x, y: q.y + H - 0.55, z: q.z, bare: true })
   }
   const rib = S.ribs || S.slats
   if (rib)
@@ -4216,6 +4231,59 @@ const COSTA = {
   dosmil: { body: '#8a8a86', top: '#8b6a48', cap: '#bfc4c8', rail: 'vidrio', trees: null, bench: true, lamp: 18, pave: false, pontoon: true },
   actual: { body: '#a8a59d', top: '#c9c6bc', cap: '#d9d6cc', rail: 'vidrio', trees: 'abedul', bench: true, lamp: 15, pave: false, pontoon: true, steps: true },
 }
+// Farol de costanera según la época (pedido 28/12): medieval poste de madera con farol; austro candelabro de hierro
+// verde con 2 faroles y anillos dorados; paris candelabro de 3 faroles; ochenta/noventa columna moderna con brazo hacia
+// el paseo; 2000/2026 columna fina con LED. lx = x local del poste; ws = lado del agua (+x local)
+function costaLamp(L, T, lx, top, v, ws) {
+  const q = T.W(lx, 0)
+  const box = (x, w, d, y, h, c) => L.boxes.push({ ...T.box(x, 0, w, d, y, h, c), keep: true })
+  const cyl = (x, y, r, h, c) => L.cyls.push({ ...T.W(x, 0), y, r, h, color: c })
+  const bare = (x, cy) => {
+    const r = T.W(x, 0)
+    L.lamps.push({ x: r.x, y: cy - 5.85, z: r.z, bare: true })
+  }
+  if (v === 'medieval') {
+    box(lx, 0.26, 0.26, top, 3.4, '#4a3626')
+    box(lx + ws * 0.35, 0.7, 0.1, top + 3.1, 0.1, '#3a2a1c')
+    box(lx + ws * 0.6, 0.34, 0.34, top + 2.55, 0.45, '#2b2b2b')
+    bare(lx + ws * 0.6, top + 2.75)
+    return
+  }
+  if (v === 'austro' || v === 'paris') {
+    const IRON = '#1f2a24'
+    const GOLD = '#c9a33a'
+    box(lx, 0.9, 0.9, top, 0.6, '#6a6d6f')
+    cyl(lx, top + 0.6, 0.3, 0.5, IRON)
+    cyl(lx, top + 1.1, 0.34, 0.08, GOLD)
+    cyl(lx, top + 1.18, 0.13, 2.9, IRON)
+    cyl(lx, top + 2.4, 0.18, 0.1, GOLD)
+    const H = top + 4.1
+    cyl(lx, H, 0.24, 0.2, GOLD)
+    const arm = v === 'paris' ? 0.85 : 0.75
+    for (const sd of [-1, 1]) {
+      L.boxes.push({ ...T.box(lx, sd * arm / 2, 0.08, arm, H + 0.15, 0.08, IRON), keep: true })
+      const r = T.W(lx, sd * arm)
+      L.cyls.push({ ...r, y: H - 0.35, r: 0.2, h: 0.1, color: IRON })
+      cylCone(L, r.x, r.z, H + 0.15, 0.36, 0.4, IRON, 4)
+      L.cyls.push({ ...r, y: H + 0.55, r: 0.05, h: 0.18, color: GOLD })
+      L.lamps.push({ x: r.x, y: H - 0.05 - 5.85, z: r.z, bare: true })
+    }
+    if (v === 'paris') {
+      cyl(lx, H + 0.2, 0.08, 0.6, IRON)
+      const r = T.W(lx, 0)
+      cylCone(L, r.x, r.z, H + 1.15, 0.4, 0.45, IRON, 4)
+      cyl(lx, H + 1.6, 0.06, 0.22, GOLD)
+      bare(lx, H + 0.95)
+    }
+    return
+  }
+  // Modernas: el brazo apunta al paseo (hacia el agua = +x local · ws)
+  const a = T.W(lx, 0)
+  const b = T.W(lx + ws, 0)
+  const ry = Math.atan2(b.x - a.x, b.z - a.z)
+  L.lamps.push({ x: q.x, y: top, z: q.z, modern: true, ry, ...(v === 'dosmil' || v === 'actual' ? { led: true } : {}) })
+}
+
 function waterfront(p, L, terrain) {
   const v = COSTA[p.variant] ? p.variant : 'paris'
   const S = COSTA[v]
@@ -4294,8 +4362,14 @@ function waterfront(p, L, terrain) {
         }
       }
       // Faroles del lado de tierra
-      if (every(S.lamp)) L.lamps.push({ ...T.W(-ws * (W / 2 - 1.2), 0), y: top })
-      if (v === 'medieval' && every(S.lamp, 15)) L.lamps.push({ ...T.W(rx, 0), y: top })
+      if (every(S.lamp)) costaLamp(L, T, -ws * (W / 2 - 1.2), top, v, ws)
+      if (v === 'medieval' && every(S.lamp, 15)) costaLamp(L, T, rx, top, v, ws)
+      // 2000 y 2026: balizas bajas de LED junto a la baranda
+      if ((v === 'dosmil' || v === 'actual') && every(8, 4)) {
+        const b = T.W(ws * (W / 2 - 0.9), 0)
+        L.boxes.push({ ...T.box(ws * (W / 2 - 0.9), 0, 0.22, 0.22, top, 0.85, '#3d4246'), keep: true })
+        L.lamps.push({ x: b.x, y: top + 0.8 - 5.85, z: b.z, bare: true })
+      }
       // Árboles y bancos del lado de tierra (mirando al agua)
       if (S.trees && W >= 9 && every(14, 7)) L.trees.push({ ...T.W(-ws * (W / 2 - 2.6), 0), y: top, s: S.trees === 'palmera' ? 0.9 : 0.8, kind: S.trees })
       if (S.bench && every(22, 11)) {
@@ -4492,6 +4566,12 @@ function cityWall(p, L, id, terrain, gates = []) {
       const g = Math.min(ground(cx, cz), ground(A.x + (B.x - A.x) * (k / n), A.z + (B.z - A.z) * (k / n)), ground(A.x + (B.x - A.x) * ((k + 1) / n), A.z + (B.z - A.z) * ((k + 1) / n)))
       const top = Math.max(ground(cx, cz), g)
       wallPiece(L, T, v, g - 1.2, top, sl)
+      // Iluminación de monumento (de noche): reflectores al pie bañando las dos caras, uno cada ~12 m alternando lado
+      if (v === 'medieval' && (postN + k) % 2 === 0) {
+        const sd = k % 4 < 2 ? 1 : -1
+        const f = T.W(sd * 1.48, 0)
+        L.uplights.push({ ...f, y: top, ry: ry + (sd > 0 ? Math.PI / 2 : -Math.PI / 2), w: sl * 2.2, h: 8.6, fx: T.W(sd * 2.4, 0) })
+      }
       L.hits.push({ id, ...T.W(0, 0), y: g, w: Math.max(1, (WALL_W[v] || 1) + 0.4), d: sl, h: 6, ry })
       // Torres / pilares cada tanto a lo largo de toda la muralla
       while (TOWER && nextPost <= run + sl * (k + 1)) {
@@ -4720,6 +4800,66 @@ function wallPost(L, v, q, g) {
 }
 
 // ---------- Castillos y palacios ----------
+// Baño de luz de monumento (de noche): reflectores al pie de cada fachada exterior de las piezas grandes (≥ 6 m de alto
+// y 4 m de ancho), planos aditivos cada ≤ 14 m. Las caras que quedan adentro de otra pieza no se ven.
+// Puente iluminado como monumento: reflectores bañando los dos costados del tablero y lo de abajo (arcos, pilas) desde
+// el agua hasta el tablero, cada ~16 m donde pasa sobre agua y queda ≥ 2 m arriba
+function bridgeFlood(L, pts, off, terrain) {
+  let acc = 8
+  for (let i = 1; i < pts.length; i++) {
+    const A = pts[i - 1]
+    const B = pts[i]
+    const l = Math.hypot(B.x - A.x, B.z - A.z)
+    if (l < 0.01) continue
+    const ux = (B.x - A.x) / l
+    const uz = (B.z - A.z) / l
+    let d = acc
+    while (d < l) {
+      const t = d / l
+      const x = A.x + (B.x - A.x) * t
+      const z = A.z + (B.z - A.z) * t
+      const y = A.y + (B.y - A.y) * t
+      if (y - WATER_Y > 2 && heightAt(terrain, x, z) < WATER_Y) {
+        for (const sd of [-1, 1]) {
+          const nx = uz * sd
+          const nz = -ux * sd
+          const px = x + nx * (off + 0.3)
+          const pz = z + nz * (off + 0.3)
+          L.uplights.push({ x: px, y: WATER_Y, z: pz, ry: Math.atan2(nx, nz), w: 15, h: y - WATER_Y + 0.4, fx: { x: px + nx * 1.5, z: pz + nz * 1.5 } })
+        }
+      }
+      d += 16
+    }
+    acc = d - l
+  }
+}
+
+function floodlight(L, boxes, max = 500) {
+  let n = 0
+  const big = boxes.filter((b) => b.h >= 6 && b.w >= 4 && b.d >= 4).sort((a, b) => b.w * b.d * b.h - a.w * a.d * a.h)
+  for (const b of big) {
+    const ry = b.ry || 0
+    const c = Math.cos(ry)
+    const sn = Math.sin(ry)
+    // ejes locales: +x = (c, −sn), +z = (sn, c)
+    for (const [ax, az, half, len, face] of [[1, 0, b.w / 2, b.d, Math.PI / 2], [-1, 0, b.w / 2, b.d, -Math.PI / 2], [0, 1, b.d / 2, b.w, 0], [0, -1, b.d / 2, b.w, Math.PI]]) {
+      const nx = ax * c + az * sn
+      const nz = -ax * sn + az * c
+      // dirección a lo largo de la cara
+      const segs = Math.max(1, Math.round(len / 14))
+      const ux = ax ? sn : c
+      const uz = ax ? c : -sn
+      for (let k = 0; k < segs; k++) {
+        if (n++ >= max) return
+        const o = (k + 0.5) / segs - 0.5
+        const x = b.x + nx * (half + 0.12) + ux * o * len
+        const z = b.z + nz * (half + 0.12) + uz * o * len
+        L.uplights.push({ x, y: b.y, z, ry: ry + face, w: (len / segs) * 0.98, h: Math.min(b.h, 32) * 0.95, fx: { x: x + nx * 1.2, z: z + nz * 1.2 } })
+      }
+    }
+  }
+}
+
 function castle(rnd, p, L, id) {
   const T = placeFrame(p)
   const y0 = p.y
