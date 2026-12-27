@@ -170,13 +170,43 @@ function pickTarget(doc, e, ground) {
   if (found?.placeId || (found?.blockId && doc.blocks[found.blockId].loose)) return found
   // Huella debajo del punto tocado (y del suelo bajo el rayo)
   const pts = [e.point, ground].filter(Boolean)
+  if (!pts.length) return found || e.object?.userData
+  // Margen que crece con la distancia de la cámara: de lejos lo chico (señal, farol, árbol) igual se agarra
+  const o = e.ray?.origin
+  const far = o ? Math.hypot(pts[0].x - o.x, pts[0].y - o.y, pts[0].z - o.z) : 50
+  const tol = Math.max(1.5, far * 0.015)
   let best = null
   for (const [id, q] of Object.entries(doc.places || {})) {
-    if (q.pts) continue
+    if (q.pts) {
+      // Líneas (muralla, sendero, baranda, costanera): cerca del trazo
+      if (q.type === 'barrio' || q.pts.length < 2) continue
+      const half = (q.type === 'muralla' ? 3 : 2) + tol
+      for (const p of pts)
+        for (let i = 1; i < q.pts.length; i++) {
+          const A = q.pts[i - 1]
+          const B = q.pts[i]
+          const dx = B.x - A.x
+          const dz = B.z - A.z
+          const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+          const dd = Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z)
+          if (dd < half) {
+            const a = 60 + dd * 10
+            if (!best || a < best.a) best = { a, u: { placeId: id } }
+          }
+        }
+      continue
+    }
     const sz = q.w ? { w: q.w, d: q.d } : placeSize(q.type, q.variant)
     if (!sz?.w || sz.w * sz.d > 40000) continue
     if (Math.abs(q.x - pts[0].x) > 150 || Math.abs(q.z - pts[0].z) > 150) continue
-    if (pts.some((p) => inRect(q, p.x, p.z, sz.w, sz.d)) && (!best || sz.w * sz.d < best.a)) best = { a: sz.w * sz.d, u: { placeId: id } }
+    // Lo chico (< 6 m) se agranda hasta el margen: así una señal o un árbol no hay que tocarlo justo
+    const W = Math.max(sz.w, 2 * tol)
+    const D = Math.max(sz.d, 2 * tol)
+    if (pts.some((p) => inRect(q, p.x, p.z, W + 1, D + 1))) {
+      const dc = Math.min(...pts.map((p) => Math.hypot(p.x - q.x, p.z - q.z)))
+      const a = sz.w * sz.d + dc
+      if (!best || a < best.a) best = { a, u: { placeId: id } }
+    }
   }
   for (const [id, b] of Object.entries(doc.blocks || {})) {
     if (!b.loose) continue
