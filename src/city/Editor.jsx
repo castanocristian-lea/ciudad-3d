@@ -372,14 +372,26 @@ function LinePreview({ doc }) {
       return pts
     }
     const l = D.show && doc.lines?.[D.show]
-    if (l) out.push({ pts: toPts(l.keys), color: l.color || lineColor(l.num), w: 7 })
+    if (l) out.push({ pts: toPts(l.keys), color: l.color || lineColor(l.num), w: 8, label: l.name || 'Línea ' + l.num })
     if (D.editing && D.stops.length > 1) out.push({ pts: toPts(draftKeys(doc, D.kind, D.stops).keys), color: '#ffe14d', w: 9 })
     return out.filter((p) => p.pts.length > 1)
   }, [doc, D])
   return (
     <group>
       {paths.map((p, i) => (
-        <Line key={i + ':' + p.pts.length + ':' + p.color} points={p.pts} color={p.color} lineWidth={p.w} depthTest={false} renderOrder={9} transparent opacity={0.9} />
+        <group key={i + ':' + p.pts.length + ':' + p.color}>
+          {/* Borde blanco debajo: el recorrido se ve sobre cualquier fondo */}
+          <Line points={p.pts} color="#ffffff" lineWidth={p.w + 5} depthTest={false} renderOrder={8} transparent opacity={0.85} />
+          <Line points={p.pts} color={p.color} lineWidth={p.w} depthTest={false} renderOrder={9} transparent opacity={0.95} />
+          {p.label &&
+            [p.pts[0], p.pts[p.pts.length - 1]].map((q, j) => (
+              <Html key={j} position={[q[0], q[1] + 8, q[2]]} center style={{ pointerEvents: 'none' }}>
+                <div className="whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold text-white shadow" style={{ background: p.color }}>
+                  {p.label} · {j ? 'fin' : 'inicio'}
+                </div>
+              </Html>
+            ))}
+        </group>
       ))}
       {D.editing &&
         D.stops.map((n, i) => {

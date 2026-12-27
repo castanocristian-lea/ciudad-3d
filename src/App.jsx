@@ -45,7 +45,8 @@ import Environment from './city/Environment'
 import Editor from './city/Editor'
 import { CityView, MountainTrees, Terrain, Water } from './city/CityView'
 import { buildLayout } from './city/layout'
-import { clearSmart, emptyDoc, setName, smartTraffic, streetLines, tidyNetwork, upgradeDoc } from './city/model'
+import { clearSmart, emptyDoc, sampleEdge, setName, smartTraffic, streetLines, tidyNetwork, upgradeDoc } from './city/model'
+import { useLineDraft } from './city/lineDraft'
 import { fromSeed } from './city/fromSeed'
 import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
@@ -121,6 +122,19 @@ export default function App() {
   const [hoverId, setHoverId] = useState(null)
   const [found, setFound] = useState([])
   const [fly, setFly] = useState(null)
+  // Clic en una línea (panel Líneas): la cámara vuela a mostrar el recorrido entero
+  const lineShow = useLineDraft().show
+  useEffect(() => {
+    const l = lineShow && doc?.lines?.[lineShow]
+    if (!l || driving || walking) return
+    const pts = []
+    for (const k of l.keys) {
+      const [a, b] = k.split('|')
+      for (const q of sampleEdge(doc, a, b) || []) pts.push({ x: q.x, y: q.y || 0, z: q.z })
+    }
+    if (pts.length) setFly({ points: pts })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineShow])
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
   // Persona elegida: el usuario es esa persona (camina, maneja y al bajarse sigue con ella)
