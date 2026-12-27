@@ -1522,17 +1522,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setChain(null)
         setLineEnd(null)
       }
-    } else if (tool === 'barrio' && false) {
-      const p = groundPoint(e)
-      if (!p) return
-      const pts = zoneRef.current
-      const now = performance.now()
-      const dbl = now - zoneT.current < 380
-      zoneT.current = now
-      if (pts.length >= 3 && (dbl || Math.hypot(p.x - pts[0].x, p.z - pts[0].z) < 14)) return finishZone()
-      if (dbl) return
-      zoneRef.current = [...pts, { x: +p.x.toFixed(1), y: p.y, z: +p.z.toFixed(1) }]
-      setZone(zoneRef.current)
+    } else if (tool === 'barrio') {
+      // Barrio: arrastrá un rectángulo (clic solo = 300 m); los huecos entre barrios se reparten solos
+      const p = rayTerrain(docRef.current.terrain, e.ray) || groundPoint(e)
+      if (p) drag.current = { type: 'barrioRect', start: p }
     } else if (placeDef?.line) {
       // Baranda: clic donde empieza y clic donde termina (Shift sigue desde ahí)
       const p = lineSnap(groundPoint(e))
@@ -1662,10 +1655,6 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       checkpoint()
       drag.current = { type: 'erase' }
       applyErase(e)
-    } else if (tool === 'barrio') {
-      // Barrio: arrastrá un rectángulo (clic solo = 300 m); los huecos entre barrios se reparten solos
-      const p = rayTerrain(docRef.current.terrain, e.ray)
-      if (p) drag.current = { type: 'barrioRect', start: p }
     } else if (tool === 'altura') {
       // Altura: arrastrá un rectángulo (sobre lo que sea) para levantarlo o hundirlo; clic en una manzana = solo esa
       const p = u.blockId ? { x: e.point.x, z: e.point.z } : rayTerrain(docRef.current.terrain, e.ray)

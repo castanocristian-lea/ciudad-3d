@@ -6204,11 +6204,24 @@ function pointOn(pts, s) {
 function station(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
-  const y = p.y
+  // Parada en el medio de la calle: a la altura de la calle donde está (si la vía es elevada, arriba; antes quedaba
+  // en el suelo debajo del viaducto)
+  let y = p.y
+  if (p.variant === 'centro') {
+    const r = roadNear(L, p.x, p.z)
+    if (r && r.dist < 8) y = r.yAt(p.x, p.z) - 0.05
+  }
   const big = (p.variant || 'central') === 'central'
   const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
-  // Luz colgada (se prende de noche como los faroles): centro de la luz a hy metros del piso
-  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  // Luz colgada (se prende de noche como los faroles): centro de la luz a hy metros del piso; con top = altura del
+  // techo lleva un caño y una pantalla que la cuelgan (si no, flotaba en el aire)
+  const glow = (lx, lz, hy, top) => {
+    L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+    if (top > hy + 0.4) {
+      B(lx, lz, 0.06, 0.06, y + hy + 0.3, top - hy - 0.3, '#2b2f33')
+      L.cyls.push({ ...T.W(lx, lz), y: y + hy + 0.15, r: 0.45, h: 0.2, color: '#3a3f44' })
+    }
+  }
 
   if (p.type === 'tren' && big) {
     const fd = Math.min(18, d * 0.4)
@@ -6223,7 +6236,7 @@ function station(rnd, p, L, id) {
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
       B(lx, bz, 3, back, y, 0.9, '#bdbdbd')
       if (!p.net) for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
-      for (let lz = -back / 2 + 4; lz < back / 2 - 2; lz += 10) glow(lx, bz + lz, 5)
+      for (let lz = -back / 2 + 4; lz < back / 2 - 2; lz += 10) glow(lx, bz + lz, 5, 8)
     }
     for (const lx of [-w / 4, w / 4]) glow(lx, d / 2 + 1.2, 5.5)
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
@@ -6281,7 +6294,7 @@ function station(rnd, p, L, id) {
     if (w - hw > 8) B(hw / 2 + (w - hw) / 4, d / 2 - 6, (w - hw) / 2 - 1, 10, y, 6, '#d7ccc8', L.houses)
     sign(L, T, p, hz + hd / 2 + 0.35, y + h - 1.6, Math.min(hw * 0.8, 12), 1.4, 'TRANVÍAS', '#c62828')
     // Luces de la nave (sobre cada vía) y del portón
-    for (const o of [-3.2, 3.2]) for (let lz = -hd / 2 + 4; lz < hd / 2 - 1; lz += 8) glow(o, hz + lz, h - 0.8)
+    for (const o of [-3.2, 3.2]) for (let lz = -hd / 2 + 4; lz < hd / 2 - 1; lz += 8) glow(o, hz + lz, h - 2.4, h)
     for (const o of [-hw / 2 + 0.8, hw / 2 - 0.8]) glow(o, hz + hd / 2 + 0.6, 4.6)
   } else if (p.variant === 'centro') {
     // Isla en el medio de la calle: andén elevado con bordes amarillos y refugio central
