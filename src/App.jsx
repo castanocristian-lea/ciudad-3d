@@ -90,8 +90,8 @@ import { NetButton, NetOverlay } from './city/NetFilter'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
-import { TramDrive, TramHud, Trams } from './city/Trams'
-import { TrainDrive, TrainHud, Trains } from './city/Trains'
+import { TramDrive, TramHud, Trams, tramLive } from './city/Trams'
+import { TrainDrive, TrainHud, Trains, trainLive } from './city/Trains'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -185,10 +185,28 @@ export default function App() {
     setRoute({ ...R, to: r.title, dest: { x: r.x, z: r.z, title: r.title } })
     if (!driving && !walking) setFly({ points: [from, r] })
   }
+  const drivingRef = useRef(null)
+  drivingRef.current = driving
+  // Caminando con una persona: subirse de pasajero al tranvía/tren detenido al lado
+  const boardVehicle = useCallback((c) => {
+    if (c.tram) tramLive.ctl.mode = 'pasajero'
+    if (c.train) trainLive.ctl.mode = 'pasajero'
+    setWalking(false)
+    setDriving({ ...c, boarded: true })
+  }, [])
   const stopDrive = useCallback(() => {
     // Con una persona elegida, al bajarse del auto sigue caminando con ella al lado del auto
     const pl = live.player
+    const dv = drivingRef.current
     setDriving(null)
+    // Bajando de un tranvía/tren: al costado del vehículo, donde paró
+    const veh = dv?.tram || dv?.train
+    if (avatarRef.current && veh?.secs?.length) {
+      const sc = veh.secs[Math.floor(veh.secs.length / 2)]
+      setWalkStart({ x: sc.x + Math.cos(sc.ry) * 4, y: sc.y, z: sc.z - Math.sin(sc.ry) * 4, ry: sc.ry, n: Date.now() })
+      setWalking(true)
+      return
+    }
     if (avatarRef.current && pl) {
       setWalkStart({ x: pl.x, z: pl.z, n: Date.now() })
       setWalking(true)
@@ -411,7 +429,7 @@ export default function App() {
         <CameraFly target={fly} />
         <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
-        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} />
+        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} onBoard={avatar ? boardVehicle : null} />
         {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving?.train ? <TrainDrive train={driving.train} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (

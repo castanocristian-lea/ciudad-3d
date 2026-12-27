@@ -6,6 +6,8 @@ import { heightAt } from './model'
 import { placeFrame } from './layout'
 import { mulberry32 } from './random'
 import { live } from './Traffic'
+import { tramLive } from './Trams'
+import { trainLive } from './Trains'
 
 // ---------- Gente caminando ----------
 // Red para caminar: veredas (a los dos lados de cada calle), puentes (peatonales por el medio), senderos y plazas.
@@ -169,8 +171,32 @@ export function walkFree(net, x, z, fromY) {
   return y
 }
 
+// Para saltar y subirse a cosas: piso más alto en (x,z) que no pase de y + paso (red de caminar, pisos, terreno o el
+// techo de una caja/edificio); null si ahí hay algo que choca a la altura del cuerpo (de y + 0,45 a y + 1,6)
+export function standOn(net, x, z, y, step = 0.5) {
+  if (!net) return null
+  let best = walkAt(net, x, z, y + step)
+  for (const f of net.floors || []) if (inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
+  if (best == null) {
+    const g = net.gy(x, z)
+    if (g > WATER_Y + 0.15) best = g + 0.02
+  }
+  const c = net.block?.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16))
+  if (c)
+    for (const b of c) {
+      if (!inRect(b, x, z, 0.25)) continue
+      const top = b.y + b.h
+      if (top <= y + step) {
+        if (inRect(b, x, z, 0) && (best == null || top > best)) best = top
+        continue
+      }
+      if (b.y < y + 1.6 && top > y + 0.45) return null
+    }
+  return best
+}
+
 // Dónde puede pisar una persona en (x,z): devuelve la altura del piso o null
-export function walkAt(net, x, z) {
+export function walkAt(net, x, z, limit = Infinity) {
   if (!net) return null
   let best = null
   for (const s of net.bands) {
@@ -181,8 +207,9 @@ export function walkAt(net, x, z) {
     const d = Math.hypot(x - (s.a.x + dx * t), z - (s.a.z + dz * t))
     if (d > s.half + s.sw - 0.3) continue
     const y = s.a.y + (s.b.y - s.a.y) * t + (!s.path && !s.bridge && d > s.half ? SIDEWALK_H : 0)
-    // Si hay varias (puente sobre una calle), la más alta cercana: se queda en el puente
-    if (!best || y > best.y) best = { y }
+    // Si hay varias (puente sobre una calle), la más alta cercana: se queda en el puente (con limit: la más alta que
+    // no pase de ahí = por debajo del puente sigue abajo)
+    if (y <= limit && (!best || y > best.y)) best = { y }
   }
   for (const a of net.areas) {
     const dx = x - a.x
@@ -191,7 +218,7 @@ export function walkAt(net, x, z) {
     const s = Math.sin(a.ry)
     if (Math.abs(dx * c - dz * s) < a.w / 2 - 0.3 && Math.abs(dx * s + dz * c) < a.d / 2 - 0.3) {
       const y = a.y ?? net.gy(x, z) + 0.05
-      if (!best || y > best.y) best = { y }
+      if (y <= limit && (!best || y > best.y)) best = { y }
     }
   }
   return best ? best.y : null
@@ -207,7 +234,7 @@ export function personAt(ray, maxT = Infinity) {
   const dv = ray.direction
   let best = null
   for (const p of crowd.people) {
-    if (p === crowd.hidden) continue
+    if (p === crowd.hidden || p.ride) continue
     const vx = p.x - o.x
     const vy = p.y + 1 - o.y
     const vz = p.z - o.z
@@ -255,6 +282,68 @@ function project(line, x, z) {
   return best
 }
 
+// Tranvías y trenes detenidos en una parada (pausa > 1 s, quietos): la gente de la vereda/andén cercana sube (queda
+// escondida adentro) y los que viajan bajan en otra parada, al costado del vehículo, y siguen caminando
+const stoppedVehicles = () => {
+  const out = []
+  for (const [list, cap] of [[tramLive.trams || [], 40], [trainLive.trains || [], 120]])
+    for (const v of list) if (v.secs?.length && (v.pause || 0) > 1 && Math.abs(v.v || 0) < 0.05 && v !== tramLive.driven && v !== trainLive.driven) out.push({ v, cap })
+  return out
+}
+function boardStep(sim) {
+  const { people, lines, rnd } = sim
+  const alive = new Set([...(tramLive.trams || []), ...(trainLive.trains || [])])
+  const stopped = stoppedVehicles()
+  const riders = new Map()
+  for (const p of people)
+    if (p.ride) {
+      // El vehículo ya no existe (se rehízo la red): vuelve a la vereda donde subió
+      if (!alive.has(p.ride)) {
+        p.ride = null
+        continue
+      }
+      riders.set(p.ride, (riders.get(p.ride) || 0) + 1)
+    }
+  for (const { v, cap } of stopped) {
+    const mid = v.secs[Math.floor(v.secs.length / 2)]
+    const here = Math.round(mid.x / 30) + ',' + Math.round(mid.z / 30)
+    // Bajan
+    for (const p of people) {
+      if (p.ride !== v || p.rideFrom === here || rnd() > 0.3) continue
+      const sc = v.secs[Math.floor(rnd() * v.secs.length)]
+      let best = null
+      for (const sd of [-1, 1]) {
+        const x = sc.x + Math.cos(sc.ry) * 4 * sd
+        const z = sc.z - Math.sin(sc.ry) * 4 * sd
+        lines.forEach((l, li) => {
+          const b = l.box
+          if (b && (x < b[0] - 12 || x > b[2] + 12 || z < b[1] - 12 || z > b[3] + 12)) return
+          const q = project(l, x, z)
+          if (q.d < 12 && (!best || q.d < best.d)) best = { li, s: q.s, d: q.d }
+        })
+      }
+      p.ride = null
+      if (best) {
+        p.mode = 'line'
+        p.li = best.li
+        p.s = best.s
+        p.dir = rnd() < 0.5 ? 1 : -1
+      }
+    }
+    // Suben
+    let n = riders.get(v) || 0
+    for (const p of people) {
+      if (n >= cap || p.ride || p.mode !== 'line' || p === crowd.hidden) continue
+      if (!v.secs.some((sc) => Math.hypot(sc.x - p.x, sc.z - p.z) < 11 && Math.abs((sc.y ?? p.y) - p.y) < 4)) continue
+      if (rnd() > 0.35) continue
+      p.ride = v
+      p.rideFrom = here
+      n++
+    }
+    riders.set(v, n)
+  }
+}
+
 export function People({ net, enabled, onSelect, look }) {
   const body = useRef()
   const head = useRef()
@@ -280,7 +369,10 @@ export function People({ net, enabled, onSelect, look }) {
           seg.push(d)
           len += d
         }
-        return { ...l, seg, len }
+        // Recuadro (para buscar rápido la vereda más cercana al bajar de un tranvía/tren)
+        const box = [Infinity, Infinity, -Infinity, -Infinity]
+        for (const q of l.pts) (box[0] = Math.min(box[0], q.x)), (box[1] = Math.min(box[1], q.z)), (box[2] = Math.max(box[2], q.x)), (box[3] = Math.max(box[3], q.z))
+        return { ...l, seg, len, box }
       })
       .filter((l) => l.len > 2)
     const people = []
@@ -394,6 +486,11 @@ export function People({ net, enabled, onSelect, look }) {
   useFrame((state, dt) => {
     if (!sim || !body.current) return
     const k = Math.min(dt, 0.05)
+    sim.tick = (sim.tick || 0) + k
+    if (sim.tick > 0.4) {
+      sim.tick = 0
+      boardStep(sim)
+    }
     const t = state.clock.elapsedTime
     const { lines, people, rnd } = sim
     const bm = body.current
@@ -401,7 +498,7 @@ export function People({ net, enabled, onSelect, look }) {
     const lm = legs.current
     for (let i = 0; i < people.length; i++) {
       const p = people[i]
-      if (crowd.hidden === p) {
+      if (crowd.hidden === p || p.ride) {
         dummy.position.set(0, -500, 0)
         dummy.scale.set(0.001, 0.001, 0.001)
         dummy.updateMatrix()

@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { SIDEWALK_H } from './city/constants'
 import { NAV } from './Navigation'
-import { crowd, walkAt, walkFree } from './city/People'
+import { Html } from '@react-three/drei'
+import { crowd, standOn, walkAt } from './city/People'
+import { tramLive } from './city/Trams'
+import { trainLive } from './city/Trains'
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -29,7 +32,24 @@ function nearestOnRoads(segs, x, z) {
 }
 
 // Con persona elegida (avatar): cámara en tercera persona detrás de ella, camina por veredas, plazas, puentes y senderos.
-export function StreetView({ active, roads, onExit, net, avatar, start }) {
+// Tranvía o tren detenido a ≤ 8 m de (x,z): para subirse de pasajero
+function vehicleNear(x, y, z) {
+  let best = null
+  for (const [list, kind] of [[tramLive.trams || [], 'tram'], [trainLive.trains || [], 'train']])
+    for (const v of list) {
+      if (!v.secs?.length || Math.abs(v.v || 0) > 0.3) continue
+      for (const sc of v.secs) {
+        const d = Math.hypot(sc.x - x, sc.z - z)
+        if (d < 8 && Math.abs((sc.y ?? y) - y) < 3.5 && (!best || d < best.d)) best = { d, v, kind, x: sc.x, y: sc.y ?? y, z: sc.z }
+      }
+    }
+  return best
+}
+
+export function StreetView({ active, roads, onExit, net, avatar, start, onBoard }) {
+  const [hint, setHint] = useState(null)
+  const hintRef = useRef(null)
+  const hintT = useRef(0)
   const { camera, gl, controls } = useThree()
   const keys = useRef(new Set())
   const look = useRef({ yaw: 0, pitch: 0 })
@@ -37,6 +57,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
   const segs = useRef([])
   const feet = useRef(null)
   const walkT = useRef(0)
+  // Salto: velocidad vertical y si está en el aire
+  const jump = useRef({ vy: 0, air: false })
   const netRef = useRef(net)
   netRef.current = net
   const avRef = useRef(avatar)
@@ -106,6 +128,16 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
     const kd = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
       if (e.key === 'Escape') return onExit()
+      // Enter = subirse al tranvía/tren detenido al lado (de pasajero)
+      if (e.key === 'Enter' && hintRef.current && onBoard) {
+        const h = hintRef.current
+        return onBoard(h.kind === 'tram' ? { tram: h.v } : { train: h.v })
+      }
+      // Espacio = saltar (solo desde el piso)
+      if (e.code === 'Space') {
+        e.preventDefault()
+        if (!e.repeat && !jump.current.air) (jump.current.vy = 5.2), (jump.current.air = true)
+      }
       keys.current.add(e.code)
     }
     const ku = (e) => keys.current.delete(e.code)
@@ -127,7 +159,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
       el.removeEventListener('wheel', wheel)
       keys.current.clear()
     }
-  }, [active, gl, onExit])
+  }, [active, gl, onExit, onBoard])
 
   useFrame((_, dt) => {
     if (!active) return
@@ -145,12 +177,19 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
     if (K.has('ArrowRight') || K.has('KeyE')) look.current.yaw -= 1.6 * k * Math.sqrt(NAV.speed)
     const f = feet.current
     if (!f) return
+    hintT.current += k
+    if (hintT.current > 0.25) {
+      hintT.current = 0
+      const h = vehicleNear(f.x, f.y, f.z)
+      if ((h?.v || null) !== (hintRef.current?.v || null)) setHint(h)
+      hintRef.current = h
+    }
     const run = K.has('ShiftLeft') || K.has('ShiftRight')
     const av = avRef.current
     const N = netRef.current
     // Dónde se puede pisar: la red de caminar (veredas, plazas, puentes, senderos); si no hay, calles y veredas
     const ground = (x, z) => {
-      if (N) return walkFree(N, x, z, f.y)
+      if (N) return standOn(N, x, z, f.y)
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
     }
@@ -165,8 +204,19 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
       else if (ground(f.x + mv.x, f.z) != null) f.x += mv.x
       else if (ground(f.x, f.z + mv.z) != null) f.z += mv.z
     }
+    // Vertical: en el aire cae con gravedad y aterriza en lo más alto que tenga debajo (vereda, banco, muro, techo…);
+    // en el piso sigue la altura (si de golpe queda > 0,6 m abajo, cae)
+    const J = jump.current
     const gy = ground(f.x, f.z)
-    if (gy != null) f.y += (gy - f.y) * Math.min(1, k * 10)
+    if (J.air) {
+      J.vy -= 9.8 * k
+      f.y += J.vy * k
+      if (gy != null && f.y <= gy && J.vy <= 0) (f.y = gy), (J.air = false), (J.vy = 0)
+      else if (gy == null && f.y < -50) J.air = false
+    } else if (gy != null) {
+      if (gy < f.y - 0.6) (J.air = true), (J.vy = 0)
+      else f.y += (gy - f.y) * Math.min(1, k * 10)
+    }
     if (av) {
       // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante
       crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, pace, look: av, show: true }
@@ -184,7 +234,14 @@ export function StreetView({ active, roads, onExit, net, avatar, start }) {
     camera.rotation.order = 'YXZ'
     camera.rotation.set(look.current.pitch, look.current.yaw, 0)
   })
-  return null
+  if (!active || !hint || !onBoard) return null
+  return (
+    <Html position={[hint.x, hint.y + 4.2, hint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
+      <div className="whitespace-nowrap rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white shadow-lg">
+        ⏎ Enter: subir al {hint.kind === 'tram' ? 'tranvía' : 'tren'}
+      </div>
+    </Html>
+  )
 }
 
 // Botón para entrar y salir del modo caminar
