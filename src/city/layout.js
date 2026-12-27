@@ -970,6 +970,7 @@ export function buildLayout(doc) {
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
   clearStationPlatforms(L, doc)
+  addForecourts(L, doc)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
@@ -1354,6 +1355,78 @@ function makeInRoad(L) {
 
 // Postes de la catenaria (y su brazo) que quedan en un cruce o sobre la calzada de otra calle: se sacan
 // (los autos pasaban por ahí). En el cruce = a menos del radio de la esquina + 1 m de una esquina con 3+ calles.
+// Acceso peatonal: todo edificio/lugar suelto que mira a una calle pero quedó separado de la vereda por pasto
+// (ej. la estación central frente a la avenida) lleva una explanada de baldosas desde su frente hasta la vereda,
+// y la gente la usa (walkLinks)
+const NO_FORECOURT = new Set(['arbol', 'barco', 'carruaje', 'puesto', 'mastil', 'senal', 'semaforo', 'luminaria', 'barrera', 'pasoBajo', 'rotonda', 'parque', 'bosque', 'agua', 'montana', 'aeropuerto', 'puerto', 'barrio', 'obelisco', 'estatua', 'fuente', 'torre', 'puerta', 'castillo', 'muralla', 'sendero', 'costanera', 'baranda'])
+function addForecourts(L, doc) {
+  for (const p of Object.values(doc.places || {})) {
+    if (p.pts || p.mid || p.x == null || NO_FORECOURT.has(p.type) || p.variant === 'centro' || p.variant === 'walk') continue
+    const def = PLACES[p.type]
+    if (!def || def.line || def.zone) continue
+    const { w, d } = sizeOf(p)
+    if (!w || !d) continue
+    const T = placeFrame(p)
+    const y = p.y || 0
+    // Edificio suelto (no metido en una manzana mirando a la calle): vereda de 2,5 m alrededor
+    if (p.sx == null && w * d > 150) {
+      const R = 2.5
+      for (const [lx, lz, bw, bd] of [
+        [0, d / 2 + R / 2, w + 2 * R, R],
+        [0, -d / 2 - R / 2, w + 2 * R, R],
+        [w / 2 + R / 2, 0, R, d],
+        [-w / 2 - R / 2, 0, R, d],
+      ])
+        L.boxes.push({ ...T.box(lx, lz, bw, bd, y - 0.45, 0.6, '#c9c3b8'), keep: true })
+    }
+    const F = T.W(0, d / 2)
+    const r = roadNear(L, F.x, F.z)
+    if (!r) continue
+    // Punto de la calle más cercano y si está realmente adelante del frente
+    let best = null
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const A = r.pts[i]
+      const B = r.pts[i + 1]
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((F.x - A.x) * dx + (F.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      const x = A.x + dx * t
+      const z = A.z + dz * t
+      const dd = Math.hypot(x - F.x, z - F.z)
+      if (!best || dd < best.dd) best = { x, z, dd }
+    }
+    const O = T.W(0, 0)
+    const N1 = T.W(0, 1)
+    const nx = N1.x - O.x
+    const nz = N1.z - O.z
+    if (((best.x - F.x) * nx + (best.z - F.z) * nz) / (best.dd || 1) < 0.6) continue
+    const gap = best.dd - r.half - SIDEWALK_W
+    if (gap < 0.2 || gap > 40) continue
+    const bw = Math.max(6, Math.min(w * 0.8, 40))
+    L.boxes.push({ ...T.box(0, d / 2 + gap / 2 + 0.1, bw, gap + 0.6, y - 0.45, 0.6, '#c9c3b8'), keep: true })
+    // Juntas de las baldosas y cordón a los costados
+    for (let k = 1; k * 3 < gap; k++) L.boxes.push({ ...T.box(0, d / 2 + k * 3, bw, 0.08, y + 0.15, 0.02, '#a9a296'), keep: true })
+    for (const sx of [-1, 1]) L.boxes.push({ ...T.box((sx * bw) / 2, d / 2 + gap / 2 + 0.1, 0.25, gap + 0.6, y - 0.3, 0.6, '#9a958c'), keep: true })
+    const D0 = T.W(0, d / 2 + 0.3)
+    const D1 = T.W(0, d / 2 + gap + 1.2)
+    ;(L.walkLinks ||= []).push([
+      { x: D0.x, y: y + 0.2, z: D0.z },
+      { x: D1.x, y: r.yAt(D1.x, D1.z) + 0.15, z: D1.z },
+    ])
+    // Sin árboles ni faroles arriba de la explanada
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    const on = (o) => {
+      const dx = o.x - p.x
+      const dz = o.z - p.z
+      const lx = dx * c - dz * sn
+      const lz = dx * sn + dz * c
+      return Math.abs(lx) < bw / 2 + 0.5 && lz > d / 2 - 0.2 && lz < d / 2 + gap + 0.5
+    }
+    L.trees = L.trees.filter((t) => t.keep || !on(t))
+  }
+}
+
 // Andenes de paradas en el medio de la calle (tranvía/colectivo variante centro): ningún farol de la calle, poste de
 // catenaria ni árbol queda parado arriba del andén (margen 1,5 m a lo largo y 1,6 m a lo ancho)
 function clearStationPlatforms(L, doc) {
