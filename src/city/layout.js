@@ -454,7 +454,7 @@ export function buildLayout(doc) {
     const P = sampleEdge(doc, e.a, e.b)
     const w = hwOf(e)
     for (let i = 0; i < P.length - 1; i++) {
-      const s = { ax: P[i].x, az: P[i].z, bx: P[i + 1].x, bz: P[i + 1].z, w, a: e.a, b: e.b }
+      const s = { ax: P[i].x, az: P[i].z, bx: P[i + 1].x, bz: P[i + 1].z, w, a: e.a, b: e.b, fast: !!(e.rail || e.lane === 'tren' || ROAD_W[e.kind]) }
       const x0 = Math.floor((Math.min(s.ax, s.bx) - w - 4) / GC)
       const x1 = Math.floor((Math.max(s.ax, s.bx) + w + 4) / GC)
       const z0 = Math.floor((Math.min(s.az, s.bz) - w - 4) / GC)
@@ -496,18 +496,35 @@ export function buildLayout(doc) {
     return false
   }
   // ¿Pasa una calle a nivel por (x, z)? (sin contar las que salen de las puntas de esta)
-  const underAt = (x, z, e, margin = 1.5) => {
+  const underAt = (x, z, e, margin = 1.5, seg = false) => {
     for (const s of gradeGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
       if (s.a === e.a || s.a === e.b || s.b === e.a || s.b === e.b) continue
       const dx = s.bx - s.ax
       const dz = s.bz - s.az
       const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)))
-      if (Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.w + margin) return true
+      if (Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.w + margin) return seg ? s : true
     }
-    return false
+    return seg ? null : false
+  }
+  // Pasarelas peatonales a nivel: por grupo de tramos unidos (todo el grupo a nivel o todo puente, sin escalones)
+  const pedGround = new Set()
+  {
+    const ped = [...deriveEdges(doc).values()].filter((e) => e.bridge && e.kind === 'peatonal' && !e.foot)
+    const par = {}
+    const f = (x) => (par[x] === undefined || par[x] === x ? (par[x] = x) : (par[x] = f(par[x])))
+    for (const e of ped) par[f(e.a)] = f(e.b)
+    const bad = new Set()
+    for (const e of ped) {
+      const lv = doc.nodes[e.a].lv || doc.nodes[e.b].lv
+      const dense = densify(sampleEdge(doc, e.a, e.b), 2)
+      const dryAll = dense.every((q) => heightAt(doc.terrain, q.x, q.z) > WATER_Y + 0.2)
+      if (lv || !dryAll || dense.some((q) => underAt(q.x, q.z, e, 0.5, true)?.fast)) bad.add(f(e.a))
+    }
+    for (const e of ped) if (!bad.has(f(e.a))) pedGround.add(e.key)
   }
   for (const e of deriveEdges(doc).values()) {
     CAT_KEY = e.key
+    let groundPed = null
     const lvA = doc.nodes[e.a].lv || 0
     const lvB = doc.nodes[e.b].lv || 0
     if (e.bridge === 'medieval' && !e.rail) e.pave ||= 'adoquin'
@@ -564,6 +581,13 @@ export function buildLayout(doc) {
         })
       }
       let dryLift = false
+      // Pasarela peatonal sobre tierra que solo cruza calles comunes/avenidas: va A NIVEL, con senda peatonal pintada
+      // en cada calle que cruza (sobre autopistas, autovías y vías de tren sigue siendo puente)
+      if (pedGround.has(e.key)) {
+        const dense = densify(pts, 2)
+        const gs = dense.map((q) => heightAt(doc.terrain, q.x, q.z))
+        groundPed = { dense: dense.map((q, i) => ({ ...q, y: gs[i] })), hits: dense.map((q) => underAt(q.x, q.z, e, 0.5, true)) }
+      }
       // Puente sobre tierra firme (pasarela peatonal o paso alto sobre calles/vías): sin agua abajo quedaba aplastado en
       // el pasto. Sube a 5,6 m sobre el suelo (gálibo de 4,5 m) con rampas de ≤ 14 % desde cada punta
       {
@@ -571,7 +595,7 @@ export function buildLayout(doc) {
         const gs = dense.map((q) => heightAt(doc.terrain, q.x, q.z))
         const dry = gs.filter((g) => g > WATER_Y + 0.2).length / gs.length
         const over = dense.some((q) => underAt(q.x, q.z, e))
-        if (dry > 0.8 && (over || e.kind === 'peatonal' || dry === 1)) {
+        if (!groundPed && dry > 0.8 && (over || e.kind === 'peatonal' || dry === 1)) {
           const S = [0]
           for (let i = 1; i < dense.length; i++) S.push(S[i - 1] + len(dense[i - 1], dense[i]))
           const tot = S[S.length - 1]
@@ -593,6 +617,33 @@ export function buildLayout(doc) {
       // Lo que arma el puente no lo borra una plaza o un local que lo toque (si no, el puente quedaba cortado en el aire)
       const before = LISTS.map((k) => L[k].length)
       // Con peatones: el tablero es más ancho y lleva una vereda de cada lado (la calzada o las vías quedan en el medio)
+      if (groundPed) {
+        // Camino de baldosas a nivel (fuera de las calles) + senda de cebra sobre cada calle que cruza
+        const D = groundPed.dense
+        pts = D
+        for (let i = 0; i < D.length - 1; i++) {
+          const A = D[i]
+          const B = D[i + 1]
+          const l = len(A, B)
+          if (l < 0.05) continue
+          const ry = Math.atan2(B.x - A.x, B.z - A.z)
+          const x = (A.x + B.x) / 2
+          const z = (A.z + B.z) / 2
+          const y = (A.y + B.y) / 2
+          const h = groundPed.hits[i] || groundPed.hits[i + 1]
+          if (h) {
+            // Cebra: franjas a lo largo del paso, repartidas a lo ancho
+            const cx = Math.cos(ry)
+            const cz = -Math.sin(ry)
+            for (let o = -hw + 0.4; o <= hw - 0.4; o += 1.1) L.boxes.push({ x: x + cx * o, y: y + 0.1, z: z + cz * o, w: 0.55, d: l + 0.05, h: 0.03, ry, color: '#f2f2ee', keep: true })
+            continue
+          }
+          L.boxes.push({ x, y: y - 0.45, z, w: 2 * hw, d: l + 0.08, h: 0.58, ry, color: '#c9c3b8', keep: true })
+          for (const sd of [-1, 1]) L.boxes.push({ x: x + Math.cos(ry) * hw * sd, y: y - 0.3, z: z - Math.sin(ry) * hw * sd, w: 0.25, d: l + 0.08, h: 0.6, ry, color: '#9a958c', keep: true })
+        }
+        // Semáforo peatonal / señal no: alcanza con la cebra; los autos frenan como en cualquier senda
+        ;(L.zebras ||= []).push(...groundPed.hits.map((h, i) => (h ? D[i] : null)).filter(Boolean))
+      } else
       pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge, dryLift ? 0 : 1)
       if (e.foot)
         for (const sp of spans(pts, 0, pathLen(pts)).out)
@@ -644,7 +695,7 @@ export function buildLayout(doc) {
     // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
     if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: sameRing, hidden: flatRing || !!e.hidden, a: e.a, b: e.b, off: e.off, station: e.station })
+    L.roads.push({ key: e.key, pts, bridge: (!!e.bridge && !groundPed) || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: sameRing, hidden: flatRing || !!e.hidden || !!groundPed, a: e.a, b: e.b, off: e.off, station: e.station })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
