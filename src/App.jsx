@@ -60,6 +60,7 @@ import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
 import { TramDrive, TramHud, Trams } from './city/Trams'
+import { Trains } from './city/Trains'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -316,6 +317,7 @@ export default function App() {
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)
+  const trainStations = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tren').map((q) => ({ x: q.x, z: q.z, name: q.name, central: (q.variant || 'central') === 'central' })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central').map((q) => ({ x: q.x, z: q.z, name: q.name })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {
@@ -394,6 +396,7 @@ export default function App() {
             {slowTerrain.terrain && <Water terrain={slowTerrain.terrain} kinds={slowTerrain.kinds} rev={slowTerrain.rev} />}
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
+            {layout && <Trains trainNet={layout.trainNet} lines={doc.lines} stations={trainStations} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
             {net && <NetOverlay layout={layout} places={doc.places} net={net} />}

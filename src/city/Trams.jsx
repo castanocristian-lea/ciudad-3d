@@ -24,7 +24,7 @@ const DEC = 1.6
 
 // Red de vías (layout.tramNet): cada vía con su carril de ida y vuelta (off), dónde terminan los rieles (cuts)
 // y, en cada punta, las curvas de la esquina hacia las otras vías (links, ya con el carril incluido)
-export function buildTramNet(tn, docLines) {
+export function buildTramNet(tn, docLines, kind = 'tranvia') {
   const T = []
   const idx = {}
   for (const [k, r] of (tn?.tracks || []).entries()) {
@@ -34,7 +34,7 @@ export function buildTramNet(tn, docLines) {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, next: [[], []] })
+    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, station: r.station, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {
@@ -51,11 +51,11 @@ export function buildTramNet(tn, docLines) {
   const byKey = {}
   T.forEach((t, i) => (byKey[t.key] = i))
   const lines = []
-  for (const l of Object.values(docLines || {}).filter((l) => (l.kind || 'tranvia') === 'tranvia').sort((a, b) => a.num - b.num)) {
+  for (const l of Object.values(docLines || {}).filter((l) => (l.kind || 'tranvia') === kind).sort((a, b) => a.num - b.num)) {
     const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
     if (!set.size) continue
     for (const i of set) (T[i].lines ||= []).push(lines.length)
-    lines.push({ num: l.num, set })
+    lines.push({ num: l.num, set, type: l.type || 'local', color: l.color, name: l.name })
   }
   return { T, links, lines }
 }
@@ -74,7 +74,7 @@ function along(pts, acc, d) {
 }
 
 // Dónde está la cabeza del tranvía (en una vía o en la curva de una esquina)
-function headOf(tr, net) {
+export function headOf(tr, net) {
   if (tr.li !== undefined && tr.li !== null) {
     const l = net.links[tr.li]
     return along(l.pts, l.acc, tr.s)
@@ -105,7 +105,7 @@ function at(t, d, dir) {
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
 // Avanza dist metros; en la punta toma una curva hacia otra vía (pref: 1 izquierda, −1 derecha, 0 derecho; null = al azar) o devuelve 'end'
-function advance(tr, net, dist, pref, rnd) {
+export function advance(tr, net, dist, pref, rnd) {
   let left = dist
   for (let guard = 0; guard < 8 && left > 0; guard++) {
     if (tr.li !== undefined && tr.li !== null) {
@@ -520,7 +520,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           o.translateZ(zz)
           o.scale.set(p[4], p[5], p[6])
           o.updateMatrix()
-          if (p[0] === 'red') m.setColorAt(c, tmpColor.set(lineColor(net.lines[tr.line]?.num)))
+          if (p[0] === 'red') m.setColorAt(c, tmpColor.set(net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num)))
           m.setMatrixAt(c++, o.matrix)
         })
       }

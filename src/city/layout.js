@@ -608,7 +608,7 @@ export function buildLayout(doc) {
     // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
     if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
-    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: roundNode.has(e.a) && roundNode.has(e.b), hidden: flatRing })
+    L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: roundNode.has(e.a) && roundNode.has(e.b), hidden: flatRing || !!e.hidden, a: e.a, b: e.b, off: e.off, station: e.station })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
     if (isTram(e)) {
@@ -625,6 +625,8 @@ export function buildLayout(doc) {
         const u = { x: (P.x - Q.x) / l, z: (P.z - Q.z) / l }
         for (const o of [-2.2, 2.2]) bufferStop(L, { x: P.x - u.x * 1.2 - u.z * o, y: P.y, z: P.z - u.z * 1.2 + u.x * o }, u, 'tren')
       }
+    // Vía de andén dentro de una estación central: la dibuja la estación (solo sirve para que el tren entre)
+    if (e.rail && e.hidden) continue
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]))
@@ -939,6 +941,7 @@ export function buildLayout(doc) {
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
   addDirectionSigns(L, doc)
+  L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
   for (const t of L.tramNet.tracks) {
     const m = t.pts[Math.floor(t.pts.length / 2)]
@@ -2132,6 +2135,69 @@ function makeDensity(L) {
 // sentido) un cartel con ↑ ← → y el barrio o lugar más cercano hacia cada lado y a cuántos km. Autopista: pórtico verde
 // sobre la calzada; avenida: cartel azul al costado. Destinos: barrios con nombre, aeropuertos, castillos/palacios,
 // estaciones centrales de tren y manzanas con nombre (hospital, universidad…).
+// Red de trenes (como tramNet): cada vía de tren (suelta o carril) con su separación entre las dos vías (off) y, en
+// cada esquina con 2+ vías, curvas de empalme hacia las que siguen (sin medias vueltas cerradas)
+function buildTrainNet(L) {
+  const tracks = []
+  for (const r of L.roads) {
+    if (!(r.rail === 'tren' || r.lane === 'tren') || !r.pts || r.pts.length < 2 || !r.a) continue
+    tracks.push({ key: r.key, a: r.a, b: r.b, pts: r.pts, off: r.off || (r.rail ? 2.2 : (r.half || 5) / 2), cuts: [0, 0], station: r.station })
+  }
+  const at = {}
+  tracks.forEach((t, i) => {
+    ;(at[t.a] ||= []).push({ i, end: 0 })
+    ;(at[t.b] ||= []).push({ i, end: 1 })
+  })
+  const lenOf = (t) => {
+    let l = 0
+    for (let k = 1; k < t.pts.length; k++) l += Math.hypot(t.pts[k].x - t.pts[k - 1].x, t.pts[k].z - t.pts[k - 1].z)
+    return l
+  }
+  tracks.forEach((t) => {
+    t.total = lenOf(t)
+    t.cuts = [t.a, t.b].map((n) => ((at[n] || []).length >= 2 ? Math.min(10, t.total * 0.3) : 0))
+  })
+  // Punto del carril del sentido dir a la distancia d (como Trams.at)
+  const pointAt = (t, d, dir) => {
+    const p = t.pts
+    let acc = 0
+    for (let k = 1; k < p.length; k++) {
+      const l = Math.hypot(p[k].x - p[k - 1].x, p[k].z - p[k - 1].z) || 1
+      if (acc + l >= d || k === p.length - 1) {
+        const u = Math.max(0, Math.min(1, (d - acc) / l))
+        const tx = (p[k].x - p[k - 1].x) / l
+        const tz = (p[k].z - p[k - 1].z) / l
+        return { x: p[k - 1].x + (p[k].x - p[k - 1].x) * u - tz * t.off * dir, y: (p[k - 1].y ?? 0) + ((p[k].y ?? 0) - (p[k - 1].y ?? 0)) * u, z: p[k - 1].z + (p[k].z - p[k - 1].z) * u + tx * t.off * dir, hx: tx * dir, hz: tz * dir }
+      }
+      acc += l
+    }
+  }
+  const links = []
+  for (const list of Object.values(at)) {
+    if (list.length < 2) continue
+    for (const pIn of list)
+      for (const q of list) {
+        if (q === pIn) continue
+        const A = tracks[pIn.i]
+        const Bt = tracks[q.i]
+        const din = pIn.end === 1 ? 1 : -1
+        const P0 = pointAt(A, pIn.end === 1 ? A.total - A.cuts[1] : A.cuts[0], din)
+        const dout = q.end === 0 ? 1 : -1
+        const P2 = pointAt(Bt, q.end === 0 ? Bt.cuts[0] : Bt.total - Bt.cuts[1], dout)
+        if (!P0 || !P2 || P0.hx * P2.hx + P0.hz * P2.hz < -0.5) continue
+        const c = Math.max(A.cuts[pIn.end], Bt.cuts[q.end])
+        const C = { x: (P0.x + P0.hx * c + P2.x - P2.hx * c) / 2, z: (P0.z + P0.hz * c + P2.z - P2.hz * c) / 2 }
+        const pts = []
+        for (let k = 0; k <= 10; k++) {
+          const u = k / 10
+          pts.push({ x: (1 - u) * (1 - u) * P0.x + 2 * (1 - u) * u * C.x + u * u * P2.x, y: P0.y + (P2.y - P0.y) * u, z: (1 - u) * (1 - u) * P0.z + 2 * (1 - u) * u * C.z + u * u * P2.z })
+        }
+        links.push({ i: pIn.i, j: q.i, ei: pIn.end, ej: q.end, pts })
+      }
+  }
+  return { tracks, links }
+}
+
 function addDirectionSigns(L, doc) {
   const N = doc.nodes
   const dest = []

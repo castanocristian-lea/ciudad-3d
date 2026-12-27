@@ -377,7 +377,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           // Encimado (apareció ahí o se le metió): se queda quieto y el tranvía pasa
           if (inTram) want = 0
           else
-            for (const q of live.tramPts || []) {
+            for (const q of live.trainPts ? [...(live.tramPts || []), ...live.trainPts] : live.tramPts || []) {
               const ox = q.x - s.x
               const oz = q.z - s.z
               if (Math.abs(ox) > lookT || Math.abs(oz) > lookT || (s.py !== undefined && Math.abs(q.y - s.py) > 3)) continue

@@ -796,7 +796,7 @@ export function assignTramLines(doc, extend = null, onlyBare = false) {
 }
 function assignKindLines(doc, kind, extend = null, onlyBare = false) {
   const K = LINE_KINDS[kind]
-  const E = [...deriveEdges(doc).values()].filter((e) => K.on(e) && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
+  const E = [...deriveEdges(doc).values()].filter((e) => K.on(e) && !e.station && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
   const byKey = new Map(E.map((e) => [e.key, e]))
   const lines = {}
   let changed = false
@@ -1312,6 +1312,109 @@ export function joinEndsOnRoads(doc) {
   return out
 }
 
+// Estación central de tren: vía de andén por adentro (oculta: la dibuja la estación; separación 3,5 = rieles de la
+// estación) desde la entrada de atrás hasta el vestíbulo, y su entrada se engancha sola a la vía de tren más cercana
+// (≤ 200 m; a una punta suelta o partiendo la vía). p.net = [entrada, fondo]. Si se movió la estación, se rehace.
+export function connectStations(doc) {
+  let out = doc
+  // Estación borrada: se va su vía de andén y su enganche
+  const gone = Object.entries(doc.streets || {}).filter(([, st]) => st.station && doc.places?.[st.station]?.type !== 'tren')
+  if (gone.length) {
+    out = { ...out, streets: { ...out.streets } }
+    for (const [k] of gone) delete out.streets[k]
+    out = prune(out)
+  }
+  for (const [pid, p] of Object.entries(doc.places || {})) {
+    if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
+    const w = p.w || 60
+    const d = p.d || 44
+    const fd = Math.min(18, d * 0.4)
+    const back = d - fd
+    const bz = -d / 2 + back / 2
+    // Andén del medio: la vía queda entre dos andenes (rieles a ±3,5)
+    let lxc = 0
+    let bestAbs = 1e9
+    for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) if (Math.abs(lx + 3.5) < bestAbs) (bestAbs = Math.abs(lx + 3.5)), (lxc = lx + 3.5)
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    const W2 = (lx, lz) => ({ x: p.x + lx * c + lz * sn, z: p.z - lx * sn + lz * c })
+    // La entrada va del lado de la vía más cercana (atrás, o adelante si la vía pasa por delante)
+    let near = 1e9
+    let flip = false
+    for (const e of deriveEdges(out).values()) {
+      if (!(e.rail === 'tren' || e.lane === 'tren') || e.station) continue
+      for (const n of [e.a, e.b]) {
+        const N0 = out.nodes[n]
+        const dB = Math.hypot(N0.x - W2(lxc, -d / 2).x, N0.z - W2(lxc, -d / 2).z)
+        const dF = Math.hypot(N0.x - W2(lxc, d / 2).x, N0.z - W2(lxc, d / 2).z)
+        if (Math.min(dB, dF) < near) (near = Math.min(dB, dF)), (flip = dF < dB - 10)
+      }
+    }
+    const inP = flip ? W2(lxc, d / 2 + 4) : W2(lxc, -d / 2 - 4)
+    const endP = flip ? W2(lxc, -d / 2 + 5) : W2(lxc, bz + back / 2 - 5)
+    const [nIn, nEnd] = p.net || []
+    const ok = nIn && nEnd && out.nodes[nIn] && out.nodes[nEnd] && Math.hypot(out.nodes[nEnd].x - endP.x, out.nodes[nEnd].z - endP.z) < 3
+    out = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, places: { ...out.places } }
+    let a = nIn
+    let b = nEnd
+    if (!ok) {
+      // Borrar lo viejo (si la estación se movió) y armar la vía del andén
+      for (const [k, st] of Object.entries(out.streets)) if (st.station === pid) delete out.streets[k]
+      a = `n${out.nextId}`
+      b = `n${out.nextId + 1}`
+      out.nextId += 2
+      out.nodes[a] = { x: inP.x, y: p.y || 0, z: inP.z }
+      out.nodes[b] = { x: endP.x, y: p.y || 0, z: endP.z }
+      const k = edgeKey(a, b)
+      const [x1, x2] = k.split('|')
+      out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tren', hidden: true, off: 3.5, station: pid }
+      out.places[pid] = { ...p, net: [a, b] }
+    }
+    // ¿La entrada ya está enganchada a la red?
+    const degIn = Object.values(out.streets).filter((st) => st.a === a || st.b === a).length
+    if (degIn >= 2) continue
+    const E = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.hidden && e.a !== a && e.b !== a)
+    const deg = {}
+    for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+    const A = out.nodes[a]
+    let best = null
+    for (const e of E)
+      for (const n of [e.a, e.b]) {
+        const N0 = out.nodes[n]
+        const dd = Math.hypot(N0.x - A.x, N0.z - A.z) * (deg[n] === 1 ? 0.6 : 1)
+        if (dd < 200 && (!best || dd < best.dd)) best = { n, dd }
+      }
+    // Más cerca el medio de una vía recta que sus puntas: se parte ahí
+    let mid = null
+    for (const e of E) {
+      if (out.curves?.[e.key]) continue
+      const P0 = out.nodes[e.a]
+      const P1 = out.nodes[e.b]
+      const ex = P1.x - P0.x
+      const ez = P1.z - P0.z
+      const l2 = ex * ex + ez * ez || 1
+      const u = ((A.x - P0.x) * ex + (A.z - P0.z) * ez) / l2
+      if (u < 0.1 || u > 0.9) continue
+      const x = P0.x + ex * u
+      const z = P0.z + ez * u
+      const dd = Math.hypot(x - A.x, z - A.z)
+      if (dd < 200 && (!mid || dd < mid.dd)) mid = { dd, key: e.key, a: e.a, b: e.b, x, z, straight: true }
+    }
+    if (mid && (!best || mid.dd < best.dd - 15)) {
+      const r = splitStreetAt(out, mid)
+      if (r) {
+        out = r.doc
+        best = { n: r.id }
+      }
+    }
+    if (!best) continue
+    const k = edgeKey(a, best.n)
+    const [x1, x2] = k.split('|')
+    out.streets = { ...out.streets, [k]: { a: x1, b: x2, bridge: false, rail: 'tren', station: pid } }
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   // Aeropuerto internacional viejo (560 × 240) → central nuevo (1200 × 520), una sola vez
@@ -1343,7 +1446,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))))), null, true)
+  const up = assignTramLines(connectStations(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))))), null, true)
   return up.smart ? smartTraffic(up) : up
 }
 
@@ -2105,7 +2208,7 @@ export function deriveEdges(doc) {
       e.bridge = s.bridge || e.bridge
       // Borde de barrio convertido en avenida (o autopista…): toma el tipo
       if (s.kind && s.kind !== 'peatonal') e.kind = s.kind
-    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}), ...(s.hw ? { hw: s.hw } : {}), ...(s.foot ? { foot: true } : {}) })
+    } else edges.set(key, { key, a: s.a, b: s.b, bridge: s.bridge || false, rail: s.rail, kind: s.kind, ...(s.oneway ? { oneway: s.oneway } : {}), ...(s.hw ? { hw: s.hw } : {}), ...(s.foot ? { foot: true } : {}), ...(s.hidden ? { hidden: true } : {}), ...(s.off ? { off: s.off } : {}), ...(s.station ? { station: s.station } : {}) })
   }
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)
