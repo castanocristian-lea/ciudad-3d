@@ -1511,7 +1511,7 @@ export function connectStations(doc) {
     if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
     const w = p.w || 60
     const d = p.d || 44
-    const sig = [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig = 'v2:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -1542,9 +1542,31 @@ export function connectStations(doc) {
     const spread = axes[axes.length - 1] - axes[0]
     const mid = (axes[0] + axes[axes.length - 1]) / 2
     const throat = Math.max(28, spread * 1.6)
-    const E = id()
-    const Q = W2(mid, -d / 2 - 3 - throat)
-    out.nodes[E] = { x: Q.x, y, z: Q.z }
+    // ¿Ya llega una vía de tren que termina suelta detrás de la estación? El abanico sale de esa punta (si no, se
+    // armaba más atrás y la vía volvía haciendo media vuelta)
+    const loc = (P) => ({ lx: (P.x - p.x) * c - (P.z - p.z) * sn, lz: (P.x - p.x) * sn + (P.z - p.z) * c })
+    let E = null
+    {
+      const tE = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.station && !e.hidden)
+      const dg = {}
+      for (const e of tE) for (const m of [e.a, e.b]) dg[m] = (dg[m] || 0) + 1
+      let bd = Infinity
+      for (const [m, k] of Object.entries(dg)) {
+        if (k !== 1 || out.nodes[m]?.lv) continue
+        const L0 = loc(out.nodes[m])
+        const behind = -d / 2 - 3 - L0.lz
+        if (behind < 8 || behind > throat + 80 || Math.abs(L0.lx - mid) > w / 2 + 40) continue
+        const dd = Math.hypot(L0.lx - mid, behind - throat)
+        if (dd < bd) (bd = dd), (E = m)
+      }
+    }
+    if (!E) {
+      E = id()
+      const Q = W2(mid, -d / 2 - 3 - throat)
+      out.nodes[E] = { x: Q.x, y, z: Q.z }
+    }
+    const eL = loc(out.nodes[E])
+    out.curves = { ...(out.curves || {}) }
     const net = [E]
     for (const lx of axes) {
       const A = id()
@@ -1554,7 +1576,13 @@ export function connectStations(doc) {
       out.nodes[A] = { x: PA.x, y, z: PA.z }
       out.nodes[Bn] = { x: PB.x, y, z: PB.z }
       add(A, Bn, { hidden: true, off: 3.5 })
-      add(E, A, { off: 3.5 })
+      add(E, A, { off: 3.5, fan: true })
+      // Curva: sale del andén derecho (paralela) y se abre hacia la entrada
+      const run = -d / 2 - 3 - eL.lz
+      if (Math.abs(lx - eL.lx) > 1) {
+        const C = W2(lx, -d / 2 - 3 - run * 0.55)
+        out.curves[edgeKey(E, A)] = { x: C.x, z: C.z }
+      }
       net.push(A, Bn)
     }
     out.places[pid] = { ...p, net, netSig: sig }
@@ -1568,6 +1596,8 @@ function hookStation(doc, pid, n) {
   let out = doc
   const hooked = Object.values(out.streets).some((st) => st.station === pid && st.hook)
   if (hooked) return out
+  // La entrada ya es la punta de una vía que llega: no hace falta enganche
+  if (Object.values(out.streets).some((st) => !st.station && (st.a === n || st.b === n) && (st.rail === 'tren' || out.lanes?.[edgeKey(st.a, st.b)] === 'tren'))) return out
   const E = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.hidden && !e.station)
   if (!E.length) return out
   const A = out.nodes[n]
@@ -1582,7 +1612,7 @@ function hookStation(doc, pid, n) {
     }
   let mid = null
   for (const e of E) {
-    if (out.curves?.[e.key]) continue
+    if (out.curves?.[e.key] || e.bridge || out.nodes[e.a].lv || out.nodes[e.b].lv) continue
     const P0 = out.nodes[e.a]
     const P1 = out.nodes[e.b]
     const ex = P1.x - P0.x

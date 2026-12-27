@@ -657,7 +657,7 @@ export function buildLayout(doc) {
     if (e.rail && e.hidden) continue
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
-      addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0)
+      addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0, !!e.station)
       continue
     }
     roadNodes.add(e.a).add(e.b)
@@ -2008,7 +2008,7 @@ function addTramJunctions(L) {
   }
 }
 
-function addRailTrack(L, pts, kind, c0 = 0, c1 = 0, off = 0) {
+function addRailTrack(L, pts, kind, c0 = 0, c1 = 0, off = 0, noCat = false) {
   const tren = kind === 'tren'
   const { out } = spans(pts, c0, pathLen(pts) - c1)
   const tracks = off ? [-off, off] : tren ? [-2.2, 2.2] : [-1.6, 1.6]
@@ -2033,7 +2033,7 @@ function addRailTrack(L, pts, kind, c0 = 0, c1 = 0, off = 0) {
       }
     }
   }
-  catenary(L, out, off ? [-off - 2.4, off + 2.4] : tren ? [-4.6, 4.6] : [-3.8, 3.8], tracks, tren ? 45 : 40)
+  if (!noCat) catenary(L, out, off ? [-off - 2.4, off + 2.4] : tren ? [-4.6, 4.6] : [-3.8, 3.8], tracks, tren ? 45 : 40)
 }
 
 const LANES = {
