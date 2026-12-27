@@ -6628,7 +6628,19 @@ function fuelStation(rnd, p, L, id) {
   B(0, cz - cd / 2 - 0.02, cw, 0.08, y + h - 0.95, 1.0, COL)
   for (const s2 of [-1, 1]) B(s2 * (cw / 2 + 0.02), cz, 0.08, cd, y + h - 0.95, 1.0, COL)
   B(0, cz + cd / 2 + 0.07, cw, 0.06, y + h - 0.3, 0.12, COL2)
-  for (let k = 0; k < nIsl; k++) for (const s2 of [-1, 1]) glow(islX(k), cz + s2 * 3.6, h - 0.75)
+  // Paneles LED empotrados bajo la marquesina (grilla) en vez de faroles colgados
+  const led = (lx, lz, hy) => {
+    const q = T.W(lx, lz)
+    const ry = p.ry || 0
+    L.lamps.push({ x: q.x - Math.sin(ry) * 2.25, y: y + hy - 8.98, z: q.z - Math.cos(ry) * 2.25, bare: true, led: true, ry })
+  }
+  for (let lx = -cw / 2 + 2; lx <= cw / 2 - 2 + 0.01; lx += Math.max(3, (cw - 4) / Math.max(1, Math.round((cw - 4) / 4))))
+    for (const lz of [-cd / 2 + 2.5, 0, cd / 2 - 2.5]) led(lx, cz + lz, h - 0.62)
+  // Columnas de luz en el perímetro de la playa (esquinas de atrás y costados)
+  for (const [lx, lz, a] of [[-w / 2 + 0.8, -d / 2 + 0.8, 0.785], [w / 2 - 0.8, -d / 2 + 0.8, -0.785], [-w / 2 + 0.8, cz, Math.PI / 2], [w / 2 - 0.8, cz, -Math.PI / 2]]) {
+    const q = T.W(lx, lz)
+    L.lamps.push({ ...q, y: y + 0.1, modern: true, ry: (p.ry || 0) + a })
+  }
   const brand = kind === 'electrica' ? 'YPF · CARGA ELÉCTRICA' : 'YPF'
   L.signs.push({ ...T.W(0, cz + cd / 2 + 0.12), y: y + h - 0.88, ry: p.ry, w: kind === 'electrica' ? Math.min(cw - 2, 12) : 3.2, h: 0.85, text: p.name ? p.name.toUpperCase() : brand, bg: COL, fg: '#ffffff' })
   // Logo YPF en las puntas de la marquesina (cuadro blanco con letras azules)
@@ -6737,6 +6749,17 @@ function fuelStation(rnd, p, L, id) {
     for (const s2 of [-1, 1]) L.boxes.push({ x: M.x + (dx / dd) * 1.2 * tip, y: top + 0.005, z: M.z + (dz / dd) * 1.2 * tip, w: 0.3, d: 1.1, h: 0.012, ry: ry + s2 * 0.6, color: '#f2f2ee', keep: true })
     L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [F, E]) > 4.5)
     L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
+    // Columna de luz al costado de la bajada (del lado de afuera), con el brazo sobre ella
+    {
+      let ox = -(dz / dd)
+      let oz = dx / dd
+      const mx0 = (F.x + E.x) / 2
+      const mz0 = (F.z + E.z) / 2
+      // Del lado de afuera (lejos del centro de la estación)
+      if (Math.hypot(mx0 + ox - p.x, mz0 + oz - p.z) < Math.hypot(mx0 - ox - p.x, mz0 - oz - p.z)) (ox = -ox), (oz = -oz)
+      const M2 = { x: (F.x + E.x) / 2 + ox * 5, z: (F.z + E.z) / 2 + oz * 5 }
+      L.lamps.push({ ...M2, y: top, modern: true, ry: Math.atan2(-ox, -oz) })
+    }
     ends.push({ F, Q: { x: R.x, y: ry2, z: R.z }, key: rn.key, k })
   }
   if (ends.length === 2 && ends[0].key && ends[1].key) {
