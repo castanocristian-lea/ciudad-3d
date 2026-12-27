@@ -1877,6 +1877,65 @@ export function joinEndsOnRoads(doc) {
 // Estación chica de tren (no central): se acomoda sola junto a la vía de tren más cercana (≤ 60 m, a nivel): gira con
 // el andén (local −z) hacia la vía, paralela, con el borde del andén a 3,9 m del eje (vías a ±2,2; carril en calle: al
 // borde de la calzada). p.railFit = sin sus rieles de adorno. ids = solo esas (al ponerlas); sin ids, todas.
+// Dos estaciones chicas del mismo tipo (tren o tranvía, no centrales ni de andén central) una enfrente de la otra,
+// cada una a un lado de la misma vía: es UNA sola estación de ida y vuelta (pedido 28/12). Queda la más vieja con
+// p.twin = su reflejo del otro lado de la vía (layout dibuja ahí el segundo andén/refugio, sin otro edificio) y la otra
+// se borra (su nombre a mano, si la vieja no tenía, pasa a la que queda).
+export function mergeFacingStops(doc) {
+  const kindOf = (p) => (p.type === 'tren' || p.type === 'tranvia') && (p.variant || 'central') !== 'central' && p.variant !== 'centro' ? p.type : null
+  const list = Object.entries(doc.places || {}).filter(([, p]) => kindOf(p))
+  if (list.length < 1) return doc
+  const E = [...deriveEdges(doc).values()].filter((e) => !e.station && !e.hidden)
+  const trackFor = (kind) => E.filter((e) => e.rail === kind || e.lane === kind || (kind === 'tranvia' && e.lane === 'tranvia'))
+  const near = (kind, x, z) => {
+    let best = null
+    for (const e of trackFor(kind)) {
+      const pts = sampleEdge(doc, e.a, e.b)
+      for (let i = 1; i < pts.length; i++) {
+        const P0 = pts[i - 1]
+        const P1 = pts[i]
+        const ex = P1.x - P0.x
+        const ez = P1.z - P0.z
+        const l2 = ex * ex + ez * ez || 1
+        const u = Math.max(0, Math.min(1, ((x - P0.x) * ex + (z - P0.z) * ez) / l2))
+        const qx = P0.x + ex * u
+        const qz = P0.z + ez * u
+        const dd = Math.hypot(x - qx, z - qz)
+        if (dd < 45 && (!best || dd < best.dd)) best = { dd, x: qx, z: qz, tx: ex / Math.sqrt(l2), tz: ez / Math.sqrt(l2) }
+      }
+    }
+    return best
+  }
+  const num = (id) => parseInt(String(id).replace(/\D/g, ''), 10) || 0
+  let places = null
+  const gone = new Set()
+  const sorted = list.sort((a, b) => num(a[0]) - num(b[0]))
+  for (const [id, p] of sorted) {
+    if (gone.has(id)) continue
+    const k = kindOf(p)
+    const A = near(k, p.x, p.z)
+    if (!A) continue
+    const sa = (p.x - A.x) * -A.tz + (p.z - A.z) * A.tx
+    for (const [id2, q] of sorted) {
+      if (id2 === id || gone.has(id2) || kindOf(q) !== k || Math.hypot(q.x - p.x, q.z - p.z) > 70) continue
+      // Del otro lado de la vía y casi a la misma altura a lo largo de ella
+      const sb = (q.x - A.x) * -A.tz + (q.z - A.z) * A.tx
+      const along = Math.abs((q.x - A.x) * A.tx + (q.z - A.z) * A.tz)
+      if (sa * sb >= 0 || along > Math.max(p.w || 20, q.w || 20) * 0.8 + 10 || Math.abs(sb) > 45) continue
+      places ||= { ...doc.places }
+      // Reflejo de la que queda del otro lado del eje de la vía
+      const tx = 2 * A.x - p.x + 2 * ((p.x - A.x) * A.tx + (p.z - A.z) * A.tz) * A.tx
+      const tz = 2 * A.z - p.z + 2 * ((p.x - A.x) * A.tx + (p.z - A.z) * A.tz) * A.tz
+      const twin = { x: tx, z: tz, ry: (p.ry || 0) + Math.PI, y: Math.max(0, heightAt(doc.terrain, tx, tz)) }
+      places[id] = { ...places[id], twin, ...(!p.name || p.autoName ? (q.name && q.autoName === false ? { name: q.name, autoName: false } : {}) : {}) }
+      delete places[id2]
+      gone.add(id2)
+      break
+    }
+  }
+  return places ? { ...doc, places } : doc
+}
+
 export function fitTrainStops(doc, ids) {
   const list = Object.entries(doc.places || {}).filter(([id, p]) => p.type === 'tren' && (p.variant || 'central') !== 'central' && (!ids || ids.includes(id)))
   if (!list.length) return doc
@@ -2300,7 +2359,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))), null, true)
+  const up = assignTramLines(connectStations(mergeFacingStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario

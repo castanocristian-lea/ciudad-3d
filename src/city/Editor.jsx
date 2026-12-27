@@ -26,6 +26,7 @@ import { setStreetProp,
   nearestStreetNode,
   nameStations,
   fitTrainStops,
+  mergeFacingStops,
   connectStations,
   STATION_TYPES,
   tidyNetwork,
@@ -1458,6 +1459,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     // Paradas y estaciones: nombre de su calle (y esquina) de entrada; el diálogo de nombre lo deja cambiar
     if (STATION_TYPES.includes(toolDef.place)) d = nameStations(d, ids)
     if (toolDef.place === 'tren') d = connectStations(fitTrainStops(d, ids))
+    // Una enfrente de otra (del otro lado de la misma vía) = una sola de ida y vuelta
+    if (toolDef.place === 'tren' || toolDef.place === 'tranvia') d = mergeFacingStops(d)
     commit(d)
     setSel(ids)
     // Estaciones y comisarías: pedir el nombre enseguida (si se puso uno solo)

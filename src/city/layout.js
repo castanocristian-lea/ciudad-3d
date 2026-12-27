@@ -7117,6 +7117,16 @@ function station(rnd, p, L, id) {
     for (const lx of [-w / 4, w / 4]) glow(lx, d / 2 + 1.2, 5.5)
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
     L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
+  } else if (p.type === 'tren' && p.twinPart) {
+    // Andén del otro sentido (estación de ida y vuelta): andén con alero, bancos, luces y cartel, sin edificio
+    B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
+    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
+    B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
+    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
+    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: y + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 2', bg: '#1f3a5f', fg: '#ffffff' })
+    L.signs.push({ ...T.W(0, -d / 2 + 5.15), y: y + 2.4, ry: p.ry, w: 1.8, h: 0.6, text: (p.name || 'ESTACIÓN').toUpperCase().slice(0, 22), bg: '#1f3a5f', fg: '#ffffff' })
+    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
+    return
   } else if (p.type === 'tren') {
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
@@ -7294,7 +7304,10 @@ function station(rnd, p, L, id) {
     glow(w / 2 - 0.5, d / 2 - 0.3, 3.2)
     L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
   }
+  if (p.twinPart) return
   addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))
+  // Estación de ida y vuelta: el otro andén/refugio, reflejado del otro lado de la vía
+  if (p.twin) station(rnd, { ...p, x: p.twin.x, z: p.twin.z, y: p.twin.y ?? p.y, ry: p.twin.ry, twin: null, twinPart: true }, L, id)
 }
 
 // Plaza empedrada estilo Praga: adoquines, columna con estatua dorada, fuente, faroles, bancos, tilos,
