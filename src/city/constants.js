@@ -49,6 +49,7 @@ export const PLACES = {
   torre: { label: 'Torre', icon: '🏰', w: 14, d: 14, h: 45, spot: true },
   puerta: { label: 'Puerta', icon: '⛩️', w: 9, d: 22, h: 18, mid: true },
   estatua: { label: 'Monumento', icon: '🗿', w: 12, d: 12, h: 10, spot: true },
+  barrio: { label: 'Barrio', icon: '🏘️', w: 10, d: 10, h: 1, line: true, zone: true },
   mastil: { label: 'Mástil con bandera', icon: '🚩', w: 2.5, d: 2.5, h: 12, spot: true },
   fuente: { label: 'Fuente', icon: '⛲', w: 14, d: 14, h: 5, spot: true },
   sendero: { label: 'Sendero peatonal', icon: '🚶', w: 3, d: 2, h: 1, spot: true, line: true },
@@ -587,6 +588,7 @@ export const TOOLS = [
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),
   placeTool('torre', 'Austrohúngara: torre gótica como la de la Pólvora · 80: torre de TV · 2026: mirador de vidrio'),
   placeTool('puerta', 'Sobre una calle la cruza (los autos pasan por debajo); junto a una muralla se mete en ella y le abre paso; si no, queda donde hagas clic. G gira'),
+  placeTool('barrio', 'Marcá la zona del barrio: clic en cada esquina; doble clic, Enter o clic en el primer punto la cierra y le ponés nombre (Esc cancela). Con barrios con nombre, avenidas y autopistas llevan carteles que indican cómo llegar.'),
   placeTool('mastil', 'Elegí el país y hacé clic donde quieras: mástil con su bandera flameando (arrastrando, una fila de mástiles)'),
   placeTool('estatua', 'Austrohúngara: estatua ecuestre · 80: escultura de hormigón · 2026: escultura de acero'),
   placeTool('fuente', 'Elegí la época y hacé clic en una plaza o una manzana'),
@@ -637,5 +639,5 @@ export const GROUPS = [
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'mastil', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },
-  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Editar todo (mover, girar, cambiar, borrar), nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'medir', 'borrar', 'borrarZona'] },
+  { id: 'editar', icon: '✏️', label: 'Editar', desc: 'Editar todo (mover, girar, cambiar, borrar), nombres, medir y borrar', tools: ['cambiar', 'nombrar', 'barrio', 'medir', 'borrar', 'borrarZona'] },
 ]

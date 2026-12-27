@@ -391,6 +391,42 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setDoc(d)
   }
   const [rect, setRect] = useState(null)
+  // Barrio: puntos de la zona que se está marcando
+  const zoneRef = useRef([])
+  const [zone, setZone] = useState([])
+  const zoneT = useRef(0)
+  const finishZone = () => {
+    const pts = zoneRef.current
+    zoneRef.current = []
+    setZone([])
+    setLineEnd(null)
+    if (pts.length < 3) return
+    checkpoint()
+    const d0 = docRef.current
+    const newId = `p${d0.nextId}`
+    const cx = pts.reduce((t, q) => t + q.x, 0) / pts.length
+    const cz = pts.reduce((t, q) => t + q.z, 0) / pts.length
+    commit(addPlace(d0, { type: 'barrio', x: cx, z: cz, y: 0, ry: 0, pts: pts.map((q) => ({ x: q.x, z: q.z })) }))
+    onName('place', newId)
+  }
+  useEffect(() => {
+    if (tool !== 'barrio') {
+      zoneRef.current = []
+      setZone([])
+      return
+    }
+    const key = (e) => {
+      if (e.target?.tagName === 'INPUT') return
+      if (e.key === 'Enter' && zoneRef.current.length) finishZone()
+      if (e.key === 'Escape' && zoneRef.current.length) {
+        zoneRef.current = []
+        setZone([])
+        setLineEnd(null)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [tool])
   const [parkRect, setParkRect] = useState(null)
   const [cursor, setCursor] = useState(null)
   const [chain, setChain] = useState(null) // inicio de la calle que se está dibujando
@@ -1368,6 +1404,17 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         setChain(null)
         setLineEnd(null)
       }
+    } else if (tool === 'barrio') {
+      const p = groundPoint(e)
+      if (!p) return
+      const pts = zoneRef.current
+      const now = performance.now()
+      const dbl = now - zoneT.current < 380
+      zoneT.current = now
+      if (pts.length >= 3 && (dbl || Math.hypot(p.x - pts[0].x, p.z - pts[0].z) < 14)) return finishZone()
+      if (dbl) return
+      zoneRef.current = [...pts, { x: +p.x.toFixed(1), y: p.y, z: +p.z.toFixed(1) }]
+      setZone(zoneRef.current)
     } else if (placeDef?.line) {
       // Baranda: clic donde empieza y clic donde termina (Shift sigue desde ahí)
       const p = lineSnap(groundPoint(e))
@@ -1580,6 +1627,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const p0 = groundPoint(e)
       const p = p0 && snapPt(p0)
       if (p) setGhost(turned({ y: p.y, ...placePose(p, u.blockId ?? (u.placeId ? blockAt(p) : null), placeSize(toolDef.place, variant)) }))
+    }
+    if (tool === 'barrio' && zoneRef.current.length) {
+      const p = groundPoint(e)
+      if (p) setLineEnd(p)
     }
     if ((streetTool || placeDef?.line) && chain) {
       const p = groundPoint(e)
@@ -1803,6 +1854,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         out.push({ x: cx, y: Math.max(0, heightAt(doc.terrain, cx, cz)), z: cz, w: Math.hypot(P[2].x - P[1].x, P[2].z - P[1].z) + 0.6, d: Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z) + 0.6, h: 3, ry: Math.atan2(P[1].x - P[0].x, P[1].z - P[0].z) })
       }
     }
+    if (tool === 'barrio' && zone.length) {
+      const ring = lineEnd ? [...zone, lineEnd] : zone
+      out.push(...stripBoxes(ring.length > 2 ? [...ring, ring[0]] : ring, 2.5))
+      for (const q of zone) out.push({ x: q.x, y: q.y, z: q.z, w: 5, d: 5, h: 2 })
+    }
     if (rowGhosts) out.push(...rowGhosts)
     else if (ghost) out.push(ghost)
     const railPath = railTool && chain?.id && lineEnd?.id ? streetPath(doc, chain, lineEnd) : null
@@ -1825,7 +1881,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (s) out.push(...stripBoxes(sampleEdge(doc, s.a, s.b), doc.road + 1))
     }
     return out
-  }, [rect, parkRect, ghost, rowGhosts, pickedLot, cutRange, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool])
+  }, [rect, parkRect, ghost, rowGhosts, pickedLot, cutRange, sel, chain, lineEnd, hoverId, doc, dragDoc, railTool, zone, tool])
 
   return (
     <group

@@ -984,7 +984,13 @@ function Sign({ s }) {
 function Label({ l }) {
   return (
     <Html position={[l.x, l.y, l.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-      <div className="whitespace-nowrap rounded-full bg-black/70 px-2.5 py-0.5 text-xs font-semibold text-white shadow">{l.text}</div>
+      {l.big ? (
+        <div className="whitespace-nowrap rounded-xl px-4 py-1 text-xl font-bold tracking-wide text-white shadow-lg" style={{ background: 'rgba(0,0,0,0.55)', border: `2px solid ${l.color || '#fff'}` }}>
+          {l.text}
+        </div>
+      ) : (
+        <div className="whitespace-nowrap rounded-full bg-black/70 px-2.5 py-0.5 text-xs font-semibold text-white shadow">{l.text}</div>
+      )}
     </Html>
   )
 }

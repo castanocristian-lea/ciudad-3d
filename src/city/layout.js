@@ -903,6 +903,7 @@ export function buildLayout(doc) {
     else if (p.type === 'banco') bank(rnd, p, L, id)
     else if (p.type === 'teatro') theatre(rnd, p, L, id)
     else if (p.type === 'mastil') flagPole(rnd, p, L, id)
+    else if (p.type === 'barrio') districtZone(p, L, id, doc)
     else if (p.type === 'cine') cinema(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
@@ -912,6 +913,7 @@ export function buildLayout(doc) {
   }
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
+  addDirectionSigns(L, doc)
   L.densAt = makeDensity(L)
   for (const t of L.tramNet.tracks) {
     const m = t.pts[Math.floor(t.pts.length / 2)]
@@ -2100,6 +2102,113 @@ function makeDensity(L) {
   }
 }
 
+// Carteles de dirección (como en la ruta): en autopistas, autovías y avenidas, antes de los cruces (cada ≥ 400 m por
+// sentido) un cartel con ↑ ← → y el barrio o lugar más cercano hacia cada lado y a cuántos km. Autopista: pórtico verde
+// sobre la calzada; avenida: cartel azul al costado. Destinos: barrios con nombre, aeropuertos, castillos/palacios,
+// estaciones centrales de tren y manzanas con nombre (hospital, universidad…).
+function addDirectionSigns(L, doc) {
+  const N = doc.nodes
+  const dest = []
+  for (const p of Object.values(doc.places || {})) {
+    if (p.type === 'barrio' && p.name && p.pts?.length > 2) dest.push({ x: p.pts.reduce((t, q) => t + q.x, 0) / p.pts.length, z: p.pts.reduce((t, q) => t + q.z, 0) / p.pts.length, name: p.name, w: 2 })
+    else if (p.type === 'aeropuerto') dest.push({ x: p.x, z: p.z, name: '✈ ' + (p.name || 'Aeropuerto'), w: 3 })
+    else if (p.type === 'castillo') dest.push({ x: p.x, z: p.z, name: p.name || (p.variant === 'medieval' ? 'Castillo' : 'Palacio Govinda'), w: 2 })
+    else if (p.type === 'tren' && p.variant === 'central') dest.push({ x: p.x, z: p.z, name: '🚆 ' + (p.name || 'Estación Central'), w: 1 })
+    else if (p.type === 'puerto') dest.push({ x: p.x, z: p.z, name: '⚓ ' + (p.name || 'Puerto'), w: 2 })
+  }
+  for (const b of Object.values(doc.blocks || {}))
+    if (b.name && b.n?.every((k) => N[k])) dest.push({ x: b.n.reduce((t, k) => t + N[k].x, 0) / b.n.length, z: b.n.reduce((t, k) => t + N[k].z, 0) / b.n.length, name: b.name, w: 0 })
+  if (!dest.length) return
+  const E = deriveEdges(doc)
+  const deg = {}
+  for (const e of E.values()) if (!e.rail) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+  const BIG = { autopista: 1, autovia: 1, avenida: 0, bulevar: 0 }
+  for (const ln of streetLines(doc).lines) {
+    const ed = ln.keys.map((k) => E.get(k)).filter(Boolean)
+    if (!ed.length || BIG[ed[0].kind] === undefined || ed.some((e) => N[e.a]?.lv || N[e.b]?.lv || e.bridge)) continue
+    const hw = ed[0].hw || { autopista: 13.5, autovia: 10.5, bulevar: 14, avenida: 10 }[ed[0].kind] || 10
+    const hwy = BIG[ed[0].kind] === 1
+    // Orden de los nodos a lo largo de la línea
+    const cnt = {}
+    for (const e of ed) for (const n of [e.a, e.b]) cnt[n] = (cnt[n] || 0) + 1
+    let start = Object.keys(cnt).find((n) => cnt[n] === 1)
+    if (!start) continue
+    const order = [start]
+    const left = new Set(ed)
+    while (left.size) {
+      const cur = order[order.length - 1]
+      const e = [...left].find((x) => x.a === cur || x.b === cur)
+      if (!e) break
+      left.delete(e)
+      order.push(e.a === cur ? e.b : e.a)
+    }
+    for (const seq of [order, [...order].reverse()]) {
+      let run = 0
+      let last = -1e9
+      for (let i = 1; i < seq.length; i++) {
+        const P = N[seq[i]]
+        const Q = N[seq[i - 1]]
+        const l = Math.hypot(P.x - Q.x, P.z - Q.z)
+        run += l
+        if ((deg[seq[i]] || 0) < 3 || i === seq.length - 1 || run - last < 400 || l < 80) continue
+        const ux = (P.x - Q.x) / l
+        const uz = (P.z - Q.z) / l
+        const rx = -uz
+        const rz = ux
+        const pick = (lo, hi, side) => {
+          let best = null
+          for (const d of dest) {
+            const dx = d.x - P.x
+            const dz = d.z - P.z
+            const dist = Math.hypot(dx, dz)
+            if (dist < 250 || dist > 8000) continue
+            const fwd = (dx * ux + dz * uz) / dist
+            const lat = (dx * rx + dz * rz) / dist
+            const ang = Math.acos(Math.max(-1, Math.min(1, fwd)))
+            if (ang < lo || ang > hi || (side && Math.sign(lat) !== side)) continue
+            const score = dist / (1 + d.w * 0.4)
+            if (!best || score < best.score) best = { d, dist, score }
+          }
+          return best
+        }
+        const rows = []
+        const up = pick(0, 0.6, 0)
+        const lf = pick(0.6, 2.6, -1)
+        const rt = pick(0.6, 2.6, 1)
+        const km = (m) => (m < 1000 ? `${Math.round(m / 100) * 100} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`)
+        if (up) rows.push(`↑ ${up.d.name}  ${km(up.dist)}`)
+        if (lf && lf.d !== up?.d) rows.push(`← ${lf.d.name}  ${km(lf.dist)}`)
+        if (rt && rt.d !== up?.d && rt.d !== lf?.d) rows.push(`→ ${rt.d.name}  ${km(rt.dist)}`)
+        if (!rows.length) continue
+        last = run
+        const back = Math.min(l * 0.5, hw + 35)
+        const ry = Math.atan2(-ux, -uz)
+        const rh = hwy ? 1.25 : 0.85
+        const w = Math.min(hwy ? 12 : 7, Math.max(...rows.map((t) => t.length)) * rh * 0.45 + 1)
+        const bg = hwy ? '#1b5e20' : '#1e4f9a'
+        let cx, cz, top
+        if (hwy) {
+          // Pórtico: dos postes a los costados de su mano y la viga por encima
+          cx = P.x - ux * back + rx * hw * 0.5
+          cz = P.z - uz * back + rz * hw * 0.5
+          const y0 = heightAt(doc.terrain, cx, cz)
+          top = y0 + 6.5 + rows.length * rh
+          for (const o of [-hw * 0.5 - 1.5, hw * 0.5 + 1.5]) L.boxes.push({ x: cx + rx * o, z: cz + rz * o, y: Math.max(0, y0), w: 0.35, d: 0.35, h: top - y0 + 0.6, ry, color: '#9aa0a6' })
+          L.boxes.push({ x: cx, z: cz, y: top + 0.1, w: hw + 3.4, d: 0.35, h: 0.45, ry, color: '#9aa0a6' })
+        } else {
+          cx = P.x - ux * back + rx * (hw + 2)
+          cz = P.z - uz * back + rz * (hw + 2)
+          const y0 = heightAt(doc.terrain, cx, cz)
+          top = y0 + 2.4 + rows.length * rh
+          for (const o of [-w * 0.35, w * 0.35]) L.boxes.push({ x: cx + rx * o, z: cz + rz * o, y: Math.max(0, y0), w: 0.12, d: 0.12, h: top - y0, ry, color: '#7d8186' })
+        }
+        L.boxes.push({ x: cx + ux * 0.06, z: cz + uz * 0.06, y: top - rows.length * rh - 0.1, w: w + 0.3, d: 0.06, h: rows.length * rh + 0.2, ry, color: bg })
+        rows.forEach((t, k) => L.signs.push({ x: cx - ux * 0.02, z: cz - uz * 0.02, y: top - (k + 0.5) * rh, ry, w, h: rh * 0.92, text: t, bg, fg: '#ffffff' }))
+      }
+    }
+  }
+}
+
 function addCars(L, doc, prints = []) {
   const half = doc.road / 2
   for (const [ri, r] of L.roads.entries()) {
@@ -2197,7 +2306,7 @@ function sizeOf(p) {
 }
 
 function footprint(p) {
-  if (p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero' || p.type === 'costanera') return null
+  if (p.type === 'barrio' || p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero' || p.type === 'costanera') return null
   if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
@@ -2311,6 +2420,33 @@ function showKit(L, T, p, y) {
 
 const FILMS = ['ESTRENO', 'HOY 21 HS', 'FUNCIÓN 19 HS', '3D', 'SALA 1', 'SALA 2']
 const PLAYS = ['HAMLET', 'LA TRAVIATA', 'EL LAGO DE LOS CISNES', 'TANGO', 'CARMEN', 'DON JUAN']
+
+// Barrio: borde punteado de color en el piso y el nombre grande arriba del centro
+const ZONE_COLORS = ['#ff7043', '#42a5f5', '#66bb6a', '#ab47bc', '#ffca28', '#26c6da', '#ec407a', '#8d6e63']
+function districtZone(p, L, id, doc) {
+  const pts = p.pts || []
+  if (pts.length < 3) return
+  let h = 0
+  for (const ch of p.name || id) h = (h * 31 + ch.charCodeAt(0)) | 0
+  const color = ZONE_COLORS[Math.abs(h) % ZONE_COLORS.length]
+  for (let i = 0; i < pts.length; i++) {
+    const A = pts[i]
+    const B = pts[(i + 1) % pts.length]
+    const l = Math.hypot(B.x - A.x, B.z - A.z)
+    const ry = Math.atan2(B.x - A.x, B.z - A.z)
+    for (let s = 0; s < l - 2; s += 9) {
+      const t = (s + 3) / l
+      const x = A.x + (B.x - A.x) * t
+      const z = A.z + (B.z - A.z) * t
+      L.boxes.push({ x, z, y: Math.max(0, heightAt(doc.terrain, x, z)) + 0.25, w: 1, d: Math.min(6, l - s), h: 0.08, ry, color, keep: true })
+    }
+  }
+  const cx = pts.reduce((t, q) => t + q.x, 0) / pts.length
+  const cz = pts.reduce((t, q) => t + q.z, 0) / pts.length
+  const y = Math.max(0, heightAt(doc.terrain, cx, cz))
+  if (p.name) L.labels.push({ id, text: p.name, x: cx, y: y + 70, z: cz, big: true, color })
+  L.hits.push({ id, x: cx, y: y + 1, z: cz, w: 16, d: 16, h: 2, ry: 0 })
+}
 
 // Mástil con la bandera de un país (variante = código): base de granito, caño blanco, remate dorado
 function flagPole(rnd, p, L, id) {
