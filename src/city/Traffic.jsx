@@ -181,7 +181,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
         }
       })
-      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis })
+      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis, barrier: sg.barrier })
     }
     return { R, at, nodeR }
   }, [roads, signs])
@@ -305,7 +305,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         // Señales de esta calle para este sentido
         for (const sg of x.signs || []) {
           // No se puede seguir por acá (prohibido el paso, contramano o sentido único al revés): frena y pega la vuelta
-          if (!s.em && closedFor(sg, s.dir)) {
+          // Una barrera física no la cruza nadie (tampoco las emergencias)
+          if ((!s.em || sg.barrier) && closedFor(sg, s.dir)) {
             const rem = (sg.d - s.d) * s.dir
             if (rem > -0.5 && rem < 25) {
               want = Math.min(want, Math.max(0, rem - 4) * 0.8)

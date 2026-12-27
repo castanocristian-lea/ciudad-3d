@@ -5833,6 +5833,8 @@ const ROADWORKS = {
     const d = ru?.half ? ru.half * 2 - 0.4 : p.d || 12
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
     const v = p.variant || 'hormigon'
+    // Cierra la calle: el tránsito la toma como "prohibido el paso" (frena antes y pega la vuelta)
+    if (v !== 'lomo') (L.trafficSigns ||= []).push({ x: p.x, z: p.z, fy: (p.ry || 0) + Math.PI / 2, kind: 'prohibido', limit: 0, barrier: true })
     if (v === 'hormigon') {
       for (let z = -d / 2 + 1; z < d / 2; z += 2.05) {
         B(0, z, 0.7, 2, y, 0.3, '#c4c0b8')
@@ -5866,7 +5868,7 @@ const ROADWORKS = {
       B(0, 0, 3.2, dd, ry0, 0.06, '#3a3a3a')
       B(0, 0, 2.2, dd, ry0 + 0.06, 0.06, '#3a3a3a')
       for (let k = 0; k < n; k++) B(0, -dd / 2 + (k + 0.5) * (dd / n), 1.2, dd / n, ry0 + 0.12, 0.05, k % 2 ? '#151515' : '#f2c21b')
-      ;(L.trafficSigns ||= []).push({ x: p.x, z: p.z, fy: p.ry || 0, kind: 'lomo', limit: 0 })
+      ;(L.trafficSigns ||= []).push({ x: p.x, z: p.z, fy: (p.ry || 0) + Math.PI / 2, kind: 'lomo', limit: 0 })
     }
     addPlaceMeta(L, id, p, T, 2, d, 1.2)
   },
