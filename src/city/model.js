@@ -2188,7 +2188,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(fitTrainStops(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))))))), null, true)
+  const up = assignTramLines(connectStations(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -3457,7 +3457,33 @@ export function setName(doc, kind, id, name) {
   const coll = kind === 'block' ? 'blocks' : 'places'
   const item = doc[coll][id]
   if (!item) return doc
-  return { ...doc, [coll]: { ...doc[coll], [id]: { ...item, name: name || undefined } } }
+  // Nombre puesto a mano: deja de ser automático (si no, nameStations lo pisaba al recargar). Vacío = vuelve a automático
+  return { ...doc, [coll]: { ...doc[coll], [id]: { ...item, name: name || undefined, autoName: name ? false : item.autoName } } }
+}
+
+// Arreglo único (27/12): nombres de las estaciones de tren que pidió el usuario
+function nameTrainStations27(doc) {
+  if (doc.fix?.trainNames27) return doc
+  const places = { ...doc.places }
+  const tr = Object.entries(places).filter(([, p]) => p.type === 'tren')
+  const air = Object.values(places).find((p) => p.type === 'aeropuerto')
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+  const set = (id, name) => (places[id] = { ...places[id], name, autoName: false })
+  const central = tr.filter(([, p]) => p.variant === 'central')
+  if (air && central.length) {
+    const [aid] = central.reduce((b, c) => (dist(c[1], air) < dist(b[1], air) ? c : b))
+    set(aid, 'Estación Aeropuerto')
+    for (const [id] of central) if (id !== aid) set(id, 'Estación Central Govinda')
+  } else if (central.length === 1) set(central[0][0], 'Estación Central Govinda')
+  const hosp = [
+    ...Object.values(places).filter((p) => p.type === 'salud'),
+    ...Object.values(doc.blocks || {}).filter((b) => b.use === 'hospital').map((b) => doc.nodes[b.n[0]]).filter(Boolean),
+  ]
+  for (const [id, p] of tr) if (p.variant !== 'central' && hosp.some((h) => dist(h, p) < 400)) set(id, 'Estación Hospitales')
+  // La línea rápida automática lleva el nombre de la estación de la ciudad
+  const lines = { ...(doc.lines || {}) }
+  for (const [k, l] of Object.entries(lines)) if (l.kind === 'tren' && /^Aeropuerto – /.test(l.name || '') && central.length > 1) lines[k] = { ...l, name: 'Aeropuerto – Central Govinda' }
+  return { ...doc, places, lines, fix: { ...(doc.fix || {}), trainNames27: true } }
 }
 
 export function raiseBlock(doc, id, dy) {
