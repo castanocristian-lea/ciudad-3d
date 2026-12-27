@@ -46,7 +46,8 @@ function sections(tr) {
     const s0 = k * (SEC + GAP)
     const F = trailAt(tr, s0)
     const B = trailAt(tr, s0 + SEC)
-    out.push({ x: (F.x + B.x) / 2, y: Math.min(F.y, B.y), z: (F.z + B.z) / 2, ry: Math.atan2(F.x - B.x, F.z - B.z) })
+    // Inclinado con la vía (rampas, puentes): altura al medio y cabeceo rx (antes quedaba plano y medio enterrado)
+    out.push({ x: (F.x + B.x) / 2, y: (F.y + B.y) / 2, z: (F.z + B.z) / 2, ry: Math.atan2(F.x - B.x, F.z - B.z), rx: -Math.atan2(F.y - B.y, Math.hypot(F.x - B.x, F.z - B.z) || 1) })
   }
   return out
 }
@@ -266,7 +267,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
           if (per === 'back' && si !== NSEC - 1) return
           const zz = per === 'front' ? SEC / 2 - 0.6 : per === 'back' ? -SEC / 2 - 0.05 : p[3]
           o.position.set(s.x, s.y, s.z)
-          o.rotation.set(0, s.ry, 0)
+          o.rotation.order = 'YXZ'
+          o.rotation.set(s.rx || 0, s.ry, 0)
           o.translateX(p[1])
           o.translateY(p[2])
           o.translateZ(zz)

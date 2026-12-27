@@ -674,7 +674,8 @@ export function buildLayout(doc) {
         // Semáforo peatonal / señal no: alcanza con la cebra; los autos frenan como en cualquier senda
         ;(L.zebras ||= []).push(...groundPed.hits.map((h, i) => (h ? D[i] : null)).filter(Boolean))
       } else
-      pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge, dryLift ? 0 : 1)
+      // Puente de tren: sin lomo (rampa pareja; un tren no sube una joroba medieval del 17 %)
+      pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge, dryLift || e.rail === 'tren' || e.lane === 'tren' ? 0 : 1)
       if (stairPts) {
         // Escalones (pedada 30 cm) donde el tablero sube empinado + zanca de hormigón debajo
         const P = densify(pts, 0.5)
