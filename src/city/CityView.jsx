@@ -708,11 +708,12 @@ function Roads({ roads, width, material = materials.asphalt, lift = 0.04 }) {
         tx /= l
         tz /= l
         const p = pts[i]
-        L.push({ x: p.x - tz * half, y: p.y + lift, z: p.z + tx * half })
-        R.push({ x: p.x + tz * half, y: p.y + lift, z: p.z - tx * half })
+        L.push({ x: p.x - tz * half, y: p.y + lift, z: p.z + tx * half, deck: p.deck })
+        R.push({ x: p.x + tz * half, y: p.y + lift, z: p.z - tx * half, deck: p.deck })
       }
       // Los puentes son una losa de 1,2 m; las calles bajan hasta el fondo para tapar huecos
-      const down = (p) => ({ ...p, y: bridge ? p.y - 1.2 : BASE_Y })
+      // p.deck = calle a nivel que pasa por encima de una trinchera: losa (si no el faldón tapaba el bajo nivel)
+      const down = (p) => ({ ...p, y: bridge || p.deck ? p.y - 1.2 : BASE_Y })
       for (let i = 0; i < pts.length - 1; i++) {
         push(L[i]); push(L[i + 1]); push(R[i])
         push(R[i]); push(L[i + 1]); push(R[i + 1])
@@ -726,7 +727,7 @@ function Roads({ roads, width, material = materials.asphalt, lift = 0.04 }) {
           push(b); push(a0); push(b0)
           tris += 2
         }
-        if (bridge) {
+        if (bridge || (L[i].deck && L[i + 1].deck)) {
           push(down(L[i])); push(down(R[i])); push(down(L[i + 1]))
           push(down(R[i])); push(down(R[i + 1])); push(down(L[i + 1]))
           tris += 2

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { advance, announce, buildTramNet, headOf, reverseOnTrack, trailAlong } from './Trams'
+import { advance, announce, buildTramNet, headOf, limit, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
-import { lineColor, lineSignTexture, logoTexture } from './transit'
+import { airportSignTexture, lineColor, lineSignTexture, logoTexture, planeSideTexture } from './transit'
 
 // Trenes de Transportes Nacionales Govinda: corren por layout.trainNet siguiendo su línea (doc.lines kind 'tren'),
 // paran en las estaciones (rápido: solo en las centrales; local y regional: en todas), en la cabecera esperan y
@@ -17,7 +17,7 @@ const LEN = NSEC * SEC + (NSEC - 1) * GAP
 const VMAX = { rapido: 36, regional: 28, local: 22 }
 const ACC = 0.7
 // Tren que maneja o en el que viaja el usuario (como tramLive)
-export const trainLive = { trains: [], net: null, driven: null, ridden: null, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
+export const trainLive = { trains: [], net: null, driven: null, ridden: null, inside: false, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
 const DEC = 0.9
 
 function pushTrail(tr, p) {
@@ -40,6 +40,55 @@ function trailAt(tr, s) {
 function resetTrail(tr, net) {
   tr.trail = trailAlong(tr, net, LEN + 6)
 }
+// Distancia a la próxima detención (estación donde para o cabecera) siguiendo el camino que va a tomar, hasta 1,5 km:
+// a 130 km/h frena ~700 m antes (antes solo miraba la vía actual y entraba lanzado a la estación de la vía siguiente)
+function stopAhead(tr, net, type, rnd) {
+  let dist = 0
+  let ti
+  let d
+  let dir
+  if (tr.li !== undefined && tr.li !== null) {
+    const l = net.links[tr.li]
+    dist = l.total - tr.s
+    ti = l.j
+    dir = l.ej ? -1 : 1
+    d = l.ej ? net.T[ti].total - net.T[ti].cuts[1] : net.T[ti].cuts[0]
+  } else {
+    ti = tr.ti
+    d = tr.d
+    dir = tr.dir
+  }
+  for (let lvl = 0; lvl < 6 && dist < 1500; lvl++) {
+    const t = net.T[ti]
+    let best = null
+    for (const st of t.stops) {
+      if (type === 'rapido' && !st.central) continue
+      if (lvl === 0 && ti === tr.ti && tr.ti * 1000 + Math.round(st.d) === tr.lastStop) continue
+      const a = (st.d - d) * dir
+      if (a < (lvl === 0 && ti === tr.ti && (tr.li === undefined || tr.li === null) ? -1 : 0)) continue
+      if (best === null || a < best) best = a
+    }
+    if (best !== null) return dist + best
+    const end = dir > 0 ? 1 : 0
+    const lim = limit(t, end)
+    let opts = t.next[end]
+    if (tr.line !== undefined && net.lines[tr.line]) opts = opts.filter((li) => net.lines[tr.line].set.has(net.links[li].j) && net.links[li].j !== ti)
+    dist += Math.max(0, (lim - d) * dir)
+    if (!opts.length) return dist - 2
+    let pick = opts[0]
+    if (lvl === 0 && (tr.li === undefined || tr.li === null)) {
+      if (tr.nextPick === undefined || !opts.includes(tr.nextPick)) tr.nextPick = opts[Math.floor(rnd() * opts.length)]
+      pick = tr.nextPick
+    }
+    const l = net.links[pick]
+    dist += l.total
+    ti = l.j
+    dir = l.ej ? -1 : 1
+    d = l.ej ? net.T[ti].total - net.T[ti].cuts[1] : net.T[ti].cuts[0]
+  }
+  return Infinity
+}
+
 function sections(tr) {
   const out = []
   for (let k = 0; k < NSEC; k++) {
@@ -150,6 +199,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
         if (best) t.stops.push({ d: best.d, central: s.central, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
       }
     }
+    // Línea al aeropuerto: por nombre o porque para en una estación "Aeropuerto"
+    for (const l of net.lines || []) l.air = l.type === 'rapido' && (/aeropuerto/i.test(l.name || '') || [...l.set].some((ti) => net.T[ti]?.stops?.some((st) => /aeropuerto/i.test(st.name))))
     return { trains, rnd }
   }, [net, stations])
   useEffect(() => {
@@ -214,6 +265,11 @@ export function Trains({ trainNet, lines, stations = [] }) {
           target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, (lim - tr.d) * tr.dir - 2)) + 0.6)
         }
       }
+      // Estación o cabecera más adelante, también en las vías siguientes: frena a tiempo
+      {
+        const sa = stopAhead(tr, net, type, rnd)
+        if (sa < Infinity) target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, sa - 1)) + 0.4)
+      }
       // Otro tren adelante
       const h = headOf(tr, net)
       const fx = Math.sin(h.ry)
@@ -262,7 +318,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
         const col = net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num || 7)
         tr.secs.forEach((s, si) => {
           // Coche donde va sentado el usuario: por fuera no se dibuja (se ve el interior)
-          if (si === 1 && per === 'all' && tr === trainLive.ridden) return
+          if (si === 1 && per === 'all' && tr === trainLive.ridden && trainLive.inside) return
           if (per === 'front' && si !== 0) return
           if (per === 'back' && si !== NSEC - 1) return
           const zz = per === 'front' ? SEC / 2 - 0.6 : per === 'back' ? -SEC / 2 - 0.05 : p[3]
@@ -285,9 +341,11 @@ export function Trains({ trainNet, lines, stations = [] }) {
     trains.forEach((tr, i) => {
       const g = decals.current[i]
       if (!g || !tr.secs) return
-      const [front, back, l1, l2] = g.children
+      const [front, back, l1, l2, ...planes] = g.children
       const num = net.lines[tr.line]?.num || 0
-      for (const m of [front, back]) if (m.userData.num !== num) (m.material = signMat(num)), (m.userData.num = num)
+      const air = isAirLine(net.lines[tr.line])
+      const sk = (air ? 'a' : '') + num
+      for (const m of [front, back]) if (m.userData.num !== sk) (m.material = signMat(num, air)), (m.userData.num = sk)
       const put = (m, s, x, y, z, rot) => {
         m.position.set(s.x, s.y, s.z)
         m.rotation.set(0, s.ry, 0)
@@ -300,6 +358,14 @@ export function Trains({ trainNet, lines, stations = [] }) {
       put(back, tr.secs[NSEC - 1], 0, 4.0, -SEC / 2 - 0.08, Math.PI)
       put(l1, tr.secs[2], 1.53, 1.6, 0, Math.PI / 2)
       put(l2, tr.secs[2], -1.53, 1.6, 0, -Math.PI / 2)
+      // Avión a los dos costados de los coches 1, 3 y 5 (mirando hacia adelante del tren)
+      planes.forEach((m, j) => {
+        m.visible = air
+        if (!air) return
+        const si = [0, 2, 4][j >> 1]
+        const sd = j & 1 ? -1 : 1
+        put(m, tr.secs[si], sd * 1.54, 2.6, si === 2 ? -4.5 : 0, sd * Math.PI / 2)
+      })
     })
   })
 
@@ -329,6 +395,10 @@ export function Trains({ trainNet, lines, stations = [] }) {
           <mesh geometry={decalGeo} material={signMat(0)} scale={[1.8, 0.36, 1]} raycast={() => null} />
           <mesh geometry={decalGeo} material={logoMat} scale={[6, 1.12, 1]} raycast={() => null} />
           <mesh geometry={decalGeo} material={logoMat} scale={[6, 1.12, 1]} raycast={() => null} />
+          {[0, 1, 2, 3, 4, 5].map((j) => (
+            // Costado derecho (j par): la cara mira a +x y su +x va hacia atrás → avión mirando a la izquierda
+            <mesh key={j} geometry={decalGeo} material={planeMats[j & 1 ? 0 : 1]} scale={[8, 2, 1]} visible={false} raycast={() => null} />
+          ))}
         </group>
       ))}
     </group>
@@ -336,10 +406,14 @@ export function Trains({ trainNet, lines, stations = [] }) {
 }
 const decalGeo = new THREE.PlaneGeometry(1, 1)
 const signMats = new Map()
-const signMat = (num) => {
-  if (!signMats.has(num)) signMats.set(num, new THREE.MeshBasicMaterial({ map: lineSignTexture(num), toneMapped: false }))
-  return signMats.get(num)
+const signMat = (num, air) => {
+  const k = (air ? 'a' : '') + num
+  if (!signMats.has(k)) signMats.set(k, new THREE.MeshBasicMaterial({ map: air ? airportSignTexture(num) : lineSignTexture(num), toneMapped: false }))
+  return signMats.get(k)
 }
+const planeMats = [false, true].map((left) => new THREE.MeshStandardMaterial({ map: planeSideTexture(left), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 }))
+// Línea que va al aeropuerto (nombre con "aeropuerto"): cartel con avión y aviones en los costados
+const isAirLine = (l) => !!l?.air
 const logoMat = new THREE.MeshStandardMaterial({ map: logoTexture(), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })
 
 // Clic sobre un tren (Mirar): el más cercano al rayo
@@ -409,6 +483,7 @@ export function TrainDrive({ train, onExit }) {
     return () => {
       trainLive.driven = null
       trainLive.ridden = null
+      trainLive.inside = false
       window.speechSynthesis?.cancel()
       live.player = null
       camera.fov = saved.fov
@@ -500,7 +575,7 @@ export function TrainDrive({ train, onExit }) {
       if (here && here.name !== A.here) {
         A.here = here.name
         A.next = here.name
-        say(`Estación ${here.name}.`)
+        say(/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`)
       } else if (!here && next && next.name !== A.next && Math.abs(train.v) > 2 && !train.endAt) {
         A.next = next.name
         A.here = null
@@ -577,6 +652,7 @@ export function TrainDrive({ train, onExit }) {
     const g = inner.current
     if (g) {
       g.visible = rider && view.current === 'adentro'
+      trainLive.inside = g.visible
       if (g.visible) {
         g.position.set(s0.x, s0.y, s0.z)
         g.rotation.set(0, s0.ry, 0)

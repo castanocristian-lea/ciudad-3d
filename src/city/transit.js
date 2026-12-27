@@ -7,6 +7,102 @@ export const lineColor = (num) => (num ? LINE_COLORS[(num - 1) % LINE_COLORS.len
 
 const signCache = new Map()
 // Cartel de destino: número de línea en naranja LED, con un cuadrito del color de la línea
+// Avión de perfil (mirando a la derecha) en un contexto 2D: x, y = centro, s = largo
+export function drawPlane(g, x, y, s, color) {
+  g.save()
+  g.translate(x, y)
+  g.scale(s / 100, s / 100)
+  g.fillStyle = color
+  g.beginPath()
+  // fuselaje
+  g.moveTo(-48, -2)
+  g.quadraticCurveTo(-50, -7, -42, -8)
+  g.lineTo(38, -8)
+  g.quadraticCurveTo(52, -6, 50, 0)
+  g.quadraticCurveTo(48, 6, 36, 6)
+  g.lineTo(-40, 6)
+  g.closePath()
+  g.fill()
+  // ala (hacia abajo y atrás), estabilizador y deriva
+  g.beginPath()
+  g.moveTo(10, 2)
+  g.lineTo(-14, 30)
+  g.lineTo(-22, 30)
+  g.lineTo(-6, 2)
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  g.moveTo(8, -6)
+  g.lineTo(-6, -22)
+  g.lineTo(-12, -22)
+  g.lineTo(-4, -6)
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  g.moveTo(-34, -7)
+  g.lineTo(-46, -30)
+  g.lineTo(-52, -30)
+  g.lineTo(-48, -4)
+  g.closePath()
+  g.fill()
+  g.restore()
+}
+
+// Cartel LED del tren al aeropuerto: avión + AEROPUERTO
+export function airportSignTexture(num) {
+  const k = 'air' + num
+  if (signCache.has(k)) return signCache.get(k)
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 64
+  const g = c.getContext('2d')
+  g.fillStyle = '#0c0c0c'
+  g.fillRect(0, 0, 256, 64)
+  g.fillStyle = lineColor(num)
+  g.fillRect(6, 8, 56, 48)
+  drawPlane(g, 34, 33, 46, '#ffffff')
+  g.fillStyle = '#ffa31a'
+  g.font = 'bold 30px "Courier New", monospace'
+  g.textAlign = 'left'
+  g.textBaseline = 'middle'
+  g.fillText('AEROPUERTO', 70, 35)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 4
+  signCache.set(k, t)
+  return t
+}
+
+const sidePlanes = {}
+// Avión grande para el costado de los coches (fondo transparente, con estela); left = el avión mira a la izquierda
+// (el texto se lee igual)
+export function planeSideTexture(left = false) {
+  if (sidePlanes[left]) return sidePlanes[left]
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 128
+  const g = c.getContext('2d')
+  g.fillStyle = 'rgba(255,255,255,0.9)'
+  g.save()
+  if (left) {
+    g.translate(512, 0)
+    g.scale(-1, 1)
+  }
+  for (let i = 0; i < 3; i++) g.fillRect(20 + i * 30, 52 + i * 8, 150 - i * 30, 5)
+  drawPlane(g, 300, 62, 210, '#1b2a4a')
+  g.restore()
+  g.fillStyle = '#1b2a4a'
+  g.font = 'bold 30px system-ui, sans-serif'
+  g.textAlign = 'left'
+  g.textBaseline = 'middle'
+  g.fillText('AEROPUERTO', left ? 300 : 20, 108)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 4
+  sidePlanes[left] = t
+  return t
+}
+
 export function lineSignTexture(num) {
   if (signCache.has(num)) return signCache.get(num)
   const c = document.createElement('canvas')

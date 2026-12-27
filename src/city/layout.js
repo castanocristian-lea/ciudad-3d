@@ -1296,6 +1296,19 @@ export function buildLayout(doc) {
         if (b.h < 0.3) b.h = 0
         else b.h = Math.max(0.1, b.trench - 0.05 - b.y)
       }
+      // Calle a nivel que cruza por encima del hueco: esos puntos son losa (deck), sin faldón hasta el fondo; se
+      // densifica a 2 m para que la losa empiece justo en el borde del hueco
+      for (const r of grade) {
+        if (r.hidden || !r.pts.some((q, i) => i && cutAt((q.x + r.pts[i - 1].x) / 2, (q.z + r.pts[i - 1].z) / 2))) continue
+        const P = densify(r.pts, 2)
+        let any = false
+        for (const q of P) {
+          if (!cutAt(q.x, q.z) || Math.abs((q.y ?? 0) - heightAt(doc.terrain, q.x, q.z)) > 1.2) continue
+          q.deck = true
+          any = true
+        }
+        if (any) r.pts = P
+      }
       // Postes del techo de la pasarela que caían en el hueco: se sacan (el techo sigue arriba)
       for (const b of L.boxes) if (b.cover && b.w < 0.7 && b.d < 0.7 && b.h > 1.5 && cutAt(b.x, b.z)) b.h = 0
       L.boxes = L.boxes.filter((b) => b.h > 0)

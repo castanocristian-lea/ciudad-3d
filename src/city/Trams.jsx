@@ -61,7 +61,7 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
 }
 
 // Hasta dónde llega el tranvía en esa punta: si hay curva, hasta donde empieza; si no, hasta el final
-const limit = (t, end) => (t.next[end].length ? (end ? t.total - t.cuts[1] : t.cuts[0]) : end ? t.total : 0)
+export const limit = (t, end) => (t.next[end].length ? (end ? t.total - t.cuts[1] : t.cuts[0]) : end ? t.total : 0)
 
 function along(pts, acc, d) {
   let i = 1
@@ -142,7 +142,8 @@ export function advance(tr, net, dist, pref, rnd) {
       if (!opts.length) return 'end'
     }
     let pick
-    if (pref === null || pref === undefined) pick = opts[Math.floor(rnd() * opts.length)]
+    // tr.nextPick = desvío ya decidido de antemano (los trenes miran adelante para frenar antes de la estación)
+    if (pref === null || pref === undefined) pick = tr.nextPick !== undefined && opts.includes(tr.nextPick) ? tr.nextPick : opts[Math.floor(rnd() * opts.length)]
     else {
       let best = null
       for (const li of opts) {
@@ -157,6 +158,7 @@ export function advance(tr, net, dist, pref, rnd) {
     }
     tr.li = pick
     tr.s = 0
+    tr.nextPick = undefined
   }
   return 'ok'
 }
@@ -831,7 +833,7 @@ export function TramDrive({ tram, onExit }) {
         A.here = here
         A.last = here
         A.next = here
-        announce(`Estación ${here}.`)
+        announce(/^(estaci[oó]n|parada)\b/i.test(here) ? `${here}.` : `Estación ${here}.`)
       } else if (!here && next && next.name !== A.next && next.name !== A.last && Math.abs(tram.v) > 1 && !tram.endAt) {
         A.next = next.name
         A.here = null
