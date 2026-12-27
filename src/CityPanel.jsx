@@ -6,7 +6,7 @@ const btn = 'rounded-lg bg-white/15 px-3 py-1.5 text-sm hover:bg-white/25 disabl
 const input =
   'w-full rounded-lg bg-white/90 px-3 py-1.5 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-sky-400'
 
-export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames, onReset, doc, onImport }) {
+export default function CityPanel({ cities, current, night, time, onCreate, onOpen, onRename, onDelete, onToggleNight, onCollapse, showNames, onToggleNames, onReset, doc, onImport, onSmart }) {
   const [confirmReset, setConfirmReset] = useState(false)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -103,6 +103,15 @@ export default function CityPanel({ cities, current, night, time, onCreate, onOp
           <button className={btn} onClick={onToggleNames} title={showNames ? 'Ocultar los nombres' : 'Mostrar los nombres'}>
             {showNames ? '🏷️ Nombres' : '🚫 Nombres'}
           </button>
+          {onSmart && (
+            <button
+              className={`${btn} ${doc?.smart ? '!bg-emerald-600 !text-white' : ''}`}
+              onClick={onSmart}
+              title="La ciudad decide sola mano única o doble mano, Pare / Ceda el paso en los cruces en T, velocidad máxima en avenidas y Escuela junto a los colegios (los semáforos y sendas de los cruces ya salen solos). Se rehace al abrir y al trazar calles."
+            >
+              🚦 Señalización inteligente {doc?.smart ? '✓' : ''}
+            </button>
+          )}
           {onReset && (
             <button className={btn} onClick={() => setConfirmReset(true)} title="Borrar todo y dejar la ciudad vacía">
               🧹 Vaciar

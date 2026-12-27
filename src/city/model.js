@@ -1043,6 +1043,183 @@ export function tramThroughRings(doc) {
   return out
 }
 
+// Señalización inteligente (doc.smart): la ciudad decide mano única (calles comunes en cuadrícula, alternando como
+// en Buenos Aires; doc.oneway[clave] = 1 de la 1.ª a la 2.ª esquina de la clave, −1 al revés), "Pare" o "Ceda el paso"
+// en los cruces en T, velocidad máxima en avenidas y "Escuela" alrededor de los colegios. Lo que pone lleva auto 'smart'
+// y se rehace cada vez (lo puesto a mano no se toca). Semáforos y sendas de los cruces ya los pone layout solo.
+export function clearSmart(doc) {
+  const places = { ...doc.places }
+  let n = 0
+  for (const [k, p] of Object.entries(places)) if (p.auto === 'smart') delete places[k], n++
+  if (!n && !doc.oneway) return doc
+  const out = { ...doc, places }
+  delete out.oneway
+  return out
+}
+export function smartTraffic(doc) {
+  let out = clearSmart(doc)
+  const E = [...deriveEdges(out).values()].filter((e) => !e.rail && e.kind !== 'peatonal')
+  const N = out.nodes
+  const ringNodes = new Set(Object.values(out.roundabouts || {}).flatMap((r) => r.ring || []))
+  const deg = {}
+  const at = {}
+  for (const e of E) {
+    for (const n of [e.a, e.b]) {
+      deg[n] = (deg[n] || 0) + 1
+      ;(at[n] ||= []).push(e)
+    }
+  }
+  const byKey = new Map(E.map((e) => [e.key, e]))
+  const hwOf = (e) => e.hw || (e.kind === 'bulevar' ? 14 : e.kind === 'avenida' ? 10 : KIND_HW[e.kind] || (out.road || 10) / 2)
+  const rank = (e) => (e.kind === 'autopista' || e.kind === 'autovia' ? 3 : e.kind === 'avenida' || e.kind === 'bulevar' ? 2 : 1)
+  const plain = (e) => !e.kind && !e.lane && !e.bridge && !e.oneway && !ringNodes.has(e.a) && !ringNodes.has(e.b) && !N[e.a]?.lv && !N[e.b]?.lv
+  // 1) Mano única alternada en calles comunes largas
+  const oneway = {}
+  const lines = streetLines(out).lines.filter((l) => l.keys.length >= 3 && l.keys.every((k) => byKey.has(k) && plain(byKey.get(k))))
+  const info = []
+  for (const l of lines) {
+    const ed = l.keys.map((k) => byKey.get(k))
+    const v0 = { x: N[ed[0].b].x - N[ed[0].a].x, z: N[ed[0].b].z - N[ed[0].a].z }
+    let ux = 0
+    let uz = 0
+    const nodes = new Set()
+    for (const e of ed) {
+      let vx = N[e.b].x - N[e.a].x
+      let vz = N[e.b].z - N[e.a].z
+      if (vx * v0.x + vz * v0.z < 0) (vx = -vx), (vz = -vz)
+      ux += vx
+      uz += vz
+      nodes.add(e.a).add(e.b)
+    }
+    const ul = Math.hypot(ux, uz) || 1
+    ux /= ul
+    uz /= ul
+    // Las dos puntas tienen que seguir a otras calles (si no, quedaría una calle sin salida de mano única)
+    const ends = [...nodes].filter((n) => l.keys.filter((k) => k.split('|').includes(n)).length === 1)
+    if (ends.some((n) => (deg[n] || 0) < 3)) continue
+    let th = Math.atan2(uz, ux)
+    if (th < 0) th += Math.PI
+    if (th >= Math.PI) th -= Math.PI
+    if (th > Math.PI / 2) (th -= Math.PI), (ux = -ux), (uz = -uz)
+    const mx = [...nodes].reduce((t, n) => t + N[n].x, 0) / nodes.size
+    const mz = [...nodes].reduce((t, n) => t + N[n].z, 0) / nodes.size
+    info.push({ l, ux, uz, th, off: -Math.sin(th) * mx + Math.cos(th) * mz })
+  }
+  const buckets = {}
+  for (const it of info) (buckets[Math.round(it.th / (Math.PI / 18))] ||= []).push(it)
+  for (const list of Object.values(buckets)) {
+    list.sort((a, b) => a.off - b.off)
+    list.forEach((it, i) => {
+      const sg = i % 2 ? -1 : 1
+      for (const k of it.l.keys) {
+        const [k0, k1] = k.split('|')
+        const v = (N[k1].x - N[k0].x) * it.ux + (N[k1].z - N[k0].z) * it.uz
+        oneway[k] = v * sg > 0 ? 1 : -1
+      }
+    })
+  }
+  // Sin esquinas trampa: si una calle de mano única lleva a una esquina de la que no se puede salir (o sale de una a
+  // la que no se puede llegar), esa calle entera vuelve a doble mano
+  const lineOf = {}
+  info.forEach((it, i) => it.l.keys.forEach((k) => (lineOf[k] = i)))
+  for (let pass = 0; pass < 8; pass++) {
+    const dirOf = (e) => {
+      if (e.oneway) return e.oneway > 0 ? [e.a, e.b] : [e.b, e.a]
+      const v = oneway[e.key]
+      if (!v) return null
+      const [k0, k1] = e.key.split('|')
+      return v > 0 ? [k0, k1] : [k1, k0]
+    }
+    const outN = {}
+    const inN = {}
+    for (const e of E) {
+      const d = dirOf(e)
+      if (!d) {
+        outN[e.a] = (outN[e.a] || 0) + 1
+        outN[e.b] = (outN[e.b] || 0) + 1
+        inN[e.a] = (inN[e.a] || 0) + 1
+        inN[e.b] = (inN[e.b] || 0) + 1
+      } else {
+        outN[d[0]] = (outN[d[0]] || 0) + 1
+        inN[d[1]] = (inN[d[1]] || 0) + 1
+      }
+    }
+    let bad = false
+    for (const k of Object.keys(oneway)) {
+      const d = dirOf(byKey.get(k))
+      if (!outN[d[1]] || !inN[d[0]]) {
+        for (const k2 of info[lineOf[k]].l.keys) delete oneway[k2]
+        bad = true
+      }
+    }
+    if (!bad) break
+  }
+  if (Object.keys(oneway).length) out = { ...out, oneway }
+  // ¿Se puede llegar a la esquina n por la calle e? (mano única)
+  const intoNode = (e, n) => {
+    const v = oneway[e.key]
+    if (!v) return true
+    const [k0, k1] = e.key.split('|')
+    return v > 0 ? k1 === n : k0 === n
+  }
+  const sign = (variant, e, n, distBack, extra = {}) => {
+    // Chapa a la derecha de los autos que llegan a n por e, mirándolos
+    const o = e.a === n ? e.b : e.a
+    const P = N[n]
+    const Q = N[o]
+    const l = Math.hypot(P.x - Q.x, P.z - Q.z) || 1
+    if (l < distBack + 6) return
+    const ux = (P.x - Q.x) / l
+    const uz = (P.z - Q.z) / l
+    const hw = hwOf(e)
+    const x = P.x - ux * distBack - uz * (hw + 1.3)
+    const z = P.z - uz * distBack + ux * (hw + 1.3)
+    const fy = Math.atan2(-ux, -uz)
+    out = addPlace(out, { type: 'senal', variant, x, y: Math.max(0, heightAt(out.terrain, x, z)), z, ry: fy - Math.PI / 2, auto: 'smart', ...extra })
+  }
+  // 2) Cruces en T: la calle que llega lleva Pare (si desemboca en una avenida) o Ceda el paso
+  for (const [n, list] of Object.entries(at)) {
+    if (list.length !== 3 || ringNodes.has(n) || N[n]?.lv) continue
+    const dirs = list.map((e) => {
+      const o = e.a === n ? e.b : e.a
+      const l = Math.hypot(N[o].x - N[n].x, N[o].z - N[n].z) || 1
+      return { e, x: (N[o].x - N[n].x) / l, z: (N[o].z - N[n].z) / l }
+    })
+    let through = null
+    for (let i = 0; i < 3; i++)
+      for (let j = i + 1; j < 3; j++) if (dirs[i].x * dirs[j].x + dirs[i].z * dirs[j].z < -0.85) through = [i, j]
+    if (!through) continue
+    const stem = dirs[3 - through[0] - through[1]].e
+    if (stem.bridge || !intoNode(stem, n)) continue
+    const main = Math.max(rank(dirs[through[0]].e), rank(dirs[through[1]].e))
+    if (rank(stem) > main) continue
+    const R = Math.max(...list.map(hwOf))
+    sign(main > rank(stem) ? 'pare' : 'ceda', stem, n, R + 4)
+  }
+  // 3) Velocidad máxima 60 al principio de cada avenida (en los dos sentidos)
+  for (const l of streetLines(out).lines) {
+    const ed = l.keys.map((k) => byKey.get(k)).filter(Boolean)
+    if (!ed.length || !(ed[0].kind === 'avenida' || ed[0].kind === 'bulevar')) continue
+    for (const e of [ed[0], ed[ed.length - 1]]) {
+      for (const n of [e.a, e.b]) if ((deg[n] || 0) !== 2 || true) {
+        const o = e.a === n ? e.b : e.a
+        if (intoNode(e, o)) sign('velocidad', e, o, hwOf(e) + 18, { name: '60' })
+        break
+      }
+    }
+  }
+  // 4) Escuela: en las calles alrededor de cada colegio
+  for (const b of Object.values(out.blocks || {})) {
+    if (b.use !== 'colegio' || b.loose) continue
+    for (let i = 0; i < b.n.length; i++) {
+      const e = byKey.get(edgeKey(b.n[i], b.n[(i + 1) % b.n.length]))
+      if (!e) continue
+      for (const n of [e.a, e.b]) if (intoNode(e, n)) sign('escuela', e, n === e.a ? e.b : e.a, -18)
+    }
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   // Aeropuerto internacional viejo (560 × 240) → central nuevo (1200 × 520), una sola vez
@@ -1074,7 +1251,8 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))), null, true)
+  const up = assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))), null, true)
+  return up.smart ? smartTraffic(up) : up
 }
 
 // ---------- Rotondas ----------
@@ -1840,6 +2018,11 @@ export function deriveEdges(doc) {
   for (const [key, lane] of Object.entries(doc.lanes || {})) {
     const e = edges.get(key)
     if (e && !e.rail) e.lane = lane
+  }
+  // Mano única decidida por la señalización inteligente (1 = de la 1.ª esquina de la clave a la 2.ª)
+  for (const [key, v] of Object.entries(doc.oneway || {})) {
+    const e = edges.get(key)
+    if (e && !e.rail && !e.oneway) e.oneway = e.a === key.split('|')[0] ? v : -v
   }
   // Calles empedradas (adoquines)
   for (const key of Object.keys(doc.pave || {})) {

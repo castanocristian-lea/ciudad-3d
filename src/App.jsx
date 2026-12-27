@@ -45,7 +45,7 @@ import Environment from './city/Environment'
 import Editor from './city/Editor'
 import { CityView, MountainTrees, Terrain, Water } from './city/CityView'
 import { buildLayout } from './city/layout'
-import { emptyDoc, setName, streetLines, tidyNetwork, upgradeDoc } from './city/model'
+import { clearSmart, emptyDoc, setName, smartTraffic, streetLines, tidyNetwork, upgradeDoc } from './city/model'
 import { fromSeed } from './city/fromSeed'
 import { DEFAULT_BLOCK, DEFAULT_VARIANTS, PLACES, USES } from './city/constants'
 import CityPanel from './CityPanel'
@@ -528,6 +528,14 @@ export default function App() {
             onCollapse={() => setMenuOpen(false)}
             showNames={showNames}
             doc={doc}
+            onSmart={
+              doc
+                ? () => {
+                    checkpoint()
+                    setDoc(doc.smart ? { ...clearSmart(doc), smart: false } : smartTraffic({ ...doc, smart: true }))
+                  }
+                : null
+            }
             onImport={
               doc
                 ? (d) => {
