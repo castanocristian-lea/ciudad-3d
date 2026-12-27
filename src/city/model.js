@@ -1981,6 +1981,9 @@ export function fitTrainStops(doc, ids) {
 // 3,5 = rieles de la estación, eje en el andén) y todas salen por atrás a una "garganta": abanico de vías (off 3,5)
 // que se juntan en un nodo de entrada, enganchado solo a la vía de tren más cercana (≤ 200 m; a una punta o partiendo
 // una vía recta). p.net = nodos; p.netSig = posición/tamaño: si cambian, se rehace todo. Estación borrada = se va.
+// Largo que los andenes de una estación central siguen afuera detrás del edificio (andén total ≈ 118 m)
+export const platformTail = (d) => Math.max(0, 118 - (d - Math.min(18, d * 0.4)))
+
 export function connectStations(doc) {
   let out = doc
   const gone = Object.entries(doc.streets || {}).filter(([, st]) => st.station && doc.places?.[st.station]?.type !== 'tren')
@@ -1994,7 +1997,7 @@ export function connectStations(doc) {
     if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
     const w = p.w || 60
     const d = p.d || 44
-    const sig = 'v5:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
+    const sig = 'v6:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -2010,6 +2013,8 @@ export function connectStations(doc) {
     const fd = Math.min(18, d * 0.4)
     const back = d - fd
     const bz = -d / 2 + back / 2
+    // Andenes del largo del tren (5 coches ≈ 104 m + margen): siguen afuera, detrás del edificio; la garganta arranca en R0
+    const R0 = -d / 2 - platformTail(d)
     // Andenes como los dibuja station(): lx = −w/2 + 5 + 7k; vías en lx + 3,5. Eje en andenes impares = 2 vías c/u
     const plat = []
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) plat.push(lx)
@@ -2037,7 +2042,7 @@ export function connectStations(doc) {
       }
       const zone = (P) => {
         const L0 = loc(P)
-        return Math.abs(L0.lx) < w / 2 + 20 && L0.lz > -d / 2 - 3 - throat - 20 && L0.lz < -d / 2 + 1
+        return Math.abs(L0.lx) < w / 2 + 20 && L0.lz > R0 - 3 - throat - 20 && L0.lz < R0 + 1
       }
       let cut = false
       for (const [m, N] of Object.entries(out.nodes)) {
@@ -2089,7 +2094,7 @@ export function connectStations(doc) {
       const ry2 = Math.atan2(t.x, t.z)
       const c2 = Math.cos(ry2)
       const s2 = Math.sin(ry2)
-      const along = throat + d / 2 + 3
+      const along = throat - R0 + 3
       const nx = M0.x + t.x * along - c2 * mid
       const nz = M0.z + t.z * along + s2 * mid
       const busy = Object.entries(out.nodes).some(([k, N]) => {
@@ -2098,7 +2103,7 @@ export function connectStations(doc) {
         const dz = N.z - nz
         const lx2 = dx * c2 - dz * s2
         const lz2 = dx * s2 + dz * c2
-        return Math.abs(lx2) < w / 2 + 6 && lz2 > -d / 2 - throat + 4 && lz2 < d / 2 + 6
+        return Math.abs(lx2) < w / 2 + 6 && lz2 > R0 - throat + 4 && lz2 < d / 2 + 6
       })
       if (!busy) {
         p = { ...p, x: nx, z: nz, ry: ry2, y: Math.max(0, heightAt(out.terrain, nx, nz)) }
@@ -2127,7 +2132,7 @@ export function connectStations(doc) {
     groups.forEach((ax, i) => {
       const gm = (ax[0] + ax[ax.length - 1]) / 2
       const thr = Math.max(40, (ax[ax.length - 1] - ax[0]) * 2.2)
-      const Ein = W2(gm, -d / 2 - 3 - thr)
+      const Ein = W2(gm, R0 - 3 - thr)
       const m = cands[i]
       let Ei = null
       if (m) {
@@ -2179,21 +2184,21 @@ export function connectStations(doc) {
       for (const lx of ax) {
         const A = id()
         const Bn = id()
-        const PA = W2(lx, -d / 2 - 3)
+        const PA = W2(lx, R0 - 3)
         const PB = W2(lx, bz + back / 2 - 4)
         out.nodes[A] = { x: PA.x, y, z: PA.z }
         out.nodes[Bn] = { x: PB.x, y, z: PB.z }
         add(A, Bn, { hidden: true, off: 3.5 })
         add(Ei, A, { off: 3.5, fan: true })
-        const run = -d / 2 - 3 - eL.lz
+        const run = R0 - 3 - eL.lz
         if (Math.abs(lx - eL.lx) > 1) {
-          const C = W2(lx, -d / 2 - 3 - run * 0.55)
+          const C = W2(lx, R0 - 3 - run * 0.55)
           out.curves[edgeKey(Ei, A)] = { x: C.x, z: C.z }
         }
         net.push(A, Bn)
       }
     })
-    const sig2 = 'v5:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig2 = 'v6:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     for (const en of entries) if (en.hook) out = hookStation(out, pid, en.E)
     out.places[pid] = { ...out.places[pid], ...p, net, netSig: sig2 + '|' + looseNear(out, p).join(',') }
   }

@@ -64,7 +64,7 @@ function stopAhead(tr, net, type, rnd) {
     for (const st of t.stops) {
       if (type === 'rapido' && !st.central) continue
       if (lvl === 0 && ti === tr.ti && tr.ti * 1000 + Math.round(st.d) === tr.lastStop) continue
-      const a = (st.d - d) * dir
+      const a = (st.d - d) * dir + (st.central ? 0 : LEN / 2)
       if (a < (lvl === 0 && ti === tr.ti && (tr.li === undefined || tr.li === null) ? -1 : 0)) continue
       if (best === null || a < best) best = a
     }
@@ -248,7 +248,9 @@ export function Trains({ trainNet, lines, stations = [] }) {
         for (const st of t.stops) {
           if (type === 'rapido' && !st.central) continue
           const key = tr.ti * 1000 + Math.round(st.d)
-          const ahead = (st.d - tr.d) * tr.dir + (tr.dir > 0 ? -LEN / 2 + SEC : -LEN / 2 + SEC) * 0
+          // Estación chica: para con el MEDIO del tren en la estación (el andén lo cubre entero); central: la trompa
+          // llega a la punta del andén
+          const ahead = (st.d - tr.d) * tr.dir + (st.central ? 0 : LEN / 2)
           if (key === tr.lastStop || ahead < -1 || ahead > 400) continue
           target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, ahead - 1)) + 0.4)
           if (ahead < 1.2) {

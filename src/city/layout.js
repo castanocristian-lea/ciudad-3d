@@ -84,7 +84,7 @@ function roundIsland(L, ro, y, r) {
   }
 }
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, edgeKey, heightAt, nodeY, sampleEdge, streetLines } from './model'
+import { deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
@@ -7063,6 +7063,27 @@ function pointOn(pts, s) {
   return null
 }
 
+// Estación chica junto a la vía: el andén sigue a los dos lados del edificio hasta cubrir el tren entero (5 coches,
+// ~104 m; el tren para con el medio en la estación): andén, borde amarillo, cerco de atrás, faroles y bancos
+const SMALL_PLAT = 112
+function longPlatform(B, glow, L, T, p, w, d, y) {
+  if (!p.railFit || w >= SMALL_PLAT) return
+  const ext = (SMALL_PLAT - w) / 2
+  const pz = -d / 2 + 3
+  for (const sd of [-1, 1]) {
+    const cx = sd * (w / 2 + ext / 2)
+    B(cx, pz, ext, 4, y, 0.8, '#bdbdbd')
+    B(cx, pz - 1.9, ext, 0.16, y + 0.8, 0.02, '#f2d43a')
+    B(cx, pz + 1.95, ext, 0.06, y + 0.8, 1.1, '#5f6368')
+    for (let k = 6; k < ext; k += 14) {
+      const lx = sd * (w / 2 + k)
+      B(lx, pz + 1.6, 0.14, 0.14, y + 0.8, 4.2, '#3a3f44')
+      glow(lx, pz + 0.6, 4.4, 5)
+      if (Math.floor(k / 14) % 2 === 0) B(lx + sd * 4, pz + 1.1, 1.6, 0.5, y + 1.2, 0.45, '#7a5a3a')
+    }
+  }
+}
+
 function station(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
@@ -7163,10 +7184,30 @@ function station(rnd, p, L, id) {
       if (!p.net) for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
       for (let lz = -back / 2 + 4; lz < back / 2 - 2; lz += 10) glow(lx, bz + lz, 5, 8)
     }
+    // Andenes al aire libre detrás del edificio hasta cubrir el tren entero (connectStations corre la garganta igual):
+    // andén, alero sobre columnas en el eje, luces, bancos y cartel con el número
+    const tail = p.net ? platformTail(d) : 0
+    if (tail > 0) {
+      const tz = -d / 2 - tail / 2
+      let an = 0
+      for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
+        an++
+        B(lx, tz, 3, tail, y, 0.9, '#bdbdbd')
+        for (const sd of [-1, 1]) B(lx + sd * 1.42, tz, 0.16, tail, y + 0.9, 0.02, '#f2d43a')
+        B(lx, tz, 3.8, tail, y + 4.2, 0.22, '#55606b')
+        for (let lz = 2; lz < tail; lz += 9) {
+          B(lx, -d / 2 - lz, 0.3, 0.3, y + 0.9, 3.3, '#55606b')
+          glow(lx, -d / 2 - lz - 4.5, 3.6, 4.2)
+          if (Math.floor(lz / 9) % 3 === 1) for (const sd of [-1, 1]) B(lx + sd * 0.7, -d / 2 - lz - 2, 0.45, 1.6, y + 1.3, 0.45, '#7a5a3a')
+        }
+        for (const lz of [tail * 0.35, tail * 0.75]) L.signs.push({ ...T.W(lx, -d / 2 - lz), y: y + 3.4, ry: p.ry, w: 2.2, h: 0.8, text: 'ANDÉN ' + an, bg: '#1f3a5f', fg: '#ffffff' })
+      }
+    }
     for (const lx of [-w / 4, w / 4]) glow(lx, d / 2 + 1.2, 5.5)
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
     L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
   } else if (p.type === 'tren' && p.twinPart) {
+    longPlatform(B, glow, L, T, p, w, d, y)
     // Andén del otro sentido (estación de ida y vuelta): andén con alero, bancos, luces y cartel, sin edificio
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
     for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
@@ -7177,6 +7218,7 @@ function station(rnd, p, L, id) {
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
     return
   } else if (p.type === 'tren') {
+    longPlatform(B, glow, L, T, p, w, d, y)
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
