@@ -996,7 +996,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }, [chain])
   const tramLine = (d) => {
     const before = new Set(Object.keys(d.lines || {}))
-    const out = assignTramLines(tramThroughRings(d), tramLineRef.current)
+    // Vías de tren nuevas cerca de una estación central: la estación se vuelve a enganchar (adapta todas las que llegan)
+    const out = assignTramLines(connectStations(tramThroughRings(d)), tramLineRef.current)
     if (!tramLineRef.current) {
       const fresh = Object.keys(out.lines || {}).filter((k) => !before.has(k))
       if (fresh.length) tramLineRef.current = fresh[fresh.length - 1]

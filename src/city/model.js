@@ -1512,7 +1512,7 @@ export function connectStations(doc) {
     if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
     const w = p.w || 60
     const d = p.d || 44
-    const sig = 'v4:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig = 'v5:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -1590,100 +1590,105 @@ export function connectStations(doc) {
       }
     }
     p = { ...p, fitDone: true }
-    // La punta de la vía que llega se acomoda a la estación (no al revés): se corre a la entrada de la garganta, en
-    // el eje detrás de la estación, y su tramo se curva para llegar derecho (la vía sale de la curva alineada)
-    if (!E) {
-      const Ein = W2(mid, -d / 2 - 3 - throat)
-      const ux = sn
-      const uz = c
-      for (const m of ends) {
+    // Vías que llegan (puntas sueltas al costado o detrás, no delante): cada una se lleva un grupo de andenes con su
+    // propia garganta; la punta se corre a la entrada de esa garganta y su tramo se curva para entrar derecho.
+    const cands = ends
+      .filter((m) => {
+        const L0 = loc(out.nodes[m])
+        return L0.lz < d / 2 - 4 && !inBlockKey(out, tE.find((e) => e.a === m || e.b === m)?.key || '')
+      })
+      .slice(0, axes.length)
+      .sort((a, b) => loc(out.nodes[a]).lx - loc(out.nodes[b]).lx)
+    const G = Math.max(1, cands.length)
+    const groups = []
+    for (let i = 0; i < G; i++) groups.push(axes.slice(Math.floor((i * axes.length) / G), Math.floor(((i + 1) * axes.length) / G)))
+    out.curves = { ...(out.curves || {}) }
+    const net = []
+    const entries = []
+    groups.forEach((ax, i) => {
+      const gm = (ax[0] + ax[ax.length - 1]) / 2
+      const thr = Math.max(40, (ax[ax.length - 1] - ax[0]) * 2.2)
+      const Ein = W2(gm, -d / 2 - 3 - thr)
+      const m = cands[i]
+      let Ei = null
+      if (m) {
         const e = tE.find((e) => e.a === m || e.b === m)
-        if (!e || inBlockKey(out, e.key)) continue
         const q = e.a === m ? e.b : e.a
         const Q = out.nodes[q]
         const M0 = out.nodes[m]
         const lenE = Math.hypot(M0.x - Q.x, M0.z - Q.z)
-        if (lenE < throat * 1.5 || Math.hypot(M0.x - Ein.x, M0.z - Ein.z) > throat + 160) continue
-        // Rumbo con el que sale el tramo desde su otra punta
-        const ctrl0 = out.curves?.[e.key]
-        let tx = (ctrl0 ? ctrl0.x : M0.x) - Q.x
-        let tz = (ctrl0 ? ctrl0.z : M0.z) - Q.z
-        const tl = Math.hypot(tx, tz) || 1
-        tx /= tl
-        tz /= tl
-        // Cruce de Q + s·t con el eje (Ein − r·u)
-        const Dx = Ein.x - Q.x
-        const Dz = Ein.z - Q.z
-        // Q + s·t = Ein − r·u  →  s·t + r·u = D
-        const det = tx * uz - tz * ux
-        let C = null
-        if (Math.abs(det) > 0.05) {
-          const sQ = (Dx * uz - Dz * ux) / det
-          const r = (tx * Dz - tz * Dx) / det
-          if (sQ > 10 && r > 10) C = { x: Q.x + tx * sQ, z: Q.z + tz * sQ }
+        if (lenE >= 40 && Math.hypot(M0.x - Ein.x, M0.z - Ein.z) < thr + 220) {
+          const ctrl0 = out.curves?.[e.key]
+          let tx = (ctrl0 ? ctrl0.x : M0.x) - Q.x
+          let tz = (ctrl0 ? ctrl0.z : M0.z) - Q.z
+          const tl = Math.hypot(tx, tz) || 1
+          tx /= tl
+          tz /= tl
+          const ux = sn
+          const uz = c
+          const Dx = Ein.x - Q.x
+          const Dz = Ein.z - Q.z
+          const det = tx * uz - tz * ux
+          let C = null
+          if (Math.abs(det) > 0.05) {
+            const sQ = (Dx * uz - Dz * ux) / det
+            const r = (tx * Dz - tz * Dx) / det
+            if (sQ > 10 && r > 10) C = { x: Q.x + tx * sQ, z: Q.z + tz * sQ }
+          }
+          if (!C) C = { x: Ein.x - ux * Math.min(200, lenE * 0.4), z: Ein.z - uz * Math.min(200, lenE * 0.4) }
+          out.nodes = { ...out.nodes, [m]: { ...M0, x: Ein.x, z: Ein.z } }
+          out.curves[e.key] = { x: C.x, z: C.z }
+          Ei = m
+        } else {
+          // Tramo corto: entrada nueva y la punta se engancha con una curva que sale derecho
+          Ei = id()
+          out.nodes[Ei] = { x: Ein.x, y, z: Ein.z }
+          const k = edgeKey(m, Ei)
+          const [x1, x2] = k.split('|')
+          out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tren', station: pid, hook: true }
+          const t = outDir(m)
+          const dd = Math.hypot(Ein.x - M0.x, Ein.z - M0.z)
+          out.curves[k] = { x: M0.x + t.x * dd * 0.5, z: M0.z + t.z * dd * 0.5 }
         }
-        if (!C) C = { x: Ein.x - ux * Math.min(200, lenE * 0.4), z: Ein.z - uz * Math.min(200, lenE * 0.4) }
-        out.nodes = { ...out.nodes, [m]: { ...M0, x: Ein.x, z: Ein.z } }
-        out.curves = { ...(out.curves || {}), [e.key]: { x: C.x, z: C.z } }
-        E = m
-        break
+      } else {
+        Ei = id()
+        out.nodes[Ei] = { x: Ein.x, y, z: Ein.z }
       }
-    }
-    if (!E) {
-      // Punta suelta justo detrás (sin mover la estación)
-      let bd = Infinity
-      for (const m of ends) {
-        const L0 = loc(out.nodes[m])
-        const behind = -d / 2 - 3 - L0.lz
-        if (behind < 8 || behind > throat + 80 || Math.abs(L0.lx - mid) > w / 2 + 40) continue
-        const dd = Math.hypot(L0.lx - mid, behind - throat)
-        if (dd < bd) (bd = dd), (E = m)
+      entries.push({ E: Ei, hook: !m })
+      net.push(Ei)
+      const eL = loc(out.nodes[Ei])
+      for (const lx of ax) {
+        const A = id()
+        const Bn = id()
+        const PA = W2(lx, -d / 2 - 3)
+        const PB = W2(lx, bz + back / 2 - 4)
+        out.nodes[A] = { x: PA.x, y, z: PA.z }
+        out.nodes[Bn] = { x: PB.x, y, z: PB.z }
+        add(A, Bn, { hidden: true, off: 3.5 })
+        add(Ei, A, { off: 3.5, fan: true })
+        const run = -d / 2 - 3 - eL.lz
+        if (Math.abs(lx - eL.lx) > 1) {
+          const C = W2(lx, -d / 2 - 3 - run * 0.55)
+          out.curves[edgeKey(Ei, A)] = { x: C.x, z: C.z }
+        }
+        net.push(A, Bn)
       }
-    }
-    if (!E) {
-      E = id()
-      const Q = W2(mid, -d / 2 - 3 - throat)
-      out.nodes[E] = { x: Q.x, y, z: Q.z }
-    }
-    // Las demás vías sueltas cercanas también entran a la garganta (varias líneas salen de la estación)
-    const extra = ends.filter((m) => m !== E)
-    const eL = loc(out.nodes[E])
-    out.curves = { ...(out.curves || {}) }
-    const net = [E]
-    for (const lx of axes) {
-      const A = id()
-      const Bn = id()
-      const PA = W2(lx, -d / 2 - 3)
-      const PB = W2(lx, bz + back / 2 - 4)
-      out.nodes[A] = { x: PA.x, y, z: PA.z }
-      out.nodes[Bn] = { x: PB.x, y, z: PB.z }
-      add(A, Bn, { hidden: true, off: 3.5 })
-      add(E, A, { off: 3.5, fan: true })
-      // Curva: sale del andén derecho (paralela) y se abre hacia la entrada
-      const run = -d / 2 - 3 - eL.lz
-      if (Math.abs(lx - eL.lx) > 1) {
-        const C = W2(lx, -d / 2 - 3 - run * 0.55)
-        out.curves[edgeKey(E, A)] = { x: C.x, z: C.z }
-      }
-      net.push(A, Bn)
-    }
-    for (const m of extra) {
-      if (net.includes(m)) continue
-      const k = edgeKey(m, E)
-      const [x1, x2] = k.split('|')
-      out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tren', station: pid, hook: true }
-      // Curva: sale derecho de su punta y entra a la garganta
-      const t = outDir(m)
-      const M0 = out.nodes[m]
-      const N0 = out.nodes[E]
-      const dd = Math.hypot(N0.x - M0.x, N0.z - M0.z)
-      out.curves[k] = { x: M0.x + t.x * dd * 0.5, z: M0.z + t.z * dd * 0.5 }
-    }
-    const sig2 = 'v4:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
-    out.places[pid] = { ...p, net, netSig: sig2 }
-    out = hookStation(out, pid, E)
+    })
+    const sig2 = 'v5:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    for (const en of entries) if (en.hook) out = hookStation(out, pid, en.E)
+    out.places[pid] = { ...out.places[pid], ...p, net, netSig: sig2 + '|' + looseNear(out, p).join(',') }
   }
   return out
+}
+
+// Puntas sueltas de vía de tren a ≤ 250 m de una estación (si cambian, la estación se vuelve a enganchar)
+function looseNear(doc, p) {
+  const dg = {}
+  for (const e of deriveEdges(doc).values()) if (e.rail === 'tren' || e.lane === 'tren') for (const m of [e.a, e.b]) dg[m] = (dg[m] || 0) + (e.station ? 9 : 1)
+  return Object.entries(dg)
+    .filter(([m, k]) => k === 1 && doc.nodes[m] && !doc.nodes[m].lv && Math.hypot(doc.nodes[m].x - p.x, doc.nodes[m].z - p.z) < 250)
+    .map(([m]) => m)
+    .sort()
 }
 
 // ¿La cuadra es borde de alguna manzana?
