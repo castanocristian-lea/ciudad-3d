@@ -1220,6 +1220,98 @@ export function smartTraffic(doc) {
   return out
 }
 
+// Puntas sueltas de calles/avenidas que quedaron encima del asfalto de otra (recta o curva) sin unirse: se parte la
+// otra justo ahí (en una curva, la Bézier se parte en dos con de Casteljau, misma forma) y la punta se funde en ese
+// nodo; si cae cerca de una esquina de la otra, se funde en esa esquina. Corre en upgradeDoc y al trazar.
+export function joinEndsOnRoads(doc) {
+  let out = doc
+  for (let guard = 0; guard < 300; guard++) {
+    const E = [...deriveEdges(out).values()]
+    const deg = {}
+    for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+    const ring = new Set(Object.values(out.roundabouts || {}).flatMap((r) => r.ring || []))
+    const N = out.nodes
+    const hwOf = (e) => e.hw || KIND_HW[e.kind] || (out.road || 10) / 2
+    let did = false
+    for (const e0 of E) {
+      if (e0.rail || e0.bridge) continue
+      for (const dn of [e0.a, e0.b]) {
+        const P = N[dn]
+        if (deg[dn] !== 1 || !P || P.lv || P.lot || ring.has(dn) || String(dn).startsWith('dep:')) continue
+        const hw0 = hwOf(e0)
+        let best = null
+        for (const e of E) {
+          if (e === e0 || e.rail || e.bridge || e.a === dn || e.b === dn) continue
+          const A = N[e.a]
+          const B = N[e.b]
+          if (!A || !B || A.lv || B.lv) continue
+          const hw = hwOf(e)
+          if (Math.min(A.x, B.x) - hw - 60 > P.x || Math.max(A.x, B.x) + hw + 60 < P.x || Math.min(A.z, B.z) - hw - 60 > P.z || Math.max(A.z, B.z) + hw + 60 < P.z) continue
+          const pts = sampleEdge(out, e.a, e.b)
+          for (let i = 1; i < pts.length; i++) {
+            const Q = pts[i - 1]
+            const R = pts[i]
+            const ex = R.x - Q.x
+            const ez = R.z - Q.z
+            const l2 = ex * ex + ez * ez || 1
+            const u = Math.max(0, Math.min(1, ((P.x - Q.x) * ex + (P.z - Q.z) * ez) / l2))
+            const d = Math.hypot(P.x - Q.x - ex * u, P.z - Q.z - ez * u)
+            if (d <= hw + Math.min(3, hw0 * 0.3) && (!best || d < best.d)) best = { e, d, t: (i - 1 + u) / (pts.length - 1), x: Q.x + ex * u, z: Q.z + ez * u, hw }
+          }
+        }
+        if (!best) continue
+        const { e, hw } = best
+        const A = N[e.a]
+        const B = N[e.b]
+        // Cerca de una esquina de la otra: ahí mismo
+        const near = [e.a, e.b].find((k) => Math.hypot(N[k].x - best.x, N[k].z - best.z) < hw + hw0 + 2)
+        if (near) {
+          out = mergeNodes(out, dn, near)
+          did = true
+          break
+        }
+        if (e.inBlock || !out.streets[e.key]) continue
+        // Partir la otra calle en t
+        const t = best.t
+        const C = out.curves?.[e.key]
+        const old = out.streets[e.key]
+        const next = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, curves: { ...(out.curves || {}) }, lanes: { ...(out.lanes || {}) }, pave: { ...(out.pave || {}) }, streetNames: { ...(out.streetNames || {}) } }
+        const id = `n${next.nextId}`
+        next.nextId = next.nextId + 1
+        const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k })
+        let M
+        let c1 = null
+        let c2 = null
+        if (C) {
+          c1 = lerp(A, C, t)
+          c2 = lerp(C, B, t)
+          M = lerp(c1, c2, t)
+        } else M = lerp(A, B, t)
+        next.nodes[id] = { x: M.x, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t, z: M.z }
+        delete next.streets[e.key]
+        delete next.curves[e.key]
+        for (const [p0, p1, cc] of [
+          [e.a, id, c1],
+          [id, e.b, c2],
+        ]) {
+          const k2 = edgeKey(p0, p1)
+          const [x1, x2] = k2.split('|')
+          next.streets[k2] = { ...old, a: x1, b: x2 }
+          if (cc) next.curves[k2] = cc
+          for (const m of ['lanes', 'pave', 'streetNames']) if (out[m]?.[e.key]) next[m][k2] = out[m][e.key]
+        }
+        for (const m of ['lanes', 'pave', 'streetNames']) delete next[m][e.key]
+        out = mergeNodes(next, dn, id)
+        did = true
+        break
+      }
+      if (did) break
+    }
+    if (!did) break
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   // Aeropuerto internacional viejo (560 × 240) → central nuevo (1200 × 520), una sola vez
@@ -1251,7 +1343,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))), null, true)
+  const up = assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinEndsOnRoads(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))))), null, true)
   return up.smart ? smartTraffic(up) : up
 }
 

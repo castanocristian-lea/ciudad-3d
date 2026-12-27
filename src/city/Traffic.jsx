@@ -248,6 +248,9 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     const ringNear = {}
     const ringNode = new Set()
     for (const x of R) if (x.ok && x.r.ring) ringNode.add(x.a), ringNode.add(x.b)
+    // Cruces de autopista/autovía: sin semáforo ni espera (no hay luces ahí): se incorporan mirando adelante
+    const hwyNode = new Set()
+    for (const x of R) if (x.ok && (x.r.kind === 'autopista' || x.r.kind === 'autovia')) hwyNode.add(x.a), hwyNode.add(x.b)
     for (const s of st) {
       const x = R[s.ri]
       if (x.r.ring) {
@@ -275,7 +278,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         let want = s.vmax
         // Semáforo en la esquina a la que llega
         if (s.em) want = s.vmax * 1.45
-        if ((at[node]?.length || 0) >= 4 && !s.em) {
+        if ((at[node]?.length || 0) >= 4 && !s.em && !hwyNode.has(node)) {
           const light = signalLight(s.dir > 0 ? x.axisB : x.axisA, t)
           const stop = remain - (nodeR[node] + 4)
           if (light !== 'g' && stop > -0.5 && !(light === 'y' && stop < 3)) want = Math.min(want, Math.max(0, stop) * 0.9)
@@ -289,7 +292,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             s.yieldT = (s.yieldT || 0) + k
             if (s.yieldT < 4) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
-        } else if (!onRing && !s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
+        } else if (!onRing && !s.em && !hwyNode.has(node) && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           // Esquina sin semáforo ocupada: espera, pero no más de 6 s (si no, toda la esquina queda trabada)
           const stop = remain - (nodeR[node] + 3)
           if (stop > -1 && stop < 25) {

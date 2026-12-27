@@ -566,7 +566,19 @@ export function buildLayout(doc) {
             strip(L, sp, sd * (hw + 1.3), 2.5, 0.02, 0.16, '#bdb8ad')
             strip(L, sp, sd * (hw + 0.1), 0.25, 0.02, 0.2, '#8f8b84')
           }
+      // Punta del puente en una esquina con otras calles: barandas, muros, torres y faroles del puente no se meten
+      // en el cruce (terminan en el borde de la calle más ancha que llega ahí)
+      const trims = []
+      for (const n of [e.a, e.b]) {
+        const os = (atNode[n] || []).filter((o) => o.key !== e.key)
+        if (os.length) trims.push({ x: doc.nodes[n].x, z: doc.nodes[n].z, r: Math.max(...os.map((o) => o.hw || half)) + 1.5 })
+      }
       LISTS.forEach((k, i) => {
+        if (trims.length) {
+          const tail = L[k].slice(before[i]).filter((it) => it.x === undefined || !trims.some((t) => Math.hypot(it.x - t.x, it.z - t.z) < t.r))
+          L[k].length = before[i]
+          L[k].push(...tail)
+        }
         for (let j = before[i]; j < L[k].length; j++) L[k][j].keep = true
       })
     }
@@ -620,7 +632,12 @@ export function buildLayout(doc) {
     roadNodes.add(e.a).add(e.b)
     const tl = pathLen(pts)
     if (ROAD_W[e.kind]) {
-      addHighway(L, pts, hw, e.kind)
+      // En un cruce con otras calles, separador, barandas y líneas terminan antes (no cruzan la intersección)
+      const trimAt = (n) => {
+        const os = (atNode[n] || []).filter((o) => o.key !== e.key)
+        return os.length ? Math.max(...os.map((o) => o.hw || half)) + 2 : 2
+      }
+      addHighway(L, pts, hw, e.kind, trimAt(e.a), trimAt(e.b))
       continue
     }
     e.endA = endR[e.key + '@' + e.a] ? rEnd(e, e.a, 0) : 0
@@ -658,7 +675,13 @@ export function buildLayout(doc) {
       }
     }
     // Puentes: faroles sobre el borde, junto a la baranda (cada 24 m, siguiendo el arco)
-    else if (e.bridge) addStreetLamps(L.lamps, pts, hw + 0.25, 4, 4)
+    else if (e.bridge) {
+      const sk = (n) => {
+        const os = (atNode[n] || []).filter((o) => o.key !== e.key)
+        return os.length ? Math.max(...os.map((o) => o.hw || half)) + 3 : 4
+      }
+      addStreetLamps(L.lamps, pts, hw + 0.25, sk(e.a), sk(e.b))
+    }
   }
   // Esquinas elevadas o bajo nivel: piso propio y muro alrededor donde no llega ninguna calle (si no, en las curvas
   // quedaba un hueco en el codo y los muros de cada tramo se cruzaban)
@@ -1609,11 +1632,12 @@ function addWaterRails(L, pts, hw, terrain) {
 // Autopista: barrera New Jersey en el medio, 3 carriles por lado, guardarraíl y columnas de luz.
 // Autovía: cantero verde con árboles, 2 carriles por lado.
 const HW = { autopista: { med: 0.9, n: 3 }, autovia: { med: 2.2, n: 2 } }
-function addHighway(L, pts, hw, kind) {
+function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
   const H = HW[kind]
   const total = pathLen(pts)
   const lw = (hw - H.med - 0.8) / H.n
-  const out = spans(pts, 2, total - 2).out
+  if (total < t0 + t1 + 2) return
+  const out = spans(pts, t0, total - t1).out
   for (const sp of out) {
     if (kind === 'autopista') {
       strip(L, sp, 0, 0.7, 0.04, 0.5, '#c9c5bc')
@@ -1628,7 +1652,7 @@ function addHighway(L, pts, hw, kind) {
       strip(L, sp, sd * (hw - 0.15), 0.12, 0.55, 0.3, '#b8bec4')
     }
   }
-  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), 4)
+  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), t0 + 2, 9, t1 + 2)
   // Luces en el medio (autopista) o árboles en el cantero (autovía)
   let next = 10
   let acc = 0
