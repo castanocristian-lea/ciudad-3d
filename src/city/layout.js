@@ -796,6 +796,24 @@ export function buildLayout(doc) {
             const h = Math.abs(Math.sin(cx * 12.9898 + cz * 78.233) * 43758.5453) % 1
             if (h < 0.72 && s > 3 && s < l - 3) L.cars.push({ x: cx, y: yy + 0.2, z: cz, ry: ry + Math.PI / 2 * sd, color: CAR_COLORS[Math.floor(h * 97) % CAR_COLORS.length], kind: h < 0.3 ? 'sedan' : h < 0.55 ? 'hatch' : 'suv', parked: true, air: true })
           }
+        // Faroles a los dos lados (pasando las cocheras), alternados cada 24 m
+        for (let s = 10, k = 0; s < l - 4; s += 24, k++) {
+          const sd = k % 2 ? 1 : -1
+          L.lamps.push({ x: A.x + tx * s + tz * sd * (aisle + 6), y: yy, z: A.z + tz * s - tx * sd * (aisle + 6) })
+        }
+      }
+      // Cartel "P" en la punta de la playa
+      if (pts.length > 1) {
+        const A = pts[0]
+        const Bq = pts[1]
+        const l = len(A, Bq) || 1
+        const tx = (Bq.x - A.x) / l
+        const tz = (Bq.z - A.z) / l
+        const sx = A.x + tx * 4 + tz * (aisle + 6.5)
+        const sz = A.z + tz * 4 - tx * (aisle + 6.5)
+        const ry = Math.atan2(-tx, -tz)
+        L.boxes.push({ x: sx + tx * 0.12, y: A.y, z: sz + tz * 0.12, w: 0.14, d: 0.14, h: 3.4, ry, color: '#7d8186' })
+        L.signs.push({ x: sx - tx * 0.02, y: A.y + 3.9, z: sz - tz * 0.02, ry, w: 1.3, h: 1.3, text: 'P', bg: '#1565c0', fg: '#ffffff' })
       }
       continue
     }
@@ -8722,6 +8740,35 @@ function airport(rnd, p, L, id) {
     const Nr = node('r', tw / 2 + 20, roadZ)
     for (const [A, Bn, half] of [[Ng, Nc, 7], [Nl, Nc, 7], [Nc, Nr, 7]])
       L.roads.push({ key: A.k + '|' + Bn.k, pts: [{ x: A.x, y: yy, z: A.z }, { x: Bn.x, y: yy, z: Bn.z }], half, hidden: true, a: A.k, b: Bn.k, air: true })
+    // Luces y carteles (pedido 27/12: la calle y la playa estaban a oscuras y sin indicaciones)
+    const lamp = (lx, lz) => L.lamps.push({ ...P(lx, lz), y: y + 0.1 })
+    // Cartel con 2 postes detrás; mira a local +z (hacia quien llega desde el portón) salvo face = −1
+    const sign = (lx, lz, text, w, h, bg, fg, top = 4.2, face = 1) => {
+      for (const o of [-w * 0.35, w * 0.35]) {
+        const q = P(lx + o, lz - face * 0.15)
+        L.boxes.push({ ...q, y: y + 0.1, w: 0.12, d: 0.12, h: top - 0.1, ry: p.ry, color: '#7d8186' })
+      }
+      L.signs.push({ ...P(lx, lz + face * 0.05), y: y + top - h / 2, ry: p.ry + (face < 0 ? Math.PI : 0), w, h, text, bg, fg })
+    }
+    for (let z = roadZ + 14; z < D / 2 - 4; z += 24) for (const sx of [-1, 1]) lamp(sx * 10.4, z)
+    for (let x = -tw / 2 - 16; x <= tw / 2 + 16; x += 24) {
+      lamp(x, roadZ - 8.3)
+      if (Math.abs(x) > 14) lamp(x, roadZ + 8.3)
+    }
+    if (big) {
+      const gz = termZ + td / 2 + 12 + 40
+      for (let x = tw * 0.25 - tw * 0.2; x <= tw * 0.25 + tw * 0.2; x += 26) for (const zz of [-14, 14, -27, 27]) lamp(x, gz + zz)
+      sign(tw * 0.25, gz + 30, 'P  ESTACIONAMIENTO', 9, 1.6, '#1565c0', '#ffffff', 4.6)
+      sign(-tw * 0.25, gz + 27, 'P  COCHERAS', 7, 1.4, '#1565c0', '#ffffff', 4.2)
+    } else {
+      const pz = termZ + td / 2 + 22
+      for (let x = -tw * 0.55; x <= tw * 0.55; x += 24) for (const zz of [-14, 14]) lamp(x, pz + zz)
+      sign(tw * 0.35, pz + 16, 'P  ESTACIONAMIENTO', 9, 1.6, '#1565c0', '#ffffff', 4.6)
+    }
+    // En la calle de acceso: hacia dónde ir
+    sign(-12.5, D / 2 - 14, '↑ PARTIDAS · ARRIBOS', 8, 1.2, '#0b3d91', '#ffffff', 5.2)
+    sign(-12.5, D / 2 - 14, '→ P ESTACIONAMIENTO', 8, 1.2, '#1565c0', '#ffffff', 3.9)
+    sign(12.5, roadZ + 12, '← SALIDA', 5, 1.1, '#2e7d32', '#ffffff', 4.0, -1)
     // Veredas: frente de la terminal (donde están las puertas) y a los dos lados de la calle de acceso
     const fz = termZ + td / 2
     const sw = Math.max(3, Math.min(6, roadZ - 8 - fz))
