@@ -183,7 +183,13 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       })
       if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis, barrier: sg.barrier })
     }
-    return { R, at, nodeR }
+    const nodePos = {}
+    for (const x of R) {
+      if (!x.ok) continue
+      nodePos[x.a] ||= x.r.pts[0]
+      nodePos[x.b] ||= x.r.pts[x.r.pts.length - 1]
+    }
+    return { R, at, nodeR, nodePos }
   }, [roads, signs])
 
   const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok), [cars, net, hide])
@@ -251,6 +257,16 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     // Cruces de autopista/autovía: sin semáforo ni espera (no hay luces ahí): se incorporan mirando adelante
     const hwyNode = new Set()
     for (const x of R) if (x.ok && (x.r.kind === 'autopista' || x.r.kind === 'autovia')) hwyNode.add(x.a), hwyNode.add(x.b)
+    // Carga del anillo cerca de cada nodo (autos del anillo a < 30 m): con el anillo lleno nadie más se mete
+    const ringLoad = {}
+    for (const s of st) {
+      const x = R[s.ri]
+      if (!x.r.ring) continue
+      for (const n of [x.a, x.b]) {
+        const N = net.nodePos?.[n]
+        if (N && Math.hypot(N.x - s.x, N.z - s.z) < 30) ringLoad[n] = (ringLoad[n] || 0) + 1
+      }
+    }
     for (const s of st) {
       const x = R[s.ri]
       if (x.r.ring) {
@@ -288,9 +304,12 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         if (!onRing && ringNode.has(node)) {
           // Entra a la rotonda: cede el paso al que viene por el anillo
           const stop = remain - (nodeR[node] + 2)
-          if (ringNear[node] && stop > -1.5) {
+          // Anillo cargado (≥ 4 autos a < 30 m del nodo): espera de verdad (antes a los 4 s se metía igual y la
+          // rotonda se llenaba hasta trabarse en círculo); solo si pasan 25 s se mete
+          const full = (ringLoad[node] || 0) >= 4
+          if ((ringNear[node] || full) && stop > -1.5) {
             s.yieldT = (s.yieldT || 0) + k
-            if (s.yieldT < 4) want = Math.min(want, Math.max(0, stop) * 0.9)
+            if (s.yieldT < (full ? 25 : 4)) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
         } else if (!onRing && !s.em && !hwyNode.has(node) && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           // Esquina sin semáforo ocupada: espera, pero no más de 6 s (si no, toda la esquina queda trabada)
@@ -351,6 +370,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             for (let dz = -R2; dz <= R2; dz++)
               for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
                 if (o2 === s || (o2.py !== undefined && s.py !== undefined && Math.abs(o2.py - s.py) > 3)) continue
+                // Destrabe del anillo: unos segundos sin frenar por nadie (rompe el círculo de "espero al de adelante")
+                if (s.ghostT > 0) continue
                 // En el anillo solo frena por los que ya están en el anillo (los que esperan para entrar ceden)
                 if (x.r.ring && !R[o2.ri].r.ring) continue
                 const ox = o2.x - s.x
@@ -394,8 +415,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             want = Math.min(want, Math.max(0, block - 1.5) * 0.9)
           } else s.blockT = Math.max(0, (s.blockT || 0) - k * 0.5)
         }
+        // Rotonda trabada: si en el anillo (o saliendo de él) lleva 5 s casi quieto, 3 s sin frenar por los de adelante
+        if (s.ghostT > 0) s.ghostT -= k
+        if (onRing || ringNode.has(node) || ringNode.has(s.dir > 0 ? x.a : x.b)) {
+          if (s.v < 0.3 && !s.em) s.ringStuck = (s.ringStuck || 0) + k
+          else s.ringStuck = 0
+          if (onRing && s.ringStuck > 5 + (s.seed % 3)) (s.ghostT = 3), (s.ringStuck = 0)
+        } else s.ringStuck = 0
         // Auto de adelante
-        const ahead = list[j + 1]
+        const ahead = s.ghostT > 0 ? null : list[j + 1]
         if (ahead) {
           const gap = (ahead.d - s.d) * s.dir - ((CAR_KINDS[ahead.c.kind]?.L || 4.5) + (CAR_KINDS[s.c.kind]?.L || 4.5)) / 2 - 3
           want = Math.min(want, Math.sqrt(2 * 6 * Math.max(0, gap)) * 0.8, Math.max(0, gap) * 0.9 + ahead.v)
@@ -411,7 +439,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           if (along > 0 && along < Math.max(20, 10 + (s.v * s.v) / 12) && side < 2.6) want = Math.min(want, Math.max(0, along - 11) * 0.9)
         }
         // Paradas cortas: de vez en cuando uno frena unos segundos (bajar a alguien, buscar lugar)
-        if (!VMAX[x.r.kind] && !s.em) {
+        if (!VMAX[x.r.kind] && !s.em && !onRing && !ringNode.has(node)) {
           if (s.pause > 0) {
             s.pause -= k
             want = 0
