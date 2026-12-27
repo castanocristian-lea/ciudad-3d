@@ -560,6 +560,27 @@ export function buildLayout(doc) {
           return { ...q, y: q.y + dA * (1 - t) + dB * t }
         })
       }
+      // Puente sobre tierra firme (pasarela peatonal o paso alto sobre calles/vías): sin agua abajo quedaba aplastado en
+      // el pasto. Sube a 5,6 m sobre el suelo (gálibo de 4,5 m) con rampas de ≤ 14 % desde cada punta
+      {
+        const dense = densify(pts, 4)
+        const gs = dense.map((q) => heightAt(doc.terrain, q.x, q.z))
+        const dry = gs.filter((g) => g > WATER_Y + 0.2).length / gs.length
+        const over = dense.some((q) => underAt(q.x, q.z, e))
+        if (dry > 0.8 && (over || e.kind === 'peatonal' || dry === 1)) {
+          const S = [0]
+          for (let i = 1; i < dense.length; i++) S.push(S[i - 1] + len(dense[i - 1], dense[i]))
+          const tot = S[S.length - 1]
+          const y0 = dense[0].y
+          const y1 = dense[dense.length - 1].y
+          pts = dense.map((q, i) => {
+            const want = Math.max(WATER_Y, gs[i]) + 5.6
+            const ramp = Math.min(y0 + (lvA ? 99 : 0.14) * S[i], y1 + (lvB ? 99 : 0.14) * (tot - S[i]))
+            const y = Math.min(want, ramp)
+            return y > q.y ? { ...q, y } : q
+          })
+        }
+      }
       // Lo que arma el puente no lo borra una plaza o un local que lo toque (si no, el puente quedaba cortado en el aire)
       const before = LISTS.map((k) => L[k].length)
       // Con peatones: el tablero es más ancho y lleva una vereda de cada lado (la calzada o las vías quedan en el medio)

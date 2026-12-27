@@ -1617,6 +1617,41 @@ export function upgradeDoc(d) {
     for (const [k, p] of Object.entries(places)) if (p.type === 'aeropuerto' && (p.variant || 'internacional') === 'internacional' && (p.w || 560) < 1000) places[k] = { ...p, w: 1200, d: 520, h: 70 }
     doc = { ...doc, places, fix: { ...(doc.fix || {}), aero: true } }
   }
+  // Lugares grandes que una rotonda empujó lejos (pushOutOfCircle viejo: quedaban justo a R + hw + 3,5 + diagonal·0,4
+  // del centro de la rotonda): vuelven hasta quedar con su borde a ~20 m de la rotonda. Una sola vez.
+  if (!doc.fix?.pushBack) {
+    const places = { ...doc.places }
+    for (const [k, p] of Object.entries(places)) {
+      if (p.pts || p.mid || p.x == null) continue
+      const r = Math.hypot(p.w || 8, p.d || 8) * 0.4
+      if (r <= 40) continue
+      let best = null
+      for (const ro of Object.values(doc.roundabouts || {})) {
+        if (!(ro.variant === 'calle' || ro.variant === 'avenida')) continue
+        const hwR = ro.variant === 'avenida' ? 7.5 : 4.5
+        const dd = Math.hypot(p.x - ro.x, p.z - ro.z)
+        if (Math.abs(dd - (ro.R + hwR + 3.5 + r)) < 2 && (!best || dd < best.dd)) best = { ro, dd, hwR }
+      }
+      if (!best) continue
+      const { ro, dd, hwR } = best
+      const ux = (p.x - ro.x) / dd
+      const uz = (p.z - ro.z) / dd
+      // Distancia del centro del lugar a su borde en dirección a la rotonda (rectángulo girado)
+      const c = Math.cos(p.ry || 0)
+      const sn = Math.sin(p.ry || 0)
+      const lx = ux * c - uz * sn
+      const lz = ux * sn + uz * c
+      const hwP = (p.w || 8) / 2
+      const hdP = (p.d || 8) / 2
+      const edge = Math.min(Math.abs(lx) > 1e-6 ? hwP / Math.abs(lx) : Infinity, Math.abs(lz) > 1e-6 ? hdP / Math.abs(lz) : Infinity)
+      const want = ro.R + hwR + 20 + edge
+      if (want >= dd - 5) continue
+      const x = ro.x + ux * want
+      const z = ro.z + uz * want
+      places[k] = { ...p, x, z, y: Math.max(0, heightAt(doc.terrain, x, z)), ...(p.sx != null ? { sx: p.sx + x - p.x, sz: p.sz + z - p.z } : {}) }
+    }
+    doc = { ...doc, places, fix: { ...(doc.fix || {}), pushBack: true } }
+  }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
     // Terreno de un mapa anterior más chico (2400 m / 400 div, o 6000 m / 600 div): se copia al centro
     const OS = Math.round(Math.sqrt(doc.terrain.length)) - 1
