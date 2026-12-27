@@ -662,10 +662,12 @@ export function buildLayout(doc) {
         if (trainDeg[n] !== 1 || !Q) continue
         const l = len(P, Q) || 1
         const u = { x: (P.x - Q.x) / l, z: (P.z - Q.z) / l }
-        for (const o of [-2.2, 2.2]) bufferStop(L, { x: P.x - u.x * 1.2 - u.z * o, y: P.y, z: P.z - u.z * 1.2 + u.x * o }, u, 'tren')
+        const bo = e.off || 2.2
+        for (const o of [-bo, bo]) bufferStop(L, { x: P.x - u.x * 1.2 - u.z * o, y: P.y, z: P.z - u.z * 1.2 + u.x * o }, u, 'tren')
       }
-    // Vía de andén dentro de una estación central: la dibuja la estación (solo sirve para que el tren entre)
-    if (e.rail && e.hidden) continue
+    // Vía de andén dentro de una estación central: se dibuja la MISMA vía por donde anda el tren (antes eran rieles de
+    // adorno de la estación y no coincidían: trenes sobre el pasto y paragolpes corridos)
+    if (e.rail && e.hidden && !e.station) continue
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0, !!e.station)
@@ -6121,7 +6123,7 @@ function station(rnd, p, L, id) {
     for (const s of [-1, 1]) for (let lz = -back / 2 + 2; lz < back / 2; lz += 6) B((s * w) / 2 - s * 0.6, bz + lz, 0.8, 0.8, y, 8, '#55606b')
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
       B(lx, bz, 3, back, y, 0.9, '#bdbdbd')
-      for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
+      if (!p.net) for (const r of [-0.75, 0.75]) B(lx + 3.5 + r, bz - 3, 0.15, back + 6, y, 0.15, '#5a4a3a')
       for (let lz = -back / 2 + 4; lz < back / 2 - 2; lz += 10) glow(lx, bz + lz, 5)
     }
     for (const lx of [-w / 4, w / 4]) glow(lx, d / 2 + 1.2, 5.5)
