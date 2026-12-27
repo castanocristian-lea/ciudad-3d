@@ -726,7 +726,7 @@ export function buildLayout(doc) {
       addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0, !!e.station)
       continue
     }
-    roadNodes.add(e.a).add(e.b)
+    if (e.kind !== 'peatonal') roadNodes.add(e.a).add(e.b)
     const tl = pathLen(pts)
     if (ROAD_W[e.kind]) {
       // En un cruce con otras calles, separador, barandas y líneas terminan antes (no cruzan la intersección)
@@ -3649,7 +3649,13 @@ function joinsFor(doc, id) {
       lines.push({ id: pid, pts, hw: (PATH_W[q.variant || 'austro'] || 3) / 2 })
     }
     const hwR = (e) => (e.kind === 'peatonal' ? 3 : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : doc.road / 2)
-    for (const e of deriveEdges(doc).values()) lines.push({ id: 'road', road: true, ped: e.kind === 'peatonal' || !!doc.streets?.[e.key]?.foot, pts: sampleEdge(doc, e.a, e.b), hw: hwR(doc.streets?.[e.key] || {}) + 2 })
+    for (const e of deriveEdges(doc).values()) {
+      const st = doc.streets?.[e.key] || {}
+      // Pasarela peatonal: su piso es solo el tablero (3 m de cada lado, sin vereda); con +2 el sendero que llegaba se
+      // cortaba 5 m antes y quedaba pasto en el medio
+      const ped = e.kind === 'peatonal'
+      lines.push({ id: 'road', road: true, ped: ped || !!st.foot, pts: sampleEdge(doc, e.a, e.b), hw: ped ? 2.6 : hwR(st) + 2 })
+    }
     extendPaths(lines)
     // Plazas empedradas: un sendero que entra no pone cordones ni postes encima
     for (const [pid, q] of Object.entries(doc.places || {})) {
@@ -3722,7 +3728,9 @@ function extendPaths(lines) {
       let e = 0
       // Punta de una pasarela/calle peatonal a ≤ 30 m: el sendero sigue hasta ahí (antes quedaba un hueco de pasto)
       let to = null
-      for (const q of lines) {
+      // Solo si la punta está suelta (no toca otro sendero ni una calle)
+      const loose = !lines.some((q, b) => b !== a && !q.ped && q.pts.length > 1 && segDist(E.x, E.z, q.pts) < (q.road ? q.hw + 3 : q.hw + o.hw + 1.5))
+      for (const q of loose ? lines : []) {
         if (!q.ped) continue
         for (const c of [q.pts[0], q.pts[q.pts.length - 1]]) {
           const dc = Math.hypot(c.x - E.x, c.z - E.z)

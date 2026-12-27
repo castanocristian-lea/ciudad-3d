@@ -1025,7 +1025,20 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const snapPoint = (p) => {
     // Vías: aunque se trace desde el aire (clic en un techo), se engancha a la esquina de calle más cercana
     const id = nearestNode(docRef.current.nodes, p.x, p.z, 8) || (railTool ? streetCorner(docRef.current, p.x, p.z) || nearestStreetNode(docRef.current, p.x, p.z, 45) : null)
-    return id ? { id, ...docRef.current.nodes[id] } : { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
+    if (id) return { id, ...docRef.current.nodes[id] }
+    // Puente o calle peatonal: la punta se engancha a la punta (o al trazo) de un sendero cercano (≤ 12 m)
+    if (tool === 'puente' || tool === 'calle') {
+      let best = null
+      for (const q of Object.values(docRef.current.places || {})) {
+        if (q.type !== 'sendero' || !(q.pts?.length > 1)) continue
+        for (const c of [q.pts[0], q.pts[q.pts.length - 1]]) {
+          const dd = Math.hypot(c.x - p.x, c.z - p.z)
+          if (dd < 12 && (!best || dd < best.dd)) best = { dd, x: c.x, z: c.z }
+        }
+      }
+      if (best) return { ...p, x: best.x, z: best.z, y: Math.max(0, heightAt(docRef.current.terrain, best.x, best.z)) }
+    }
+    return { ...p, y: Math.max(0, heightAt(docRef.current.terrain, p.x, p.z)) }
   }
 
   // Senderos, murallas y barandas se enganchan a lo que tocan: puntas y tramos de otras líneas y calles
