@@ -782,18 +782,35 @@ export function railsToStreets(doc) {
 // están en ninguna línea se juntan en recorridos (siguiendo derecho en cada esquina) y pasan a ser líneas nuevas;
 // con extend se suman a esa línea (trazado en curso). Las líneas nuevas llevan paradas cada 300 m + cabeceras.
 const nodeNum = (k) => +String(k).replace(/\D/g, '') || 0
+export const LINE_KINDS = {
+  tranvia: { prefix: 'L', on: (e) => e.rail === 'tranvia' || e.lane === 'tranvia', station: { type: 'tranvia', variant: 'centro', w: 24, d: 3.2, h: 2.6 } },
+  tren: { prefix: 'T', on: (e) => e.rail === 'tren' || e.lane === 'tren', station: null },
+  colectivo: { prefix: 'B', on: (e) => e.lane === 'bus' || e.lane === 'busEmergencia', station: { type: 'colectivo', variant: 'centro', w: 18, d: 3, h: 2.6 } },
+}
+const kindOf = (l) => l.kind || 'tranvia'
+// Todas las clases de transporte: cada una con su numeración desde 1 (tranvía L1…, tren T1…, colectivo B1…)
 export function assignTramLines(doc, extend = null, onlyBare = false) {
-  const E = [...deriveEdges(doc).values()].filter((e) => (e.rail === 'tranvia' || e.lane === 'tranvia') && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
+  let out = doc
+  for (const kind of Object.keys(LINE_KINDS)) out = assignKindLines(out, kind, extend, onlyBare)
+  return out
+}
+function assignKindLines(doc, kind, extend = null, onlyBare = false) {
+  const K = LINE_KINDS[kind]
+  const E = [...deriveEdges(doc).values()].filter((e) => K.on(e) && !String(e.a).startsWith('dep:') && !String(e.b).startsWith('dep:'))
   const byKey = new Map(E.map((e) => [e.key, e]))
   const lines = {}
   let changed = false
   for (const [id, l] of Object.entries(doc.lines || {})) {
+    if (kindOf(l) !== kind) {
+      lines[id] = l
+      continue
+    }
     const keys = l.keys.filter((k) => byKey.has(k))
     if (keys.length !== l.keys.length) changed = true
     if (keys.length) lines[id] = { ...l, keys }
     else changed = true
   }
-  const used = new Set(Object.values(lines).flatMap((l) => l.keys))
+  const used = new Set(Object.values(lines).filter((l) => kindOf(l) === kind).flatMap((l) => l.keys))
   const free = E.filter((e) => !used.has(e.key))
   if (!free.length) return changed ? { ...doc, lines } : doc
   const N = doc.nodes
@@ -835,7 +852,7 @@ export function assignTramLines(doc, extend = null, onlyBare = false) {
     return { keys, end: n }
   }
   // Seguir un trazado en curso: lo libre que sale de sus puntas se le suma
-  if (extend && lines[extend]) {
+  if (extend && lines[extend] && kindOf(lines[extend]) === kind) {
     const l = lines[extend]
     const ends = lineEnds(doc, l.keys)
     if (ends) {
@@ -865,13 +882,14 @@ export function assignTramLines(doc, extend = null, onlyBare = false) {
     paths.push({ keys: w.keys, len, age: Math.min(...w.keys.flatMap((k) => [nodeNum(byKey.get(k).a), nodeNum(byKey.get(k).b)])) })
   }
   paths.sort((a, b) => a.age - b.age)
-  let num = Math.max(0, ...Object.values(lines).map((l) => l.num || 0))
+  let num = Math.max(0, ...Object.values(lines).filter((l) => kindOf(l) === kind).map((l) => l.num || 0))
   let out = out0 ? { ...out0, lines } : { ...doc, lines }
   for (const p of paths) {
     if (p.len < 60) {
       // Tramito que une (ej. vía por el medio de una rotonda): se suma a la línea que toca una de sus puntas
       const pe = lineEnds(out, p.keys)
       for (const l of Object.values(lines)) {
+        if (kindOf(l) !== kind) continue
         const le = lineEnds(out, l.keys)
         if (!pe || !le) continue
         if (le[1] === pe[0]) l.keys = [...l.keys, ...p.keys]
@@ -883,12 +901,12 @@ export function assignTramLines(doc, extend = null, onlyBare = false) {
       }
       continue
     }
-    const id = `L${++num}`
-    lines[id] = { num, kind: 'tranvia', keys: p.keys }
+    const id = `${K.prefix}${++num}`
+    lines[id] = { num, kind, keys: p.keys }
     // Al abrir la ciudad: paradas solo en las líneas que no tienen ninguna
     if (onlyBare) {
       const P = linePath(out, p.keys)
-      const st = Object.values(out.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central')
+      const st = Object.values(out.places || {}).filter((q) => q.type === (K.station?.type || kind) && q.variant !== 'central')
       if (st.some((q) => P.some((r) => Math.abs(r.x - q.x) < 25 && Math.abs(r.z - q.z) < 25))) continue
     }
     out = addLineStations(out, id)
@@ -930,7 +948,8 @@ export function linePath(doc, keys) {
 // no pone una donde ya hay otra parada a < 120 m
 export function addLineStations(doc, id) {
   const l = doc.lines?.[id]
-  if (!l) return doc
+  const ST = l && LINE_KINDS[kindOf(l)]?.station
+  if (!l || !ST) return doc
   const P = linePath(doc, l.keys)
   if (P.length < 2) return doc
   const acc = [0]
@@ -953,7 +972,7 @@ export function addLineStations(doc, id) {
   for (let s = 300; s < tot - 150; s += 300) want.push(s)
   want.push(tot - 14)
   let out = doc
-  const stations = () => Object.values(out.places || {}).filter((p) => p.type === 'tranvia')
+  const stations = () => Object.values(out.places || {}).filter((p) => p.type === ST.type)
   for (const s0 of want) {
     let s = s0
     // Correrla fuera de las esquinas (hasta ±40 m)
@@ -968,7 +987,7 @@ export function addLineStations(doc, id) {
     const q = pointAt(s)
     if (stations().some((p) => Math.hypot(p.x - q.x, p.z - q.z) < 120)) continue
     const y = Math.max(0, heightAt(out.terrain, q.x, q.z))
-    out = addPlace(out, { type: 'tranvia', variant: 'centro', x: q.x, y, z: q.z, ry: Math.atan2(-q.dz, q.dx), w: 24, d: 3.2, h: 2.6, line: l.num, autoName: true })
+    out = addPlace(out, { ...ST, x: q.x, y, z: q.z, ry: Math.atan2(-q.dz, q.dx), line: l.num, autoName: true })
   }
   if (out !== doc) out = nameStations(out)
   return out

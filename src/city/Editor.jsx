@@ -1331,7 +1331,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           if (cobble) nd = setPave(nd, k, 'adoquin')
           if (kind !== 'empedrado') nd = setLane(nd, k, kind === 'tren' ? 'tren' : 'tranvia')
         }
-        if (kind !== 'empedrado' && kind !== 'tren') nd = tramLine(nd)
+        if (kind !== 'empedrado') nd = tramLine(nd)
         commit(nd)
         if (more) setChain({ id: path.end, ...nd.nodes[path.end] })
         else {
@@ -1354,7 +1354,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const endP = r.doc.nodes[r.end]
         r.doc = attachToRings(tidyNetwork(r.doc).doc)
         if (endP && !r.doc.nodes[r.end]) r.end = nearestNode(r.doc.nodes, endP.x, endP.z, 25) || r.end
-        if (['tranviaCalle', 'tranvia', 'bulevarTram', 'empedradoTram'].includes(kind) || bs?.lane === 'tranvia' || bs?.rail === 'tranvia') r.doc = tramLine(r.doc)
+        if (['tranviaCalle', 'tranvia', 'tren', 'bulevarTram', 'empedradoTram'].includes(kind) || bs?.lane || bs?.rail) r.doc = tramLine(r.doc)
       }
       if (r.doc !== docRef.current) {
         checkpoint()

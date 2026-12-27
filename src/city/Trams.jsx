@@ -51,7 +51,7 @@ export function buildTramNet(tn, docLines) {
   const byKey = {}
   T.forEach((t, i) => (byKey[t.key] = i))
   const lines = []
-  for (const l of Object.values(docLines || {}).sort((a, b) => a.num - b.num)) {
+  for (const l of Object.values(docLines || {}).filter((l) => (l.kind || 'tranvia') === 'tranvia').sort((a, b) => a.num - b.num)) {
     const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
     if (!set.size) continue
     for (const i of set) (T[i].lines ||= []).push(lines.length)
