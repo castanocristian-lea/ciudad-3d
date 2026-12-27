@@ -2300,7 +2300,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))))))))), null, true)
+  const up = assignTramLines(connectStations(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -2498,6 +2498,49 @@ export function removeRoundabout(doc, id) {
 }
 
 // Cambiar una rotonda: época de la isla (sin rehacer) o radio (se saca y se vuelve a poner con el radio nuevo)
+// Rotonda de autos donde 2+ calles anchas (bulevar, avenida, autopista, autovía) entran por el MISMO nodo del anillo
+// (no entraban separadas: asfalto enorme y autos trabados) → se agranda sola hasta que cada una tenga su entrada
+// (pedido 27/12). Tope por tipo como el slider de Radio.
+const RING_MAX = { calle: 45, avenida: 70, tranvia: 50 }
+export function enlargeCrowdedRings(doc) {
+  let out = doc
+  for (let guard = 0; guard < 20; guard++) {
+    const E = [...deriveEdges(out).values()]
+    let did = false
+    for (const [id, ro] of Object.entries(out.roundabouts || {})) {
+      if (ro.variant === 'tren' || !ro.ring?.length) continue
+      const ringSet = new Set(ro.ring)
+      const max = RING_MAX[ro.variant || 'calle'] || 45
+      if (ro.R >= max - 0.5) continue
+      let need = 0
+      for (const n of ro.ring) {
+        const wide = E.filter((e) => (e.a === n || e.b === n) && !(ringSet.has(e.a) && ringSet.has(e.b)) && !e.rail && ['bulevar', 'avenida', 'autopista', 'autovia'].includes(e.kind))
+        if (wide.length < 2) continue
+        // Solo si llegan de direcciones bien distintas (≥ 70°): en una Y cerrada agrandar no las separa
+        const N0 = out.nodes[n]
+        const ang = wide.map((e) => {
+          const o = out.nodes[e.a === n ? e.b : e.a]
+          return Math.atan2(o.x - N0.x, o.z - N0.z)
+        })
+        let spread = 0
+        for (let i = 0; i < ang.length; i++) for (let j = i + 1; j < ang.length; j++) spread = Math.max(spread, Math.abs(((ang[i] - ang[j] + 3 * Math.PI) % (2 * Math.PI)) - Math.PI))
+        if (spread < (70 * Math.PI) / 180) continue
+        const sum = wide.reduce((t, e) => t + (e.hw || KIND_HW[e.kind] || 10), 0)
+        need = Math.max(need, sum * 1.05)
+      }
+      if (!need) continue
+      // De a poco (+6 m por vez): crece lo justo para que entren separadas (si siguen juntas, vuelve a crecer)
+      const r = updateRoundabout(out, id, { R: Math.min(max, Math.max(Math.min(need, ro.R + 6), ro.R + 6)) })
+      if (r.doc === out) continue
+      out = r.doc
+      did = true
+      break
+    }
+    if (!did) break
+  }
+  return out
+}
+
 export function updateRoundabout(doc, id, patch) {
   const ro = doc.roundabouts?.[id]
   if (!ro) return { doc, id }
