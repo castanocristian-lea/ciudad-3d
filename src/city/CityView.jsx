@@ -134,6 +134,47 @@ export function Instanced({ items, geometry, material, map, castShadow = true, r
   )
 }
 
+// Lo mismo que Instanced pero en parcelas de `tile` m: cada parcela es su propio InstancedMesh con su esfera →
+// la placa saltea lo que queda fuera de cámara (y fuera de la sombra). Las piezas chicas (< 1,5 m: cordones, rayas,
+// postes, ventanitas) se dibujan solo a menos de `detail` m (de más lejos miden menos de un píxel); las planas
+// (pintura, ≤ 6 cm) no proyectan sombra (no se ve). Antes: 286.000 cajas dibujadas 2 veces por cuadro.
+export function Chunked({ items, map, tile = 600, detail = 1600, castShadow = true, ...rest }) {
+  const groups = useMemo(() => {
+    const m = new Map()
+    for (const it of items) {
+      const t = map(it)
+      const small = Math.max(Math.abs(t.sx ?? 1), Math.abs(t.sy ?? 1), Math.abs(t.sz ?? 1)) < 1.5
+      const flat = Math.abs(t.sy ?? 1) <= 0.06
+      const ix = Math.floor(t.x / tile)
+      const iz = Math.floor(t.z / tile)
+      const k = ix + ',' + iz + (small ? 's' : 'b') + (flat ? 'f' : '')
+      let g = m.get(k)
+      if (!g) m.set(k, (g = { k, x0: ix * tile, z0: iz * tile, small, flat, items: [] }))
+      g.items.push(it)
+    }
+    return [...m.values()]
+  }, [items, map, tile])
+  const refs = useRef({})
+  const tick = useRef(0)
+  useFrame(({ camera }) => {
+    if (tick.current++ % 12) return
+    const p = camera.position
+    for (const g of groups) {
+      if (!g.small) continue
+      const o = refs.current[g.k]
+      if (!o) continue
+      const dx = Math.max(g.x0 - p.x, 0, p.x - g.x0 - tile)
+      const dz = Math.max(g.z0 - p.z, 0, p.z - g.z0 - tile)
+      o.visible = Math.hypot(dx, dz, Math.max(0, p.y - 40)) < detail
+    }
+  })
+  return groups.map((g) => (
+    <group key={g.k} ref={(o) => { refs.current[g.k] = o }}>
+      <Instanced items={g.items} map={map} castShadow={castShadow && !g.flat} {...rest} />
+    </group>
+  ))
+}
+
 const boxMap = (b) => ({ x: b.x, y: b.y, z: b.z, rx: b.rx, ry: b.ry, sx: b.w, sy: b.h, sz: b.d, color: b.color })
 const dashMap = (d) => ({ x: d.x, y: d.y, z: d.z, ry: d.ry, sx: 0.25, sy: 0.02, sz: 2.2 })
 // top = losa de ese espesor (esquina elevada); si no, columna desde abajo (tapa el terreno)
@@ -277,6 +318,45 @@ export function Terrain({ terrain, rev }) {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3))
     return g
   }, [])
+  // Parcelas de 150 × 150 celdas que COMPARTEN los mismos datos (posición, normal, color: un solo buffer en la placa;
+  // la edición parcial sigue igual) con su propio índice y esfera → se dibuja solo lo que está a la vista (antes los
+  // 2,25 millones de vértices iban enteros dos veces por cuadro: imagen y sombra)
+  const chunks = useMemo(() => {
+    const out = []
+    const N = SEG + 1
+    const CH = 150
+    const P = geo.attributes.position
+    for (let r0 = 0; r0 < SEG; r0 += CH)
+      for (let c0 = 0; c0 < SEG; c0 += CH) {
+        const r1 = Math.min(SEG, r0 + CH)
+        const c1 = Math.min(SEG, c0 + CH)
+        const idx = new Uint32Array((r1 - r0) * (c1 - c0) * 6)
+        let k = 0
+        for (let iy = r0; iy < r1; iy++)
+          for (let ix = c0; ix < c1; ix++) {
+            const a = ix + N * iy
+            const b = ix + N * (iy + 1)
+            const c = ix + 1 + N * (iy + 1)
+            const d = ix + 1 + N * iy
+            idx[k++] = a; idx[k++] = b; idx[k++] = d
+            idx[k++] = b; idx[k++] = c; idx[k++] = d
+          }
+        const g = new THREE.BufferGeometry()
+        for (const name of Object.keys(geo.attributes)) g.setAttribute(name, geo.attributes[name])
+        g.setIndex(new THREE.BufferAttribute(idx, 1))
+        const ax = P.getX(c0 + N * r0)
+        const az = P.getZ(c0 + N * r0)
+        const bx = P.getX(c1 + N * r1)
+        const bz = P.getZ(c1 + N * r1)
+        const hx = Math.abs(bx - ax) / 2
+        const hz = Math.abs(bz - az) / 2
+        // Alturas posibles: de −200 a 1500 m (generoso: la esfera solo sirve para saltear lo que no se ve)
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3((ax + bx) / 2, 650, (az + bz) / 2), Math.hypot(hx, hz, 850))
+        g.boundingBox = new THREE.Box3(new THREE.Vector3(Math.min(ax, bx), -200, Math.min(az, bz)), new THREE.Vector3(Math.max(ax, bx), 1500, Math.max(az, bz)))
+        out.push(g)
+      }
+    return out
+  }, [geo])
   const drawn = useRef(null)
   useLayoutEffect(() => {
     const pos = geo.attributes.position
@@ -343,7 +423,7 @@ export function Terrain({ terrain, rev }) {
     }
     if (r0 === 0 && r1 === SEG) geo.computeBoundingSphere()
   }, [geo, terrain, rev])
-  return <mesh geometry={geo} material={materials.terrain} receiveShadow castShadow raycast={noRaycast} />
+  return chunks.map((c, i) => <mesh key={i} geometry={c} material={materials.terrain} receiveShadow castShadow raycast={noRaycast} />)
 }
 
 // Normal map de olas hecho en el momento (sin descargar nada), repetible sin costuras
@@ -1089,7 +1169,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Uplights items={layout.uplights || []} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
-      <Instanced items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} />
+      <Chunked items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} detail={1e9} />
       {layout.slabs.map((s) => (
         <BlockSlab key={s.id} slab={s} hovered={s.id === hoverId} />
       ))}
@@ -1102,11 +1182,11 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <ClubMusic spots={layout.music} />
       <Signals signals={layout.signals} />
       <StreetSigns signs={layout.streetSigns} />
-      <Instanced items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
-      <Instanced items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
+      <Chunked items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
+      <Chunked items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
       <Trees trees={layout.trees} />
-      <Instanced items={poles} geometry={geometries.lampPole} material={materials.pole} map={poleMap} />
-      <Instanced items={layout.lamps} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} />
+      <Chunked items={poles} geometry={geometries.lampPole} material={materials.pole} map={poleMap} detail={1e9} />
+      <Chunked items={layout.lamps} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} detail={1e9} />
     </group>
   )
 }

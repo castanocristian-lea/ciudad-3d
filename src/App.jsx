@@ -38,6 +38,35 @@ function CameraMemory({ id, paused }) {
   return null
 }
 import { Canvas, useThree } from '@react-three/fiber'
+
+// Ritmo de cuadros: tope 60 por segundo (las Mac con pantalla de 120 Hz dibujaban 120 = el doble de trabajo y calor);
+// 30 si hace 20 s que no se toca nada, 20 si la ventana no está al frente. La pestaña escondida no dibuja (rAF se frena).
+function FrameLimiter() {
+  const advance = useThree((s) => s.advance)
+  useEffect(() => {
+    let raf = 0
+    let last = 0
+    let input = performance.now()
+    const poke = () => {
+      input = performance.now()
+    }
+    const evs = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']
+    for (const e of evs) window.addEventListener(e, poke, { capture: true, passive: true })
+    const loop = (t) => {
+      raf = requestAnimationFrame(loop)
+      const fps = !document.hasFocus() ? 20 : t - input > 20000 ? 30 : 60
+      if (t - last < 1000 / fps - 2) return
+      last = t
+      advance(t / 1000) // en segundos (frameloop never: el reloj de R3F toma este valor)
+    }
+    raf = requestAnimationFrame(loop)
+    return () => {
+      cancelAnimationFrame(raf)
+      for (const e of evs) window.removeEventListener(e, poke, { capture: true })
+    }
+  }, [advance])
+  return null
+}
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import { MOUSE } from 'three'
@@ -374,7 +403,8 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full select-none bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
-      <Canvas shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 60000 }} onCreated={(s) => { if (import.meta.env.DEV) { window.__r3f = s } }}>
+      <Canvas frameloop="never" shadows={{ type: THREE.PCFSoftShadowMap }} dpr={[1, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ position: [320, 230, 320], fov: 42, near: 1, far: 60000 }} onCreated={(s) => { if (import.meta.env.DEV) { window.__r3f = s } }}>
+        <FrameLimiter />
         <Environment time={time} />
         <Effects time={time} />
         <KeyboardPan />

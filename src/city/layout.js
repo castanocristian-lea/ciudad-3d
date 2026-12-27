@@ -1039,7 +1039,25 @@ export function buildLayout(doc) {
     const SOFT_LISTS = new Set(['trees', 'lamps', 'streetSigns', 'signs'])
     for (const k of [...LISTS, 'trees', 'streetSigns']) {
       const P = SOFT_LISTS.has(k) ? prints : hard
-      if (P.length) L[k] = L[k].filter((it) => it.keep || !P.some((f) => inRect(f, it.x, it.z)))
+      if (!P.length) continue
+      // Grilla de 64 m con las huellas que tocan cada celda (antes: cada pieza × todas las huellas = 2 s por rearmado)
+      const G = 64
+      const grid = new Map()
+      for (const f of P) {
+        const r = Math.hypot(f.w, f.d) / 2
+        for (let gx = Math.floor((f.x - r) / G); gx <= Math.floor((f.x + r) / G); gx++)
+          for (let gz = Math.floor((f.z - r) / G); gz <= Math.floor((f.z + r) / G); gz++) {
+            const c = gx * 100003 + gz
+            const l = grid.get(c)
+            if (l) l.push(f)
+            else grid.set(c, [f])
+          }
+      }
+      L[k] = L[k].filter((it) => {
+        if (it.keep) return true
+        const l = grid.get(Math.floor(it.x / G) * 100003 + Math.floor(it.z / G))
+        return !l || !l.some((f) => inRect(f, it.x, it.z))
+      })
     }
   }
   for (const [id, p0] of places) {
@@ -4030,6 +4048,14 @@ function footPath(p, L, id, terrain, joins) {
     for (let j = 0; j < joins.all.length; j++) {
       const o = joins.all[j]
       if (j === joins.idx || (before && !o.road && j > joins.idx)) continue
+      // Descarte rápido por recuadro (antes cada punto se medía contra todas las calles)
+      if (!o.bb && o.pts?.length) {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+        for (const q of o.pts) (x0 = Math.min(x0, q.x)), (x1 = Math.max(x1, q.x)), (z0 = Math.min(z0, q.z)), (z1 = Math.max(z1, q.z))
+        const m = (o.hw || 3) + 2
+        o.bb = [x0 - m, x1 + m, z0 - m, z1 + m]
+      }
+      if (o.bb && (x < o.bb[0] || x > o.bb[1] || z < o.bb[2] || z > o.bb[3])) continue
       if (o.plaza) {
         if (before) continue
         const dx = x - o.x
