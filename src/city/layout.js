@@ -5825,10 +5825,12 @@ const ROADWORKS = {
     addPlaceMeta(L, id, p, T, 1, 1, 6)
   },
   barrera(rnd, p, L, id) {
-    // Cruza la calle: el ancho de la calzada va en "d"
+    // Cruza la calle de cordón a cordón: el ancho sale de la calle que tiene abajo (antes 12 m fijos y en avenidas
+    // quedaba corta) y se apoya en su piso
     const T = placeFrame(p)
-    const y = p.y
-    const d = p.d || 12
+    const ru = roadUnder(L, p.x, p.z)
+    const y = ru ? ru.y : p.y
+    const d = ru?.half ? ru.half * 2 - 0.4 : p.d || 12
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
     const v = p.variant || 'hormigon'
     if (v === 'hormigon') {
@@ -5858,9 +5860,8 @@ const ROADWORKS = {
     } else {
       // Lomo de burro: apoyado en el piso real de la calle (antes quedaba debajo del asfalto y no se veía),
       // de cordón a cordón, abombado (3 capas) con franjas amarillas y negras arriba
-      const r = roadUnder(L, p.x, p.z)
-      const ry0 = r ? r.y : y
-      const dd = r?.half ? r.half * 2 - 0.4 : d
+      const ry0 = y
+      const dd = d
       const n = Math.max(6, Math.round(dd / 1.2))
       B(0, 0, 3.2, dd, ry0, 0.06, '#3a3a3a')
       B(0, 0, 2.2, dd, ry0 + 0.06, 0.06, '#3a3a3a')
