@@ -937,12 +937,15 @@ export function buildLayout(doc) {
       L.boxes.push({ x: n.x, y: g, z: n.z, w: Math.min(Rr * 1.2, 9), d: Math.min(Rr * 1.2, 9), h: y - 1.2 - g, ry: 0, color: '#b7b3aa', keep: true })
     } else L.cuts.push({ x: n.x, z: n.z, w: Rr * 2 + 1.6, d: Rr * 2 + 1.6, ry: 0 })
     const ro = Rr + (up ? 0.15 : 0.5)
+    const nearRoads = L.roads.filter((r) => !r.rail && r.pts.some((q) => Math.hypot(q.x - n.x, q.z - n.z) < ro + 40))
     const N = Math.max(16, Math.ceil((2 * Math.PI * ro) / 1.5))
     for (let i = 0; i < N; i++) {
       const a = ((i + 0.5) / N) * Math.PI * 2
       const x = n.x + Math.sin(a) * ro
       const z = n.z + Math.cos(a) * ro
       if (covered(x, z, 0.3)) continue
+      // Tampoco sobre la calzada de cualquier calle que pase por ahí (rampa que sale de costado, uniones ocultas)
+      if (nearRoads.some((r) => segDist(x, z, r.pts) < (r.half || 4) + 0.4)) continue
       const piece = { x, z, ry: a, d: 0.4, w: ((2 * Math.PI * ro) / N) * 1.08, keep: true }
       if (up) L.boxes.push({ ...piece, y: y - 1.2, h: 2.2, color: CONCRETE_W })
       else {
@@ -1152,6 +1155,28 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
+  // Faroles en trinchera: caían a hw + 1,4 = DENTRO del muro (enterrados, la calle bajo nivel quedaba a oscuras).
+  // Se corren adentro, al borde de la calzada
+  if (L.cuts?.length) {
+    const cutAt = (x, z) => L.cuts.some((c) => {
+      const dx = x - c.x
+      const dz = z - c.z
+      const co = Math.cos(c.ry)
+      const si = Math.sin(c.ry)
+      return Math.abs(dx * co - dz * si) < c.w / 2 + 2 && Math.abs(dx * si + dz * co) < c.d / 2 + 2
+    })
+    for (const l of L.lamps) {
+      if (l.bare || l.y > heightAt(doc.terrain, l.x, l.z) - 0.8 || !cutAt(l.x, l.z)) continue
+      const rn = roadNear(L, l.x, l.z, true, 15)
+      if (!rn || Math.abs(rn.yAt(l.x, l.z) - l.y) > 1.5) continue
+      const Q = rn.closest
+      const dd = Math.hypot(l.x - Q.x, l.z - Q.z) || 1
+      const want = rn.half - 0.3
+      if (dd <= want) continue
+      l.x = Q.x + ((l.x - Q.x) / dd) * want
+      l.z = Q.z + ((l.z - Q.z) / dd) * want
+    }
+  }
   // Estaciones de servicio: la calle de adelante se parte donde llegan la entrada y la salida (nodo nuevo) → el tránsito
   // puede doblar y entrar (antes de addCars: los índices de L.roads todavía no se usan)
   for (const gl of L.gasLinks || [])
@@ -1184,7 +1209,14 @@ export function buildLayout(doc) {
     const walks = []
     for (const R of L.pedRanges || []) walks.push({ pts: R.pts, hw: R.hw })
     for (const o of doc.__joins || []) if (!o.road && !o.plaza && o.pts?.length > 1) walks.push({ pts: o.pts, hw: o.hw || 1.5 })
-    if (walks.length && L.boxes.some((b) => b.trench !== undefined)) {
+    // Calles a nivel (también las uniones ocultas: aeropuerto, playas, estaciones de servicio) que cruzan el muro
+    const grade = L.roads.filter((r) => !r.rail && r.kind !== 'peatonal' && !r.bridge && r.pts.length > 1)
+    const onGradeRoad = (b) => grade.some((r) => {
+      if (segDist(b.x, b.z, r.pts) >= (r.half || 4)) return false
+      const rn = r.pts.reduce((m, q) => (Math.hypot(q.x - b.x, q.z - b.z) < m.d ? { d: Math.hypot(q.x - b.x, q.z - b.z), y: q.y } : m), { d: 1e9, y: 0 })
+      return Math.abs(rn.y - b.trench) < 0.8
+    })
+    if (L.boxes.some((b) => b.trench !== undefined)) {
       const cutAt = (x, z) => (L.cuts || []).some((c) => {
         const dx = x - c.x
         const dz = z - c.z
@@ -1194,7 +1226,7 @@ export function buildLayout(doc) {
       })
       for (const b of L.boxes) {
         if (b.trench === undefined) continue
-        if (!walks.some((w) => segDist(b.x, b.z, w.pts) < w.hw + 0.6)) continue
+        if (!walks.some((w) => segDist(b.x, b.z, w.pts) < w.hw + 0.6) && !onGradeRoad(b)) continue
         // El muro llega solo hasta el piso; la tapa de arriba se saca
         if (b.h < 0.3) b.h = 0
         else b.h = Math.max(0.1, b.trench - 0.05 - b.y)
