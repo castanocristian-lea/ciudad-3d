@@ -290,8 +290,14 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             if (s.yieldT < 4) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
         } else if (!onRing && !s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
+          // Esquina sin semáforo ocupada: espera, pero no más de 6 s (si no, toda la esquina queda trabada)
           const stop = remain - (nodeR[node] + 3)
-          if (stop > -1) want = Math.min(want, Math.max(0, stop) * 0.9)
+          if (stop > -1 && stop < 25) {
+            s.occT = (s.occT || 0) + k
+            if (s.occT < 6) want = Math.min(want, Math.max(0, stop) * 0.9)
+          }
+        } else if (s.occT) {
+          s.occT = 0
         }
         // Señales de esta calle para este sentido
         for (const sg of x.signs || []) {
@@ -347,6 +353,11 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
                 const oz = o2.z - s.z
                 const along = ox * fx + oz * fz
                 const lat = Math.abs(ox * fz - oz * fx)
+                // Rumbo del otro respecto del mío: de frente por su carril no molesta; si estoy trabado hace rato,
+                // los que cruzan (esperando en el borde de la esquina) tampoco: paso y se destraba
+                const hd = Math.sin(o2.ry) * fx + Math.cos(o2.ry) * fz
+                if (hd < -0.6 && lat > 1.1) continue
+                if (s.pushT > 0 && hd < 0.5 && along > 1.5) continue
                 if (along > 0 && along < look && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
               }
           // Tranvía (o por donde está por pasar): siempre se lo espera, nunca se lo atraviesa.
@@ -371,11 +382,13 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
               const lat = Math.abs(ox * fz - oz * fx)
               if (along > 0 && along < lookT && lat < 2.6) want = Math.min(want, Math.max(0, along - myL - 3.5) * 0.7)
             }
+          if (s.pushT > 0) s.pushT -= k
           if (block < Infinity) {
             s.blockT = (s.blockT || 0) + k
-            // Si quedan trabados más de 5 s (cara a cara), el de menor número pasa
-            if (!(s.blockT > 5 && s.seed % 2)) want = Math.min(want, Math.max(0, block - 1.5) * 0.9)
-          } else s.blockT = 0
+            // Trabado más de 4 s (cara a cara o en el medio de la esquina): unos segundos sin frenar por los que cruzan
+            if (s.blockT > 4 + (s.seed % 3)) (s.pushT = 2.5), (s.blockT = 0)
+            want = Math.min(want, Math.max(0, block - 1.5) * 0.9)
+          } else s.blockT = Math.max(0, (s.blockT || 0) - k * 0.5)
         }
         // Auto de adelante
         const ahead = list[j + 1]
