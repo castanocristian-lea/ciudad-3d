@@ -1152,6 +1152,52 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
+  // Pasarela a nivel o sendero que cruza una trinchera (bajo nivel): el muro con baranda le cerraba el paso. Ahí el muro
+  // baja hasta el piso (sin la parte que sobresale) y el piso del cruce lleva barandas a los dos lados (puentecito)
+  {
+    const walks = []
+    for (const R of L.pedRanges || []) walks.push({ pts: R.pts, hw: R.hw })
+    for (const o of doc.__joins || []) if (!o.road && !o.plaza && o.pts?.length > 1) walks.push({ pts: o.pts, hw: o.hw || 1.5 })
+    if (walks.length && L.boxes.some((b) => b.trench !== undefined)) {
+      const cutAt = (x, z) => (L.cuts || []).some((c) => {
+        const dx = x - c.x
+        const dz = z - c.z
+        const co = Math.cos(c.ry)
+        const si = Math.sin(c.ry)
+        return Math.abs(dx * co - dz * si) < c.w / 2 && Math.abs(dx * si + dz * co) < c.d / 2
+      })
+      for (const b of L.boxes) {
+        if (b.trench === undefined) continue
+        if (!walks.some((w) => segDist(b.x, b.z, w.pts) < w.hw + 0.6)) continue
+        // El muro llega solo hasta el piso; la tapa de arriba se saca
+        if (b.h < 0.3) b.h = 0
+        else b.h = Math.max(0.1, b.trench - 0.05 - b.y)
+      }
+      // Postes del techo de la pasarela que caían en el hueco: se sacan (el techo sigue arriba)
+      for (const b of L.boxes) if (b.cover && b.w < 0.7 && b.d < 0.7 && b.h > 1.5 && cutAt(b.x, b.z)) b.h = 0
+      L.boxes = L.boxes.filter((b) => b.h > 0)
+      for (const w of walks) {
+        const P = densify(w.pts.map((q) => ({ x: q.x, y: q.y ?? 0, z: q.z })), 1)
+        for (let i = 0; i < P.length - 1; i++) {
+          const A = P[i]
+          const Bq = P[i + 1]
+          const mx = (A.x + Bq.x) / 2
+          const mz = (A.z + Bq.z) / 2
+          if (!cutAt(mx, mz)) continue
+          const l = len(A, Bq)
+          const ry = Math.atan2(Bq.x - A.x, Bq.z - A.z)
+          const g = heightAt(doc.terrain, mx, mz)
+          L.boxes.push({ x: mx, y: g - 0.6, z: mz, w: w.hw * 2, d: l + 0.05, h: 0.75, ry, color: '#b9b4a9', keep: true })
+          for (const sd of [-1, 1]) {
+            const ox = Math.cos(ry) * (w.hw - 0.1) * sd
+            const oz = -Math.sin(ry) * (w.hw - 0.1) * sd
+            L.boxes.push({ x: mx + ox, y: g + 0.15, z: mz + oz, w: 0.08, d: l + 0.05, h: 1.0, ry, color: '#5f6368', keep: true })
+            L.boxes.push({ x: mx + ox, y: g + 1.1, z: mz + oz, w: 0.14, d: l + 0.05, h: 0.08, ry, color: '#3f4347', keep: true })
+          }
+        }
+      }
+    }
+  }
   // Pasarela a nivel que cruza la calle de acceso o la de ascenso del aeropuerto: ahí senda de cebra, sin baldosas,
   // cordones ni postes del techo sobre el asfalto (el techo sigue arriba)
   for (const F of L.airFronts || []) {
@@ -1525,6 +1571,8 @@ function coveredWalk(L, pts, half, era) {
   const S = COVER[era] || COVER.actual
   const { out, total } = spans(pts, 0, pathLen(pts))
   if (!out.length) return
+  // Postes de este techo (si después caen en el hueco de una trinchera se sacan)
+  const i0 = L.boxes.length
   const H = S.H
   // Cubierta: capas que se angostan (a dos aguas / bóveda) por tramo
   for (const sp of out) {
@@ -1562,6 +1610,7 @@ function coveredWalk(L, pts, half, era) {
       const q = at(s)
       if (q) L.boxes.push({ x: q.x, y: q.y + H + 0.16, z: q.z, w: 2 * half + 1, d: S.slats ? 0.5 : 0.08, h: 0.06, ry: q.sp.ry, color: S.slats ? '#9a7248' : S.beam, keep: true })
     }
+  for (let i = i0; i < L.boxes.length; i++) L.boxes[i].cover = true
 }
 const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0), 0)
 
@@ -2096,8 +2145,8 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
           const ox = tz * (hw + 0.5) * sd
           const oz = -tx * (hw + 0.5) * sd
           if (inOther?.(mx + ox, mz + oz)) continue
-          push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true })
-          push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true })
+          push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true, trench: g })
+          push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true, trench: g })
         }
       } else if (under && my > g + 2.5 && under(mx, mz, 2.5)) {
         // Por arriba de una calle: tablero abierto (sin relleno ni muros), con barandas
@@ -3908,6 +3957,21 @@ function extendPaths(lines) {
         for (const c of [q.pts[0], q.pts[q.pts.length - 1]]) {
           const dc = Math.hypot(c.x - E.x, c.z - E.z)
           if (dc > 0.8 && dc < 30 && (!to || dc < to.d)) to = { d: dc, x: c.x, z: c.z }
+        }
+      }
+      // Punta suelta a ≤ 25 m de otro sendero o de la vereda de una calle: sigue derecho hasta ahí (antes quedaba un
+      // hueco de pasto entre el sendero y la vereda)
+      if (!to && loose) {
+        for (let b = 0; b < lines.length; b++) {
+          const q = lines[b]
+          if (b === a || q.ped || q.plaza || q.pts.length < 2) continue
+          const Q = segNearest(E.x, E.z, q.pts)
+          const dq = Math.hypot(Q.x - E.x, Q.z - E.z)
+          const reach = q.road ? Math.max(0.5, q.hw - 1) : q.hw * 0.4
+          if (dq <= reach + 0.8 || dq > 25 + reach) continue
+          const k = (dq - reach) / dq
+          const T2 = { d: dq - reach, x: E.x + (Q.x - E.x) * k, z: E.z + (Q.z - E.z) * k }
+          if (!to || T2.d < to.d) to = T2
         }
       }
       if (to) {
