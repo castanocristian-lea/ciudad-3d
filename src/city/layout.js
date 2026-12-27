@@ -632,7 +632,7 @@ export function buildLayout(doc) {
     if (e.rail && e.hidden) continue
     if (e.rail) {
       const tr = L.tramNet.tracks[L.tramNet.tracks.length - 1]
-      addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]))
+      addRailTrack(L, pts, e.rail, ...(e.rail === 'tranvia' && tr?.key === e.key ? tr.cuts : [0, 0]), e.off || 0)
       continue
     }
     roadNodes.add(e.a).add(e.b)
@@ -1983,10 +1983,10 @@ function addTramJunctions(L) {
   }
 }
 
-function addRailTrack(L, pts, kind, c0 = 0, c1 = 0) {
+function addRailTrack(L, pts, kind, c0 = 0, c1 = 0, off = 0) {
   const tren = kind === 'tren'
   const { out } = spans(pts, c0, pathLen(pts) - c1)
-  const tracks = tren ? [-2.2, 2.2] : [-1.6, 1.6]
+  const tracks = off ? [-off, off] : tren ? [-2.2, 2.2] : [-1.6, 1.6]
   for (const sp of out) {
     for (const o of tracks) {
       // El tranvía va con rieles al ras (cruza calles sin escalón); el tren, sobre durmientes
@@ -2008,7 +2008,7 @@ function addRailTrack(L, pts, kind, c0 = 0, c1 = 0) {
       }
     }
   }
-  catenary(L, out, tren ? [-4.6, 4.6] : [-3.8, 3.8], tracks, tren ? 45 : 40)
+  catenary(L, out, off ? [-off - 2.4, off + 2.4] : tren ? [-4.6, 4.6] : [-3.8, 3.8], tracks, tren ? 45 : 40)
 }
 
 const LANES = {
@@ -5849,7 +5849,7 @@ function station(rnd, p, L, id) {
     B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
     for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
     glow(0, d / 2 + 0.8, 3.4)
-    for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
+    if (!p.railFit) for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
     sign(L, T, p, d / 2 - 0.4, y + h - 1.2, Math.min(w * 0.5, 9), 1.1, 'ESTACIÓN', '#1f3a5f')
   } else if (p.type === 'subte' && big) {
     B(0, 0, w, d * 0.7, y, h, '#9fc5d8', L.shops)

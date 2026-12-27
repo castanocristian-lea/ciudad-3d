@@ -21,6 +21,8 @@ import {
   tramThroughRings,
   nearestStreetNode,
   nameStations,
+  fitTrainStops,
+  connectStations,
   STATION_TYPES,
   tidyNetwork,
   updatePlace,
@@ -1363,6 +1365,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     }
     // Paradas y estaciones: nombre de su calle (y esquina) de entrada; el diálogo de nombre lo deja cambiar
     if (STATION_TYPES.includes(toolDef.place)) d = nameStations(d, ids)
+    if (toolDef.place === 'tren') d = connectStations(fitTrainStops(d, ids))
     commit(d)
     setSel(ids)
     // Estaciones y comisarías: pedir el nombre enseguida (si se puso uno solo)
