@@ -270,6 +270,7 @@ export function buildLayout(doc) {
   const roundNode = new Set()
   // Anillos de autos a nivel: la calzada la dibuja la corona (L.roundRings), no cada tramo curvo
   const carRingNode = new Set()
+  const throughKey = new Set(Object.values(doc.roundabouts || {}).flatMap((r) => r.through || []))
   for (const ro of Object.values(doc.roundabouts || {})) {
     if (!ro.ring?.every((n) => doc.nodes[n])) continue
     for (const n of ro.ring) roundNode.add(n)
@@ -591,6 +592,8 @@ export function buildLayout(doc) {
           })
       : null
     const flatRing = !e.rail && !e.bridge && carRingNode.has(e.a) && carRingNode.has(e.b)
+    // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
+    if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
     const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
     L.roads.push({ key: e.key, pts, bridge: !!e.bridge || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: roundNode.has(e.a) && roundNode.has(e.b), hidden: flatRing })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)

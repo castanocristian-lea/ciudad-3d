@@ -868,7 +868,21 @@ export function assignTramLines(doc, extend = null, onlyBare = false) {
   let num = Math.max(0, ...Object.values(lines).map((l) => l.num || 0))
   let out = out0 ? { ...out0, lines } : { ...doc, lines }
   for (const p of paths) {
-    if (p.len < 60) continue
+    if (p.len < 60) {
+      // Tramito que une (ej. vía por el medio de una rotonda): se suma a la línea que toca una de sus puntas
+      const pe = lineEnds(out, p.keys)
+      for (const l of Object.values(lines)) {
+        const le = lineEnds(out, l.keys)
+        if (!pe || !le) continue
+        if (le[1] === pe[0]) l.keys = [...l.keys, ...p.keys]
+        else if (le[1] === pe[1]) l.keys = [...l.keys, ...[...p.keys].reverse()]
+        else if (le[0] === pe[1]) l.keys = [...p.keys, ...l.keys]
+        else if (le[0] === pe[0]) l.keys = [...[...p.keys].reverse(), ...l.keys]
+        else continue
+        break
+      }
+      continue
+    }
     const id = `L${++num}`
     lines[id] = { num, kind: 'tranvia', keys: p.keys }
     // Al abrir la ciudad: paradas solo en las líneas que no tienen ninguna
@@ -960,6 +974,56 @@ export function addLineStations(doc, id) {
   return out
 }
 
+// Tranvía que llega a una rotonda de autos por 2 o más bocas: la vía cruza la isla por el medio (anillo → centro),
+// como en las rotondas reales con tranvía. Los carriles de tranvía sobre el anillo mismo se sacan (no se ven).
+export function tramThroughRings(doc) {
+  let out = doc
+  for (const [rid, r0] of Object.entries(doc.roundabouts || {})) {
+    if (!(r0.variant === 'calle' || r0.variant === 'avenida') || !r0.ring?.every((n) => out.nodes[n]) || r0.ring.some((n) => out.nodes[n].lv)) continue
+    const ring = new Set(r0.ring)
+    const through = new Set(r0.through || [])
+    const tram = (k, st) => st.rail === 'tranvia' || out.lanes?.[k] === 'tranvia'
+    // Centro: la otra punta de una vía que ya cruza, o un nodo nuevo
+    let center = null
+    for (const k of through) {
+      const st = out.streets[k]
+      if (st) center = ring.has(st.a) ? st.b : st.a
+    }
+    const arms = new Set()
+    const done = new Set()
+    for (const [k, st] of Object.entries(out.streets)) {
+      const inA = ring.has(st.a)
+      const inB = ring.has(st.b)
+      if (inA && inB) continue
+      if (through.has(k)) {
+        done.add(inA ? st.a : st.b)
+        continue
+      }
+      if ((inA || inB) && tram(k, st)) arms.add(inA ? st.a : st.b)
+    }
+    const ringLanes = Object.entries(out.streets).filter(([k, st]) => ring.has(st.a) && ring.has(st.b) && out.lanes?.[k] === 'tranvia').map(([k]) => k)
+    const missing = [...arms].filter((n) => !done.has(n))
+    if (!missing.length && !ringLanes.length) continue
+    out = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, lanes: { ...(out.lanes || {}) }, roundabouts: { ...out.roundabouts } }
+    for (const k of ringLanes) delete out.lanes[k]
+    if (arms.size + done.size < 2 || !missing.length) continue
+    if (!center || !out.nodes[center]) {
+      center = `n${out.nextId}`
+      out.nextId = out.nextId + 1
+      out.nodes[center] = { x: r0.x, y: Math.max(0, heightAt(out.terrain, r0.x, r0.z)), z: r0.z }
+    }
+    const th = [...through]
+    for (const n of missing) {
+      const k = edgeKey(n, center)
+      const [x1, x2] = k.split('|')
+      out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tranvia' }
+      th.push(k)
+    }
+    out.roundabouts[rid] = { ...r0, through: th }
+  }
+  return out
+}
+
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
   if (doc.terrain.length !== (SEG + 1) * (SEG + 1)) {
@@ -985,7 +1049,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  return assignTramLines(nameStations(snapSignals(repairTramNet(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 }))))))))), null, true)
+  return assignTramLines(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(fixOldRings({ ...doc, v: 2 })))))))))), null, true)
 }
 
 // ---------- Rotondas ----------

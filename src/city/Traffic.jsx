@@ -253,8 +253,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       if (x.r.ring) {
         const toEnd = s.dir > 0 ? x.total - s.d : s.d
         const fromStart = s.dir > 0 ? s.d : x.total - s.d
-        if (toEnd < 22) ringNear[s.dir > 0 ? x.b : x.a] = true
-        if (fromStart < 6) ringNear[s.dir > 0 ? x.a : x.b] = true
+        if (toEnd < 6 + s.v * 1.6) ringNear[s.dir > 0 ? x.b : x.a] = true
+        if (fromStart < 5) ringNear[s.dir > 0 ? x.a : x.b] = true
       }
     }
     for (const s of st) {
@@ -287,7 +287,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const stop = remain - (nodeR[node] + 2)
           if (ringNear[node] && stop > -1.5) {
             s.yieldT = (s.yieldT || 0) + k
-            if (s.yieldT < 9) want = Math.min(want, Math.max(0, stop) * 0.9)
+            if (s.yieldT < 4) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
         } else if (!onRing && !s.em && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           const stop = remain - (nodeR[node] + 3)

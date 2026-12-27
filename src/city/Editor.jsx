@@ -14,6 +14,7 @@ import {
   attachToRings,
   pathOnStreets,
   assignTramLines,
+  tramThroughRings,
   nearestStreetNode,
   nameStations,
   STATION_TYPES,
@@ -861,7 +862,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   }, [chain])
   const tramLine = (d) => {
     const before = new Set(Object.keys(d.lines || {}))
-    const out = assignTramLines(d, tramLineRef.current)
+    const out = assignTramLines(tramThroughRings(d), tramLineRef.current)
     if (!tramLineRef.current) {
       const fresh = Object.keys(out.lines || {}).filter((k) => !before.has(k))
       if (fresh.length) tramLineRef.current = fresh[fresh.length - 1]
