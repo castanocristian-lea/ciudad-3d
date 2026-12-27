@@ -68,6 +68,7 @@ export const PLACES = {
   bosque: { label: 'Bosque', icon: '🌲', free: true },
   puesto: { label: 'Puestos de mercado', icon: '🎪', w: 4, d: 3, h: 3.5, spot: true },
   carruaje: { label: 'Carruajes y jinetes', icon: '🐎', w: 10, d: 3, h: 3.5, spot: true },
+  puerto: { label: 'Puerto', icon: '⚓', w: 300, d: 140, h: 40, spot: true },
   barco: { label: 'Botes y barcos', icon: '⛵', w: 3, d: 9, h: 10, spot: true },
   arbol: { label: 'Árbol suelto', icon: '🌳', w: 3, d: 3, h: 8, spot: true },
   selva: { label: 'Selva', icon: '🌴', free: true },
@@ -413,6 +414,11 @@ export const VARIANTS = {
     { id: 'carreta', label: '🌾 Carreta medieval con heno', w: 6.5, d: 2.6, h: 3 },
     { id: 'jinetes', label: '🛡️ Caballeros a caballo con estandarte', w: 4.5, d: 4.5, h: 4.5 },
   ],
+  puerto: [
+    { id: 'cruceros', label: '🛳️ Terminal de cruceros (llegan y salen cruceros)', w: 300, d: 140, h: 30 },
+    { id: 'comercial', label: '🏗️ Puerto comercial (grúas, contenedores, carguero)', w: 360, d: 160, h: 50 },
+    { id: 'deportivo', label: '⛵ Puerto deportivo (marina con veleros)', w: 180, d: 120, h: 10 },
+  ],
   barco: [
     { id: 'barcaReal', label: '👑 Barca real imperial (dosel rojo y remeros)', w: 5, d: 20, h: 7 },
     { id: 'vapor', label: '⚓ Vapor de ruedas imperial (dos cubiertas)', w: 9, d: 40, h: 12 },
@@ -462,7 +468,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -610,6 +616,7 @@ export const TOOLS = [
   { ...placeTool('parque', 'Clic para una plaza, o arrastrá para elegir el tamaño (no necesita manzana)'), id: 'parqueLibre' },
   placeTool('puesto', 'Elegí el puesto y hacé clic donde quieras (plazas, veredas, parques): queda de frente a la calle más cercana; G gira'),
   placeTool('carruaje', 'Elegí el carruaje y hacé clic: sobre una calle queda a lo largo de ella; G gira'),
+  placeTool('puerto', 'Elegí el tipo y hacé clic en la orilla del mar, un río o un lago: el muelle sale solo hacia el agua. En el de cruceros llegan, amarran y salen cruceros'),
   placeTool('barco', 'Elegí el barco y hacé clic sobre el agua (río, lago o mar): flota en la superficie; G gira'),
   placeTool('arbol', 'Elegí la especie y hacé clic: un árbol por clic, donde quieras (veredas, plazas, jardines). Alinear a cuadrícula ayuda a armar hileras'),
   placeTool('bosque', 'Clic para un bosque mediano, o arrastrá para elegir el tamaño (sigue las montañas, no entra al agua)'),
@@ -631,7 +638,7 @@ export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 // Menú de abajo, agrupado
 export const GROUPS = [
   { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Barrios, calles, avenidas, rotondas, puentes y niveles', tools: ['§Trazar', 'manzanas', 'calle', 'rotonda', 'puente', 'calles', '§Arriba o abajo', 'elevado', 'bajoNivel', '§Ordenar', 'unir'] },
-  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', '§Vehículos', 'carruaje', 'barco'] },
+  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
   { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },

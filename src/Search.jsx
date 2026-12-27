@@ -13,6 +13,7 @@ const EXTRA = {
   kiosco: 'golosinas',
   farmacia: 'remedios',
   banco: 'banco plata dinero',
+  puerto: 'puerto muelle crucero cruceros barco contenedores marina',
   barrio: 'barrio barrios zona vecindario',
   mastil: 'mastil mástil bandera banderas pais país',
   teatro: 'teatro opera obra funcion espectaculo',

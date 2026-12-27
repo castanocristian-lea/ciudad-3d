@@ -8,6 +8,7 @@ import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
 import { makeClub } from './music'
 import { flagMaterial } from './flags'
+import { CruiseShips } from './Ports'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // Música de las discotecas: se escucha la más cercana a quien maneja, camina o mira (la cámara)
@@ -1063,6 +1064,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
         </mesh>
       ))}
       <Flags flags={layout.flags} />
+      <CruiseShips ports={layout.ports} />
       <RoundRings rings={layout.roundRings} />
       {layout.signs.map((s, i) => (
         <Sign key={i} s={s} />

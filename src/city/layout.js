@@ -230,6 +230,7 @@ export function buildLayout(doc) {
     paved: [],
     signs: [],
     flags: [],
+    ports: [],
     roundRings: [],
     hits: [],
     labels: [],
@@ -927,6 +928,7 @@ export function buildLayout(doc) {
     else if (p.type === 'teatro') theatre(rnd, p, L, id)
     else if (p.type === 'mastil') flagPole(rnd, p, L, id)
     else if (p.type === 'barrio') districtZone(p, L, id, doc)
+    else if (p.type === 'puerto') port(rnd, p, L, id, doc)
     else if (p.type === 'cine') cinema(rnd, p, L, id)
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
@@ -2444,6 +2446,105 @@ function showKit(L, T, p, y) {
 
 const FILMS = ['ESTRENO', 'HOY 21 HS', 'FUNCIÓN 19 HS', '3D', 'SALA 1', 'SALA 2']
 const PLAYS = ['HAMLET', 'LA TRAVIATA', 'EL LAGO DE LOS CISNES', 'TANGO', 'CARMEN', 'DON JUAN']
+
+// Puerto: busca solo de qué lado está el agua y arma el muelle ahí (local −z = mar). Cruceros: terminal y amarre
+// (el crucero que llega y sale lo anima CityView › CruiseShips con L.ports); comercial: grúas, contenedores y un
+// carguero amarrado; deportivo: pontones con veleros y club náutico.
+function port(rnd, p, L, id, doc) {
+  // Hacia dónde está el agua (16 rumbos, puntos a 30…240 m)
+  let best = null
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2
+    let wet = 0
+    for (let r = 30; r <= 240; r += 30) if (heightAt(doc.terrain, p.x + Math.sin(a) * r, p.z + Math.cos(a) * r) < WATER_Y - 0.3) wet += 1 / r
+    if (!best || wet > best.wet) best = { a, wet }
+  }
+  const seaA = best && best.wet > 0 ? best.a : p.ry + Math.PI
+  const sx = Math.sin(seaA)
+  const sz = Math.cos(seaA)
+  // Orilla: primer punto con agua yendo hacia el mar
+  let shore = 0
+  for (let r = 0; r < 300; r += 3)
+    if (heightAt(doc.terrain, p.x + sx * r, p.z + sz * r) < WATER_Y) {
+      shore = r
+      break
+    }
+  const cx = p.x + sx * shore
+  const cz = p.z + sz * shore
+  const fr = { x: cx, z: cz, ry: Math.atan2(-sx, -sz) }
+  const T = placeFrame(fr)
+  const v = p.variant || 'cruceros'
+  const W = v === 'comercial' ? 360 : v === 'cruceros' ? 300 : 180
+  const top = WATER_Y + 1.6
+  const B = (lx, lz, w, d, by, h, c) => L.boxes.push({ ...T.box(lx, lz, w, d, by, h, c), keep: true })
+  const S = (lx, lz, w, d, by, h, c) => L.shops.push(T.box(lx, lz, w, d, by, h, c))
+  const P = (lx, lz) => T.W(lx, lz)
+  // Muelle de hormigón (tapa la orilla) con bitas y defensas
+  const qd = v === 'deportivo' ? 24 : 46
+  B(0, qd / 2 - 8, W, qd, WATER_Y - 3, top - (WATER_Y - 3), '#a3a09a')
+  B(0, -8.2, W, 0.6, top - 0.4, 0.45, '#d8d4cc')
+  for (let x = -W / 2 + 6; x < W / 2; x += 15) {
+    const q = P(x, -6.8)
+    L.cyls.push({ ...q, y: top, r: 0.35, h: 0.7, color: '#2b2d30' })
+    B(x, -8.5, 2.2, 0.6, WATER_Y - 0.6, 2, '#1d1f22')
+  }
+  for (let x = -W / 2 + 20; x < W / 2; x += 40) {
+    const q = P(x, 4)
+    L.lamps.push({ ...q, y: top + 9, bare: true })
+    L.cyls.push({ ...q, y: top, r: 0.12, h: 9, color: '#5d6166' })
+  }
+  if (v === 'comercial') {
+    // Patio de contenedores
+    const cc = ['#c0392b', '#1f618d', '#239b56', '#d68910', '#7d3c98', '#5d6d7e', '#a04000', '#117a65']
+    for (let r = 0; r < 5; r++)
+      for (let c = 0; c < 22; c++) {
+        const n = 1 + Math.floor(rnd() * 4)
+        for (let k = 0; k < n; k++) B(-W / 2 + 30 + c * 13, 14 + r * 5.5, 12.2, 2.45, top + k * 2.6, 2.55, pick(rnd, cc))
+      }
+    // Grúas pórtico (patas, viga y pluma sobre el agua)
+    for (let g = 0; g < 3; g++) {
+      const gx = -W / 4 + g * (W / 4)
+      for (const [lx, lz] of [[-8, -6], [8, -6], [-8, 12], [8, 12]]) B(gx + lx, lz, 1.4, 1.4, top, 34, '#e65100')
+      B(gx, 3, 18, 20, top + 34, 3, '#e65100')
+      B(gx, -22, 3, 50, top + 36, 2.2, '#ef6c00')
+      B(gx, 22, 3, 16, top + 36, 2.2, '#ef6c00')
+      B(gx, 3, 6, 6, top + 37, 4, '#37474f')
+    }
+    // Carguero amarrado
+    const sh = (lx, lz, w, d, by, h, c) => B(lx, lz, w, d, by, h, c)
+    sh(0, -24, 190, 28, WATER_Y - 4, 11, '#263238')
+    sh(0, -24, 190, 28.2, WATER_Y + 5, 2, '#b71c1c')
+    for (let c = 0; c < 12; c++) for (let k = 0; k < 2; k++) sh(-80 + c * 12.5, -24, 12, 24, WATER_Y + 7 + k * 2.6, 2.5, pick(rnd, cc))
+    sh(88, -24, 14, 24, WATER_Y + 7, 14, '#eceff1')
+    sh(88, -24, 8, 8, WATER_Y + 21, 6, '#b0bec5')
+    S(-W / 2 + 40, 100, 70, 36, top, 14, '#c7c2b8')
+  } else if (v === 'cruceros') {
+    // Terminal de pasajeros con vidrio y techo ondulado, pasarela y estacionamiento
+    S(0, 62, W * 0.5, 34, top, 14, '#e4ecf1')
+    for (let k = 0; k < 6; k++) B(-W * 0.25 + (W * 0.5 * (k + 0.5)) / 6, 62, (W * 0.5) / 6 - 0.4, 36, top + 14, 1 + (k % 2), '#f4f7f9')
+    B(0, 62 - 17.3, W * 0.5 - 6, 0.25, top + 1, 11, '#7fa6bd')
+    L.signs.push({ ...P(0, 62 - 17.6), y: top + 12, ry: fr.ry + Math.PI, w: 40, h: 3.4, text: (p.name || 'TERMINAL DE CRUCEROS').toUpperCase(), bg: '#12284c', fg: '#ffffff' })
+    B(30, 22, 4, 40, top + 5, 3, '#cfd4d8')
+    const berth = P(0, -26)
+    L.ports.push({ x: berth.x, z: berth.z, y: WATER_Y, ry: fr.ry + Math.PI / 2, sx, sz, id })
+  } else {
+    // Marina: pontones flotantes con veleros amarrados y club náutico
+    for (let f = 0; f < 5; f++) {
+      const fx = -W / 2 + 20 + f * ((W - 40) / 4)
+      B(fx, -40, 3, 64, WATER_Y - 0.2, 0.5, '#8d6e63')
+      for (let k = 0; k < 5; k++)
+        for (const sd of [-1, 1]) {
+          if (rnd() < 0.25) continue
+          const q = P(fx + sd * 5.5, -16 - k * 11)
+          boat(rnd, { type: 'barco', x: q.x, z: q.z, y: WATER_Y, ry: fr.ry, variant: 'velero' }, L, null)
+          L.hits.pop()
+        }
+    }
+    S(0, 40, 40, 22, top, 8, '#f5f5f0')
+    L.roofs.push(T.box(0, 40, 42, 24, top + 8, 4, '#1e5f8a'))
+  }
+  addPlaceMeta(L, id, p, placeFrame(p), 30, 30, 20)
+}
 
 // Barrio: borde punteado de color en el piso y el nombre grande arriba del centro
 const ZONE_COLORS = ['#ff7043', '#42a5f5', '#66bb6a', '#ab47bc', '#ffca28', '#26c6da', '#ec407a', '#8d6e63']
