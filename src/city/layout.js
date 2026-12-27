@@ -1091,6 +1091,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
+    else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
     else if (p.type === 'puesto') stall(rnd, p, L, id)
@@ -6249,6 +6250,109 @@ function fireStation(rnd, p, L, id) {
 }
 
 // Comisaría: edificio con banda azul, cartel, mástil y patrulleros
+// Estación de servicio (place servicio): tipo nafta / electrica / mixta × tamaño chica / mediana / grande.
+// Playa de hormigón, techo (marquesina) con banda de color e iluminación, islas con surtidores (rojos, con visor) y/o
+// cargadores (verdes, con pantalla y cable), minimercado con vidriera, cartel de precios en un tótem, autos cargando;
+// la grande suma lavadero, aire y agua y (eléctrica) café con mesas.
+function fuelStation(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const [kind, size] = (p.variant || 'nafta_mediana').split('_')
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const COL = kind === 'electrica' ? '#00a86b' : kind === 'mixta' ? '#1565c0' : '#d32f2f'
+  const COL2 = kind === 'electrica' ? '#b2f2d4' : kind === 'mixta' ? '#ffd54f' : '#ffd54f'
+  // Playa de hormigón con juntas y cordón
+  B(0, 0, w, d, y, 0.14, '#bdbab2')
+  for (let lx = -w / 2 + 5; lx < w / 2; lx += 5) B(lx, 0, 0.06, d - 0.4, y + 0.14, 0.01, '#9c9890')
+  for (const s2 of [-1, 1]) B(s2 * (w / 2 - 0.15), 0, 0.3, d, y, 0.3, '#8d8a83')
+  B(0, -d / 2 + 0.15, w, 0.3, y, 0.3, '#8d8a83')
+  // Islas bajo la marquesina (adelante, entre la calle y el minimercado)
+  const nIsl = size === 'chica' ? 2 : size === 'mediana' ? 3 : 5
+  const cz = d / 2 - Math.min(14, d * 0.45)
+  const cw = Math.min(w - 4, nIsl * 8 + 4)
+  const cd = Math.min(16, d * 0.5)
+  const islX = (k) => -cw / 2 + 2 + (cw - 4) * ((k + 0.5) / nIsl)
+  for (let k = 0; k < nIsl; k++) {
+    const ix = islX(k)
+    B(ix, cz, 1.4, 6, y + 0.14, 0.22, '#e0ddd5')
+    B(ix, cz, 1.6, 6.2, y + 0.14, 0.08, '#ffd54f')
+    for (const s2 of [-1, 1]) {
+      const elec = kind === 'electrica' || (kind === 'mixta' && k % 2 === 1)
+      const lz = cz + s2 * 1.6
+      if (elec) {
+        // Cargador: columna verde con pantalla, manguera y luz
+        B(ix, lz, 0.55, 0.4, y + 0.36, 1.8, '#f4f6f5')
+        B(ix, lz, 0.6, 0.45, y + 1.6, 0.4, COL)
+        B(ix + 0.31, lz, 0.04, 0.3, y + 1.0, 0.45, '#0f2a3a')
+        B(ix - 0.32, lz, 0.08, 0.08, y + 0.5, 1.0, '#1b1b1b')
+      } else {
+        // Surtidor: cuerpo rojo/blanco con visor y mangueras
+        B(ix, lz, 0.9, 0.55, y + 0.36, 1.9, '#f2f2f2')
+        B(ix, lz, 0.95, 0.6, y + 1.7, 0.55, COL)
+        for (const sx of [-1, 1]) B(ix + sx * 0.46, lz, 0.04, 0.32, y + 1.25, 0.35, '#0f2a3a')
+        for (const sx of [-1, 1]) B(ix + sx * 0.5, lz, 0.08, 0.08, y + 0.6, 0.8, '#222')
+      }
+    }
+    // Columnas de la marquesina sobre la isla
+    for (const s2 of [-1, 1]) B(ix, cz + s2 * 2.6, 0.45, 0.45, y + 0.36, h - 0.9, '#e8e8e8')
+    // Auto cargando a cada lado (no todos)
+    for (const sx of [-1, 1]) if (rnd() < 0.55) L.cars.push({ ...T.W(ix + sx * 2.6, cz + (rnd() - 0.5) * 1.5), y: y + 0.2, ry: p.ry + (rnd() < 0.5 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: rnd() < 0.5 ? 'sedan' : rnd() < 0.5 ? 'hatch' : 'suv', parked: true })
+  }
+  // Marquesina: losa blanca, banda de color con filete, luces abajo y cartel
+  B(0, cz, cw, cd, y + h - 0.6, 0.6, '#f5f5f2')
+  B(0, cz + cd / 2 + 0.02, cw, 0.08, y + h - 0.95, 1.0, COL)
+  B(0, cz - cd / 2 - 0.02, cw, 0.08, y + h - 0.95, 1.0, COL)
+  for (const s2 of [-1, 1]) B(s2 * (cw / 2 + 0.02), cz, 0.08, cd, y + h - 0.95, 1.0, COL)
+  B(0, cz + cd / 2 + 0.07, cw, 0.06, y + h - 0.3, 0.12, COL2)
+  for (let k = 0; k < nIsl; k++) for (const s2 of [-1, 1]) glow(islX(k), cz + s2 * 3.6, h - 0.75)
+  const brand = kind === 'electrica' ? '⚡ CARGA ELÉCTRICA' : kind === 'mixta' ? 'SERVICENTRO · NAFTA Y CARGA' : 'ESTACIÓN DE SERVICIO'
+  L.signs.push({ ...T.W(0, cz + cd / 2 + 0.12), y: y + h - 0.85, ry: p.ry, w: Math.min(cw - 2, brand.length * 0.55), h: 0.8, text: p.name ? p.name.toUpperCase() : brand, bg: COL, fg: '#ffffff' })
+  // Minimercado atrás (vidriera al frente) + cartel
+  const mw = Math.min(w * 0.55, size === 'grande' ? 30 : size === 'mediana' ? 18 : 10)
+  const md = size === 'chica' ? 6 : 9
+  const mz = -d / 2 + md / 2 + 1.5
+  B(0, mz, mw, md, y + 0.14, 4, '#ece8e0', L.shops)
+  B(0, mz + md / 2 + 0.03, mw - 1.5, 0.06, y + 0.4, 2.6, '#9fc4d6')
+  B(0, mz + md / 2 + 1, mw + 1, 2, y + 3.4, 0.2, COL)
+  const shop = kind === 'electrica' ? 'CAFÉ · CARGÁ Y DESCANSÁ' : 'MINIMERCADO 24 HS'
+  L.signs.push({ ...T.W(0, mz + md / 2 + 0.06), y: y + 3.15, ry: p.ry, w: Math.min(mw - 1, shop.length * 0.42), h: 0.6, text: shop, bg: '#ffffff', fg: COL })
+  glow(0, mz + md / 2 + 1, 3.3)
+  // Tótem con precios en la esquina de adelante
+  const tx = w / 2 - 2.2
+  const tz = d / 2 - 1.6
+  B(tx, tz, 1.8, 0.5, y + 0.14, 7.5, '#2b2f33')
+  B(tx, tz, 2.0, 0.55, y + 5.6, 2.0, COL)
+  const price = kind === 'electrica' ? 'kWh  RÁPIDA · ULTRA' : kind === 'mixta' ? 'SÚPER · PREMIUM · kWh' : 'SÚPER · PREMIUM · DIÉSEL'
+  L.signs.push({ ...T.W(tx, tz + 0.3), y: y + 3.0, ry: p.ry, w: 1.6, h: 2.4, text: price, bg: '#111111', fg: kind === 'electrica' ? '#7dffb6' : '#ffb300' })
+  // Grande: lavadero (nafta/mixta) o café con mesas (eléctrica), aire y agua; lugares de estacionamiento con cargador
+  if (size === 'grande') {
+    if (kind === 'electrica') {
+      for (let k = 0; k < 4; k++) {
+        const lx = -mw / 2 - 4 - k * 3
+        B(lx, mz + md / 2 + 3, 0.8, 0.8, y + 0.14, 0.75, '#f2f2f2')
+        for (const s2 of [-1, 1]) B(lx + s2 * 0.9, mz + md / 2 + 3, 0.4, 0.4, y + 0.14, 0.45, '#7a5a3a')
+      }
+      for (let k = 0; k < 6; k++) {
+        const lx = mw / 2 + 3 + k * 3
+        if (lx > w / 2 - 2) break
+        B(lx, mz, 0.4, 0.4, y + 0.14, 1.6, COL)
+        L.cars.push({ ...T.W(lx, mz + 3), y: y + 0.2, ry: p.ry, color: pick(rnd, CAR_COLORS), kind: 'sedan', parked: true })
+      }
+    } else {
+      const wx = mw / 2 + 8
+      if (wx + 6 < w / 2) {
+        B(wx, mz, 10, md, y + 0.14, 4.2, '#dfe6ea', L.shops)
+        B(wx, mz + md / 2 + 0.05, 4, 0.1, y + 0.2, 3.4, '#1f6fb2')
+        L.signs.push({ ...T.W(wx, mz + md / 2 + 0.1), y: y + 3.7, ry: p.ry, w: 3.6, h: 0.5, text: 'LAVADERO', bg: '#1f6fb2', fg: '#ffffff' })
+      }
+    }
+    B(-w / 2 + 2, d / 2 - 6, 0.5, 0.5, y + 0.14, 1.4, '#1565c0')
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
 // Salud (place salud): salita, consultorios, odontología, laboratorio, vacunatorio, veterinaria, base de ambulancias,
 // clínica, maternidad, sanatorio y hospital general (guardia con ambulancias + helipuerto en la terraza)
 const HEALTH_LOOK = {
