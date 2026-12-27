@@ -615,6 +615,9 @@ export function buildLayout(doc) {
       // Dónde terminan los rieles en cada punta (desde ahí salen las curvas a las otras vías) y a qué distancia del eje va cada carril
       const ave = AVE[e.kind]
       const cuts = e.rail ? [e.a, e.b].map((n) => (tramDeg[n] > 1 ? 6 : 0)) : e.kind === 'bulevar' ? [e.a, e.b].map((n) => Math.max(nodeR[n] || 0, hw) + 1) : ave ? [5, 5] : [half + 1, half + 1]
+      // Tramo corto (ej. del anillo al centro de una rotonda chica): cortes más cortos para que no quede afuera de la red
+      const tl0 = pathLen(pts)
+      for (let k = 0; k < 2; k++) cuts[k] = Math.min(cuts[k], Math.max(0, tl0 * 0.3))
       const off = e.rail || e.kind === 'bulevar' ? 1.6 : ave ? 2 : half / 2
       L.tramNet.tracks.push({ key: e.key, a: e.a, b: e.b, pts, cuts, off, lane: !e.rail })
     }

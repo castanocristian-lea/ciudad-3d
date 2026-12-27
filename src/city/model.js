@@ -1008,6 +1008,53 @@ export function tramThroughRings(doc) {
       const st = out.streets[k]
       if (st) center = ring.has(st.a) ? st.b : st.a
     }
+    // Vías que se cortan antes de llegar (≤ R + 90 m): carril de tranvía por la calle que sigue hasta el anillo
+    // (o vía suelta a la esquina de calle más cercana si la punta está suelta). Solo si llegan 2 o más.
+    {
+      const E0 = [...deriveEdges(out).values()]
+      const tdeg = {}
+      const sdeg = {}
+      for (const e of E0)
+        for (const n of [e.a, e.b]) {
+          if (e.rail === 'tranvia' || e.lane === 'tranvia') tdeg[n] = (tdeg[n] || 0) + 1
+          if (!e.rail) sdeg[n] = (sdeg[n] || 0) + 1
+        }
+      const plans = []
+      for (const [n, c] of Object.entries(tdeg)) {
+        if (c !== 1 || ring.has(n) || out.nodes[n]?.lv) continue
+        const N0 = out.nodes[n]
+        const dc = Math.hypot(N0.x - r0.x, N0.z - r0.z)
+        if (dc > r0.R + 90 || dc < r0.R + 2) continue
+        let from = n
+        let link = null
+        if (!sdeg[n]) {
+          from = nearestStreetNode(out, N0.x, N0.z, 25)
+          if (!from) continue
+          link = from
+        }
+        let target = null
+        let td = 1e9
+        for (const rn of r0.ring) {
+          const dd = Math.hypot(out.nodes[rn].x - out.nodes[from].x, out.nodes[rn].z - out.nodes[from].z)
+          if (dd < td) (td = dd), (target = rn)
+        }
+        const p = from === target ? { keys: [] } : pathOnStreets(out, from, target, 1.6)
+        if (!p) continue
+        const keys = p.keys.filter((k) => !(ring.has(out.streets[k]?.a) && ring.has(out.streets[k]?.b)))
+        plans.push({ n, link, keys })
+      }
+      if (plans.length + Object.keys(out.streets).filter((k) => !through.has(k) && (ring.has(out.streets[k].a) !== ring.has(out.streets[k].b)) && tram(k, out.streets[k])).length >= 2 && plans.length) {
+        out = { ...out, streets: { ...out.streets }, lanes: { ...(out.lanes || {}) } }
+        for (const pl of plans) {
+          if (pl.link && pl.link !== pl.n) {
+            const k = edgeKey(pl.n, pl.link)
+            const [x1, x2] = k.split('|')
+            if (!out.streets[k]) out.streets[k] = { a: x1, b: x2, bridge: false, rail: 'tranvia' }
+          }
+          for (const k of pl.keys) if (out.streets[k] && !out.streets[k].rail && !out.lanes[k]) out.lanes[k] = 'tranvia'
+        }
+      }
+    }
     const arms = new Set()
     const done = new Set()
     for (const [k, st] of Object.entries(out.streets)) {
