@@ -6570,13 +6570,26 @@ function fuelStation(rnd, p, L, id) {
     { n: [-1, 0], t: [0, 1], half: w / 2, len: d - 4 },
     { n: [0, -1], t: [-1, 0], half: d / 2, len: w - 4 },
   ]
-  let side = null
+  const cand = []
   for (const S of SIDES) {
     const M = T.W(S.n[0] * S.half, S.n[1] * S.half)
     const rn = roadNear(L, M.x, M.z, true)
     if (!rn || rn.dist > 40) continue
-    if (!side || rn.dist + (S === SIDES[0] ? 0 : 6) < side.dist) side = { S, dist: rn.dist + (S === SIDES[0] ? 0 : 6) }
+    cand.push({ S, dist: rn.dist + (S === SIDES[0] ? 0 : 6) })
   }
+  cand.sort((a, b) => a.dist - b.dist)
+  // Primer lado (más cercano) donde entran las DOS bajadas (calle en diagonal: a veces una punta no llega)
+  const okEnd = (S, o) => {
+    const off = o * Math.max(3, S.len / 2 - 3)
+    const F = T.W(S.n[0] * S.half + S.t[0] * off, S.n[1] * S.half + S.t[1] * off)
+    const rn = roadNear(L, F.x, F.z, true, 70)
+    if (!rn) return false
+    const dx = rn.closest.x - F.x
+    const dz = rn.closest.z - F.z
+    const N = { x: T.W(S.n[0], S.n[1]).x - T.W(0, 0).x, z: T.W(S.n[0], S.n[1]).z - T.W(0, 0).z }
+    return (dx * N.x + dz * N.z) / (Math.hypot(dx, dz) || 1) >= 0.15
+  }
+  const side = cand.find((c) => okEnd(c.S, -1) && okEnd(c.S, 1)) || null
   for (const [k, o] of side ? [['in', -1], ['out', 1]] : []) {
     const S = side.S
     const off = o * Math.max(3, S.len / 2 - 3)
