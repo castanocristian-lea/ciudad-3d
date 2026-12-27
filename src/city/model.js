@@ -1512,7 +1512,7 @@ export function connectStations(doc) {
     if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
     const w = p.w || 60
     const d = p.d || 44
-    const sig = 'v3:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig = 'v4:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -1590,6 +1590,45 @@ export function connectStations(doc) {
       }
     }
     p = { ...p, fitDone: true }
+    // La punta de la vía que llega se acomoda a la estación (no al revés): se corre a la entrada de la garganta, en
+    // el eje detrás de la estación, y su tramo se curva para llegar derecho (la vía sale de la curva alineada)
+    if (!E) {
+      const Ein = W2(mid, -d / 2 - 3 - throat)
+      const ux = sn
+      const uz = c
+      for (const m of ends) {
+        const e = tE.find((e) => e.a === m || e.b === m)
+        if (!e || inBlockKey(out, e.key)) continue
+        const q = e.a === m ? e.b : e.a
+        const Q = out.nodes[q]
+        const M0 = out.nodes[m]
+        const lenE = Math.hypot(M0.x - Q.x, M0.z - Q.z)
+        if (lenE < throat * 1.5 || Math.hypot(M0.x - Ein.x, M0.z - Ein.z) > throat + 160) continue
+        // Rumbo con el que sale el tramo desde su otra punta
+        const ctrl0 = out.curves?.[e.key]
+        let tx = (ctrl0 ? ctrl0.x : M0.x) - Q.x
+        let tz = (ctrl0 ? ctrl0.z : M0.z) - Q.z
+        const tl = Math.hypot(tx, tz) || 1
+        tx /= tl
+        tz /= tl
+        // Cruce de Q + s·t con el eje (Ein − r·u)
+        const Dx = Ein.x - Q.x
+        const Dz = Ein.z - Q.z
+        // Q + s·t = Ein − r·u  →  s·t + r·u = D
+        const det = tx * uz - tz * ux
+        let C = null
+        if (Math.abs(det) > 0.05) {
+          const sQ = (Dx * uz - Dz * ux) / det
+          const r = (tx * Dz - tz * Dx) / det
+          if (sQ > 10 && r > 10) C = { x: Q.x + tx * sQ, z: Q.z + tz * sQ }
+        }
+        if (!C) C = { x: Ein.x - ux * Math.min(200, lenE * 0.4), z: Ein.z - uz * Math.min(200, lenE * 0.4) }
+        out.nodes = { ...out.nodes, [m]: { ...M0, x: Ein.x, z: Ein.z } }
+        out.curves = { ...(out.curves || {}), [e.key]: { x: C.x, z: C.z } }
+        E = m
+        break
+      }
+    }
     if (!E) {
       // Punta suelta justo detrás (sin mover la estación)
       let bd = Infinity
@@ -1640,11 +1679,17 @@ export function connectStations(doc) {
       const dd = Math.hypot(N0.x - M0.x, N0.z - M0.z)
       out.curves[k] = { x: M0.x + t.x * dd * 0.5, z: M0.z + t.z * dd * 0.5 }
     }
-    const sig2 = 'v3:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig2 = 'v4:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     out.places[pid] = { ...p, net, netSig: sig2 }
     out = hookStation(out, pid, E)
   }
   return out
+}
+
+// ¿La cuadra es borde de alguna manzana?
+function inBlockKey(doc, key) {
+  const [a, b] = key.split('|')
+  return Object.values(doc.blocks || {}).some((bl) => bl.n?.includes(a) && bl.n?.includes(b))
 }
 
 // Engancha la entrada de la garganta (n) a la vía de tren más cercana que no sea de la estación
