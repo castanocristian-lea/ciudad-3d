@@ -316,10 +316,13 @@ export function repairTramNet(doc) {
   }
   for (const kind of ['tranvia', 'tren']) {
     for (let pass = 0; pass < 40; pass++) {
-      const E = [...deriveEdges(d).values()].filter((e) => !e.station)
+      const all = [...deriveEdges(d).values()]
+      const E = all.filter((e) => !e.station)
+      // Nodos tocados por vías de estación (entradas de garganta): no son puntas muertas
+      const stNode = new Set(all.filter((e) => e.station).flatMap((e) => [e.a, e.b]))
       const isK = (e) => e.rail === kind || (!e.rail && d.lanes?.[e.key] === kind)
       const at = {}
-      for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+      for (const e of E) for (const n of [e.a, e.b]) if (!stNode.has(n)) (at[n] ||= []).push(e)
       const kdeg = (n) => (at[n] || []).filter(isK).length
       const dirAway = (n, e) => {
         const P = N()[n]
@@ -1544,6 +1547,43 @@ export function connectStations(doc) {
     const mid = (axes[0] + axes[axes.length - 1]) / 2
     const throat = Math.max(40, spread * 2.2)
     const loc = (P) => ({ lx: (P.x - p.x) * c - (P.z - p.z) * sn, lz: (P.x - p.x) * sn + (P.z - p.z) * c })
+    // Vías trazadas que se meten DENTRO de la estación (p. ej. dos vías que se juntan en V en el medio del edificio):
+    // se separan ahí. Cada una queda con su punta suelta (después entra por su garganta) y los cabos que quedan entre
+    // la estación y la garganta se sacan.
+    {
+      out.curves = { ...(out.curves || {}) }
+      const inSt = (P) => {
+        const L0 = loc(P)
+        return Math.abs(L0.lx) < w / 2 + 2 && L0.lz >= -d / 2 + 1 && L0.lz < d / 2
+      }
+      const zone = (P) => {
+        const L0 = loc(P)
+        return Math.abs(L0.lx) < w / 2 + 20 && L0.lz > -d / 2 - 3 - throat - 20 && L0.lz < -d / 2 + 1
+      }
+      let cut = false
+      for (const [m, N] of Object.entries(out.nodes)) {
+        if (!inSt(N)) continue
+        for (const [k, st] of Object.entries(out.streets)) {
+          if (st.rail !== 'tren' || st.station || (st.a !== m && st.b !== m)) continue
+          const q = st.a === m ? st.b : st.a
+          const curve = out.curves[k]
+          delete out.streets[k]
+          delete out.curves[k]
+          cut = true
+          if (!out.nodes[q] || zone(out.nodes[q]) || inSt(out.nodes[q])) continue
+          const nm = id()
+          out.nodes[nm] = { ...N }
+          const k2 = edgeKey(nm, q)
+          const [x1, x2] = k2.split('|')
+          out.streets[k2] = { ...st, a: x1, b: x2 }
+          if (curve) out.curves[k2] = curve
+        }
+      }
+      if (cut) {
+        out = prune(out)
+        out = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, places: { ...out.places } }
+      }
+    }
     // Vías de tren que terminan sueltas cerca (≤ 250 m): candidatas a entrar a la garganta
     const tE = [...deriveEdges(out).values()].filter((e) => (e.rail === 'tren' || e.lane === 'tren') && !e.station && !e.hidden)
     const dg = {}
