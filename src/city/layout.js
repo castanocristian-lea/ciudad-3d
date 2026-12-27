@@ -1822,6 +1822,8 @@ function joinAirports(L, doc) {
         const gy = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, G.x, G.z)) + 0.05
         L.roads.push({ key: (end ? r.b : r.a) + '|' + nd.k, pts: [{ x: E.x, y: E.y, z: E.z }, { x: G.x, y: gy, z: G.z }, { x: nd.x, y: nd.y, z: nd.z }], half, hidden: true, a: end ? r.b : r.a, b: nd.k, airJoin: true })
         ;(F.joined ||= new Set()).add(nd.k)
+        // Esquina redonda de asfalto donde se juntan (si no, quedaba el corte de las dos calles a la vista)
+        for (const Q of [E, G]) L.discs.push({ x: Q.x, y: (E.y ?? 0) + 0.17, z: Q.z, r: Math.max(half, 7) + 0.5, pave: false })
       }
     }
     // Puntas de las calles del aeropuerto (portón y los dos extremos de la de ascenso) sin unión: calle hasta la
