@@ -62,6 +62,7 @@ import { setStreetProp,
   layoutDistricts,
   nodeNear,
   addRoundabout,
+  removeRoundabout,
   ROUNDABOUT,
 } from './model'
 import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, bridgeSetup, lotSize, placeSize } from './constants'
@@ -1207,10 +1208,23 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     setCutRange({ id: h.id, a: h.s, b: h.s })
   }
 
+  // Rotonda bajo el punto (anillo o isla): centro a ≤ R + ancho del anillo + 3 m
+  const roundAt = (p) => {
+    if (!p) return null
+    let best = null
+    for (const [id, ro] of Object.entries(docRef.current.roundabouts || {})) {
+      const dd = Math.hypot(p.x - ro.x, p.z - ro.z)
+      if (dd < ro.R + 8 && (!best || dd < best.dd)) best = { id, dd }
+    }
+    return best?.id || null
+  }
+
   const applyErase = (e) => {
     const u = pickTarget(docRef.current, e, rayTerrain(docRef.current.terrain, e.ray))
     let d = docRef.current
-    if (u.placeId) d = deletePlace(d, u.placeId)
+    const rid = !u.placeId && roundAt(rayTerrain(docRef.current.terrain, e.ray) || e.point)
+    if (rid) d = removeRoundabout(d, rid)
+    else if (u.placeId) d = deletePlace(d, u.placeId)
     else if (u.blockId) d = deleteBlock(d, u.blockId)
     else {
       const key = roadKeyOf(e)
@@ -1656,6 +1670,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
         if (p) drag.current = { type: 'moveLot', id: u.blockId, start: p, orig: b.n.map((k) => [k, docRef.current.nodes[k]]), moved: false }
       }
+      else if (roundAt(rayTerrain(docRef.current.terrain, e.ray) || e.point)) onPick({ kind: 'roundabout', id: roundAt(rayTerrain(docRef.current.terrain, e.ray) || e.point) })
       else if (key) onPick({ kind: 'street', id: key })
       else if (u.blockId) onPick({ kind: 'block', id: u.blockId })
     } else if (tool === 'nombrar') {

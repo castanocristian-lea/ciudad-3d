@@ -2368,6 +2368,36 @@ function clearRoundaboutArea(doc, x, z, R, center) {
   return { doc: w, center: cid }
 }
 
+// Sacar una rotonda: todos los nodos del anillo (y los de la isla) se funden en una esquina en el centro → las calles
+// que entraban quedan cruzándose ahí como antes; los tramos del anillo desaparecen (mergeNodes no deja a === b)
+export function removeRoundabout(doc, id) {
+  const ro = doc.roundabouts?.[id]
+  if (!ro) return doc
+  let out = { ...doc, nodes: { ...doc.nodes }, nextId: doc.nextId }
+  const c = `n${out.nextId++}`
+  out.nodes[c] = { x: ro.x, y: Math.max(0, heightAt(doc.terrain, ro.x, ro.z)), z: ro.z }
+  const inner = Object.entries(doc.nodes).filter(([k, n]) => (ro.ring || []).includes(k) || Math.hypot(n.x - ro.x, n.z - ro.z) < ro.R * 0.6).map(([k]) => k)
+  for (const k of inner) if (out.nodes[k]) out = mergeNodes(out, k, c)
+  const rs = { ...(out.roundabouts || {}) }
+  delete rs[id]
+  out = { ...out, roundabouts: rs }
+  // Los tramos que tenían sentido único / ancho de anillo ya no existen; las calles que llegan siguen como estaban
+  return out
+}
+
+// Cambiar una rotonda: época de la isla (sin rehacer) o radio (se saca y se vuelve a poner con el radio nuevo)
+export function updateRoundabout(doc, id, patch) {
+  const ro = doc.roundabouts?.[id]
+  if (!ro) return { doc, id }
+  if (patch.R && Math.abs(patch.R - ro.R) > 0.5) {
+    const r = addRoundabout(removeRoundabout(doc, id), ro.x, ro.z, ro.variant || 'calle', patch.era || ro.era, patch.R)
+    if (!r.ok) return { doc, id, why: r.why }
+    const nid = Object.entries(r.doc.roundabouts || {}).find(([, o]) => Math.hypot(o.x - ro.x, o.z - ro.z) < 1)?.[0] || null
+    return { doc: r.doc, id: nid }
+  }
+  return { doc: { ...doc, roundabouts: { ...doc.roundabouts, [id]: { ...ro, ...patch } } }, id }
+}
+
 export function addRoundabout(doc, x, z, variant = 'calle', era = 'actual', radius) {
   const V = ROUNDABOUT[variant] || ROUNDABOUT.calle
   const R = radius > 0 ? radius : V.R

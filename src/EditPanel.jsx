@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Chips as ToolChips } from './Toolbar'
-import { ROOF_ERAS, LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
-import { setLane, setStreetProp, deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
+import { STYLE_ERAS, ROOF_ERAS, LEVEL_Y, DEFAULT_VARIANTS, ERAS, ERA_PLACES, ERA_USES, FLOOR_CHOICES, floorChips, LOT_SCALES, LOT_SIZES, PLACE_ERAS, PLACES, SIDEWALK_W, USES, VARIANTS, placeSize } from './city/constants'
+import { removeRoundabout, updateRoundabout, setLane, setStreetProp, deleteBlock, deletePlace, deleteStreet, duplicateLot, duplicatePlace, lotInfo, resizeLot, rotateLot, setBridgeStyle, setEdgeLevel, setName, setUse, updatePlace } from './city/model'
 
 const SHOPS = ['mala', 'restaurante', 'bar', 'disco', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero']
 const GREEN = ['parque', 'bosque', 'selva']
@@ -153,6 +153,39 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
             )}
           </>
         )}
+      </div>
+    )
+  }
+
+  if (sel.kind === 'roundabout') {
+    const ro = doc.roundabouts?.[sel.id]
+    if (!ro) return null
+    const v = ro.variant || 'calle'
+    const [mn, mx] = { calle: [10, 30], avenida: [18, 55], tranvia: [14, 50], tren: [45, 150] }[v] || [10, 30]
+    const radii = [...new Set([mn, Math.round((mn * 2 + mx) / 3), Math.round((mn + mx * 2) / 3), mx, Math.round(ro.R)])].sort((a, b) => a - b)
+    const upd = (patch) => {
+      let nid = sel.id
+      apply((d) => {
+        const r = updateRoundabout(d, sel.id, patch)
+        if (r.why) setLevelNote(r.why)
+        nid = r.id
+        return r.doc
+      })
+      if (nid !== sel.id) onSelect?.(nid ? { kind: 'roundabout', id: nid } : null)
+    }
+    return (
+      <div>
+        <Header icon="⭕" title={`Rotonda (${{ calle: 'calle', avenida: 'avenida', tranvia: 'tranvía', tren: 'tren' }[v] || v})`} onDelete={() => del((d) => removeRoundabout(d, sel.id))} />
+        <p className={label}>Radio</p>
+        <ToolChips items={radii.map((r) => ({ id: String(r), label: r + ' m' }))} value={String(Math.round(ro.R))} onPick={(r) => upd({ R: Number(r) })} color="bg-sky-500" />
+        {v !== 'tranvia' && v !== 'tren' && (
+          <>
+            <p className={label}>Época de la isla</p>
+            <ToolChips items={STYLE_ERAS} value={ro.era || 'actual'} onPick={(era) => upd({ era })} color="bg-amber-500" />
+          </>
+        )}
+        {levelNote && <p className="mt-2 px-1 text-xs text-amber-300">{levelNote}</p>}
+        <p className="mt-2 px-1 text-xs text-white/50">Borrar la saca y las calles vuelven a cruzarse en una esquina (⌘Z lo deshace).</p>
       </div>
     )
   }
