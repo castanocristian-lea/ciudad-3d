@@ -944,6 +944,7 @@ export function buildLayout(doc) {
   }
   removeInsideBuildings(L)
   clearPolesFromRoads(L, doc)
+  clearStationPlatforms(L, doc)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
@@ -1328,6 +1329,31 @@ function makeInRoad(L) {
 
 // Postes de la catenaria (y su brazo) que quedan en un cruce o sobre la calzada de otra calle: se sacan
 // (los autos pasaban por ahí). En el cruce = a menos del radio de la esquina + 1 m de una esquina con 3+ calles.
+// Andenes de paradas en el medio de la calle (tranvía/colectivo variante centro): ningún farol de la calle, poste de
+// catenaria ni árbol queda parado arriba del andén (margen 1,5 m a lo largo y 1,6 m a lo ancho)
+function clearStationPlatforms(L, doc) {
+  const rects = []
+  for (const p of Object.values(doc.places || {})) {
+    if (!STATIONS[p.type] || p.variant !== 'centro') continue
+    const { w, d } = sizeOf(p)
+    rects.push({ x: p.x, z: p.z, c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: w / 2 + 1.5, hd: d / 2 + 1.6, y: p.y || 0 })
+  }
+  if (!rects.length) return
+  const inside = (o) =>
+    rects.some((r) => {
+      const dx = o.x - r.x
+      const dz = o.z - r.z
+      const lx = dx * r.c - dz * r.s
+      const lz = dx * r.s + dz * r.c
+      return Math.abs(lx) < r.hw && Math.abs(lz) < r.hd && Math.abs((o.y ?? r.y) - r.y) < 8
+    })
+  L.lamps = L.lamps.filter((l) => l.bare || !inside(l))
+  const bad = new Set()
+  for (const b of L.boxes) if (b.catPole && inside(b)) bad.add(b.cat)
+  if (bad.size) L.boxes = L.boxes.filter((b) => !b.cat || !bad.has(b.cat))
+  L.trees = L.trees.filter((t) => t.keep || !inside(t))
+}
+
 function clearPolesFromRoads(L, doc) {
   const inRoad = makeInRoad(L)
   const deg = {}
