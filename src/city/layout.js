@@ -1092,6 +1092,7 @@ export function buildLayout(doc) {
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
+    else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
     else if (p.type === 'puesto') stall(rnd, p, L, id)
@@ -1150,6 +1151,7 @@ export function buildLayout(doc) {
   addForecourts(L, doc)
   joinFootBridges(L, doc)
   joinAirports(L, doc)
+  joinParkings(L, doc)
   // Pasarela a nivel que cruza la calle de acceso o la de ascenso del aeropuerto: ahí senda de cebra, sin baldosas,
   // cordones ni postes del techo sobre el asfalto (el techo sigue arriba)
   for (const F of L.airFronts || []) {
@@ -1208,9 +1210,9 @@ export function buildLayout(doc) {
   }
   L.boxes = L.boxes.filter(Boolean)
   // Autos estacionados del aeropuerto que quedan debajo de una calle o pasarela del usuario: se sacan
-  if (L.airFronts?.length) {
-    const rs = L.roads.filter((r) => !r.air && !r.airLot && !r.rail && r.pts.length > 1)
-    L.cars = L.cars.filter((c) => !c.air || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
+  if (L.airFronts?.length || L.parkLots?.length) {
+    const rs = L.roads.filter((r) => !r.air && !r.airLot && !r.lot && !r.lotJoin && !r.airJoin && !r.rail && r.pts.length > 1)
+    L.cars = L.cars.filter((c) => !(c.air || c.lotCar) || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
     // Cerco del aeropuerto: hueco donde pasa una calle, vía o pasarela (con vereda)
     const G = 40
     const grid = new Map()
@@ -3050,7 +3052,7 @@ function sizeOf(p) {
 
 function footprint(p) {
   if (p.type === 'barrio' || p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero' || p.type === 'costanera') return null
-  if (p.type === 'parque') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
+  if (p.type === 'parque' || p.type === 'estacionamiento') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
   return { x: p.x, z: p.z, ry: p.ry, w: w + 4, d: d + 8 }
@@ -6250,6 +6252,119 @@ function fireStation(rnd, p, L, id) {
 }
 
 // Comisaría: edificio con banda azul, cartel, mástil y patrulleros
+// Estacionamiento (place estacionamiento, rectángulo libre): asfalto con cordón, filas de cocheras (5 m) a los dos
+// lados de pasillos (6,5 m) a lo largo de x local, isletas con faroles (y árboles o techos solares según variante),
+// autos estacionados. Pasillos = calles OCULTAS (nodos 'lot:<id>:…') unidas por una calle lateral → joinParkings
+// engancha ahí las calles del usuario que llegan al borde o terminan adentro (se puede entrar manejando)
+function parkingLot(rnd, p, L, id, doc) {
+  const w = Math.max(20, p.w || 120)
+  const d = Math.max(20, p.d || 120)
+  const T = placeFrame({ ...p, ry: p.ry || 0 })
+  const y = p.y
+  const v = p.variant || 'abierto'
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push({ ...T.box(lx, lz, bw, bd, by, bh, c), keep: true })
+  // Base (tapa el terreno aunque tenga algo de pendiente) y cordón
+  B(0, 0, w, d, y - 0.8, 0.95, '#45474b')
+  for (const s2 of [-1, 1]) {
+    B(s2 * (w / 2 - 0.15), 0, 0.3, d, y, 0.3, '#9a958c')
+    B(0, s2 * (d / 2 - 0.15), w, 0.3, y, 0.3, '#9a958c')
+  }
+  const MOD = 5 + 6.5 + 5 + 1.2
+  const nRows = Math.max(1, Math.floor((d - 2) / MOD))
+  const z0 = -((nRows * MOD) / 2)
+  const spine = -w / 2 + 4
+  const nodes = []
+  const yy = y + 0.17
+  const nid = (k) => 'lot:' + id + ':' + k
+  const nodeAt = (k, lx, lz) => ({ k: nid(k), ...T.W(lx, lz), y: yy })
+  let prevL = null
+  for (let r = 0; r < nRows; r++) {
+    const zb = z0 + r * MOD
+    const az = zb + 5 + 3.25
+    // Isleta entre módulos (con faroles y árboles o techos)
+    if (r > 0) {
+      B(0, zb - 0.6, w - 12, 1.2, y + 0.15, 0.18, '#9a958c')
+      for (let lx = -w / 2 + 14; lx < w / 2 - 6; lx += 26) {
+        L.lamps.push({ ...T.W(lx, zb - 0.6), y: y + 0.15 })
+        if (v === 'arbolado') L.trees.push({ ...T.W(lx + 13, zb - 0.6), y: y + 0.15, s: 0.8 + rnd() * 0.3, keep: true })
+      }
+    }
+    // Cocheras a los dos lados del pasillo
+    for (const [sz, face] of [[zb + 2.5, 0], [zb + 5 + 6.5 + 2.5, Math.PI]]) {
+      for (let lx = -w / 2 + 9; lx + 2.6 < w / 2 - 2; lx += 2.6) {
+        B(lx, sz, 0.12, 4.8, y + 0.15, 0.015, '#f2f2ee')
+        if (rnd() < 0.62) {
+          const k = rnd()
+          L.cars.push({ ...T.W(lx + 1.3, sz), y: y + 0.2, ry: (p.ry || 0) + face, color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv', parked: true, lotCar: true })
+        }
+      }
+      if (v === 'techado') {
+        // Techo solar sobre la fila: postes y paneles inclinados
+        for (let lx = -w / 2 + 12; lx < w / 2 - 4; lx += 10.4) B(lx, sz + (face ? 2 : -2), 0.3, 0.3, y + 0.15, 3.2, '#d0d4d8')
+        L.boxes.push({ ...T.box(4, sz, w - 14, 5.6, y + 3.3, 0.15, '#1e2f4a'), rx: face ? 0.08 : -0.08, keep: true })
+      }
+    }
+    // Flechas del pasillo
+    for (let lx = -w / 2 + 14; lx < w / 2 - 6; lx += 18) B(lx, az, 2.2, 0.25, y + 0.15, 0.015, '#f2f2ee')
+    // Pasillo = calle oculta; se une a la lateral (spine)
+    const Na = nodeAt('a' + r, spine, az)
+    const Nb = nodeAt('b' + r, w / 2 - 3, az)
+    L.roads.push({ key: Na.k + '|' + Nb.k, pts: [{ x: Na.x, y: yy, z: Na.z }, { x: Nb.x, y: yy, z: Nb.z }], half: 3.25, hidden: true, a: Na.k, b: Nb.k, lot: true })
+    if (prevL) L.roads.push({ key: prevL.k + '|' + Na.k, pts: [{ x: prevL.x, y: yy, z: prevL.z }, { x: Na.x, y: yy, z: Na.z }], half: 3.25, hidden: true, a: prevL.k, b: Na.k, lot: true })
+    prevL = Na
+    nodes.push(Na, Nb)
+  }
+  // Calle lateral pintada (de donde salen los pasillos)
+  B(spine, 0, 0.2, d - 4, y + 0.15, 0.015, '#f2f2ee')
+  ;(L.parkLots ||= []).push({ p: { ...p, ry: p.ry || 0 }, w, d, nodes, y })
+  addPlaceMeta(L, id, p, T, w, d, 1)
+}
+
+// Estacionamientos: punta suelta de calle del usuario a ≤ 20 m del borde o adentro → asfalto hasta el borde y calle
+// oculta hasta el nodo de pasillo más cercano (los autos entran y salen)
+function joinParkings(L, doc) {
+  if (!L.parkLots?.length) return
+  const deg = {}
+  for (const r of L.roads) if (r.a) for (const n of [r.a, r.b]) deg[n] = (deg[n] || 0) + 1
+  for (const F of L.parkLots) {
+    const c = Math.cos(F.p.ry)
+    const sn = Math.sin(F.p.ry)
+    const loc = (q) => ({ lx: (q.x - F.p.x) * c - (q.z - F.p.z) * sn, lz: (q.x - F.p.x) * sn + (q.z - F.p.z) * c })
+    const T = placeFrame(F.p)
+    for (const r of L.roads) {
+      if (r.rail || r.hidden || r.lot || r.air || r.kind === 'peatonal' || r.kind === 'autopista' || r.kind === 'autovia' || !r.a || r.bridge) continue
+      for (const end of [0, 1]) {
+        const n = end ? r.b : r.a
+        if (deg[n] > 1) continue
+        const E = end ? r.pts[r.pts.length - 1] : r.pts[0]
+        const q = loc(E)
+        if (Math.abs(q.lx) > F.w / 2 + 20 || Math.abs(q.lz) > F.d / 2 + 20) continue
+        // Punto del borde (si está afuera) y nodo de pasillo más cercano
+        const bx = Math.max(-F.w / 2, Math.min(F.w / 2, q.lx))
+        const bz = Math.max(-F.d / 2, Math.min(F.d / 2, q.lz))
+        const G = T.W(bx, bz)
+        const nd = F.nodes.reduce((b, m) => (Math.hypot(m.x - G.x, m.z - G.z) < Math.hypot(b.x - G.x, b.z - G.z) ? m : b))
+        const half = Math.min(r.half || 6, 6)
+        const l = Math.hypot(G.x - E.x, G.z - E.z)
+        if (l > 1) {
+          const ry = Math.atan2(G.x - E.x, G.z - E.z)
+          const k = Math.ceil(l / 4)
+          for (let i = 0; i < k; i++) {
+            const t = (i + 0.5) / k
+            const x = E.x + (G.x - E.x) * t
+            const z = E.z + (G.z - E.z) * t
+            const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+            L.boxes.push({ x, y: g - 0.4, z, w: 2 * half, d: l / k + 0.15, h: 0.56, ry, color: '#3a3c40', keep: true })
+          }
+        }
+        // Hueco en el cordón donde entra
+        L.discs.push({ x: G.x, y: F.y + 0.17, z: G.z, r: half + 1, pave: false })
+        L.roads.push({ key: n + '|' + nd.k, pts: [{ x: E.x, y: E.y, z: E.z }, { x: G.x, y: F.y + 0.17, z: G.z }, { x: nd.x, y: nd.y, z: nd.z }], half, hidden: true, a: n, b: nd.k, lotJoin: true })
+      }
+    }
+  }
+}
+
 // Estación de servicio (place servicio): tipo nafta / electrica / mixta × tamaño chica / mediana / grande.
 // Playa de hormigón, techo (marquesina) con banda de color e iluminación, islas con surtidores (rojos, con visor) y/o
 // cargadores (verdes, con pantalla y cable), minimercado con vidriera, cartel de precios en un tótem, autos cargando;
