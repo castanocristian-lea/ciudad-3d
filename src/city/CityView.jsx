@@ -256,6 +256,7 @@ export function Trees({ trees }) {
 }
 const poleMap = (l) => ({ x: l.x, z: l.z, y: l.y })
 const headMap = (l) => ({ x: l.x, z: l.z, y: l.y })
+const ryMap = (l) => ({ x: l.x, z: l.z, y: l.y, ry: l.ry || 0 })
 const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx, color: c.color })
 const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx })
 
@@ -1178,7 +1179,10 @@ function patchMaterial(color) {
 
 export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   // Luces sueltas (bare) de monumentos y luminarias: solo la farola, sin poste
-  const poles = useMemo(() => layout.lamps.filter((l) => !l.bare), [layout.lamps])
+  const poles = useMemo(() => layout.lamps.filter((l) => !l.bare && !l.modern), [layout.lamps])
+  const heads = useMemo(() => layout.lamps.filter((l) => !l.modern && !l.led), [layout.lamps])
+  const modern = useMemo(() => layout.lamps.filter((l) => l.modern), [layout.lamps])
+  const leds = useMemo(() => layout.lamps.filter((l) => l.modern || l.led), [layout.lamps])
   const discsPlain = useMemo(() => layout.discs.filter((d) => !d.pave), [layout.discs])
   const discsPaved = useMemo(() => layout.discs.filter((d) => d.pave), [layout.discs])
   return (
@@ -1226,7 +1230,9 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Chunked items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
       <Trees trees={layout.trees} />
       <Chunked items={poles} geometry={geometries.lampPole} material={materials.pole} map={poleMap} detail={1e9} />
-      <Chunked items={layout.lamps} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} detail={1e9} />
+      <Chunked items={heads} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} detail={1e9} />
+      <Chunked items={modern} geometry={geometries.lampPoleModern} material={materials.pole} map={ryMap} detail={1e9} />
+      <Chunked items={leds} geometry={geometries.lampLED} material={materials.lampHead} map={ryMap} castShadow={false} detail={1e9} />
     </group>
   )
 }

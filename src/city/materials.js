@@ -986,6 +986,14 @@ const lampPole = mergeGeometries([
   new THREE.SphereGeometry(0.08, 6, 4).translate(0, 6.55, 0),
 ].map((g) => (g.index ? g.toNonIndexed() : g)))
 const lampLantern = new THREE.CylinderGeometry(0.36, 0.22, 0.6, 6).translate(0, 5.85, 0)
+// Columna moderna (avenidas, autopistas): caño cónico de 9 m + brazo hacia la calle (+z) + luminaria LED plana
+const lampPoleModern = mergeGeometries([
+  new THREE.CylinderGeometry(0.2, 0.26, 0.6, 8).translate(0, 0.3, 0),
+  new THREE.CylinderGeometry(0.07, 0.13, 8.9, 8).translate(0, 4.75, 0),
+  new THREE.BoxGeometry(0.09, 0.09, 2.3).translate(0, 9.12, 1.05),
+  new THREE.BoxGeometry(0.42, 0.16, 0.95).translate(0, 9.08, 2.25),
+].map((g) => (g.index ? g.toNonIndexed() : g)))
+const lampLED = new THREE.BoxGeometry(0.36, 0.05, 0.85).translate(0, 8.98, 2.25)
 
 // Techo a cuatro aguas con cumbrera (largo en x)
 function hipRoof(r = 0.24) {
@@ -1006,6 +1014,8 @@ export const geometries = {
   building: new RoundedBoxGeometry(1, 1, 1, 2, 0.025).translate(0, 0.5, 0),
   lampPole,
   lampLantern,
+  lampPoleModern,
+  lampLED,
   hipRoof: hipRoof(),
   box: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
   disc: new THREE.CylinderGeometry(1, 1, 1, 24).translate(0, 0.5, 0),

@@ -854,7 +854,9 @@ export function buildLayout(doc) {
     if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a) }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b) })
     if (!e.inBlock && !e.bridge) {
       const l0 = L.lamps.length
-      addStreetLamps(L.lamps, pts, hw + 0.8, rEnd(e, e.a, (nodeR[e.a] || hw) + SIDEWALK_W), rEnd(e, e.b, (nodeR[e.b] || hw) + SIDEWALK_W))
+      // Avenidas, bulevares (no el empedrado), autopistas y autovías: columnas modernas con brazo y LED
+      const modernLamps = ['avenida', 'bulevar', 'autopista', 'autovia'].includes(e.kind) && !e.pave
+      addStreetLamps(L.lamps, pts, hw + 0.8, rEnd(e, e.a, (nodeR[e.a] || hw) + SIDEWALK_W), rEnd(e, e.b, (nodeR[e.b] || hw) + SIDEWALK_W), modernLamps)
       // Faroles de una calle que pasa por debajo de una elevada: ahí no (atravesaban el tablero); la luz la ponen las luces de abajo de la elevada
       if (elevGrid.size) {
         const keep = L.lamps.slice(l0).filter((m) => !underElevated(m.x, m.z, e.key))
@@ -868,7 +870,7 @@ export function buildLayout(doc) {
         const os = (atNode[n] || []).filter((o) => o.key !== e.key)
         return os.length ? Math.max(...os.map((o) => o.hw || half)) + 3 : 4
       }
-      addStreetLamps(L.lamps, pts, hw + 0.25, sk(e.a), sk(e.b))
+      addStreetLamps(L.lamps, pts, hw + 0.25, sk(e.a), sk(e.b), ['avenida', 'bulevar', 'autopista', 'autovia'].includes(e.kind) && !e.pave)
     }
   }
   // Esquinas elevadas o bajo nivel: piso propio y muro alrededor donde no llega ninguna calle (si no, en las curvas
@@ -1173,6 +1175,49 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
+  // Faroles junto a avenidas, bulevares (no empedrados), autopistas y autovías → columnas modernas con brazo hacia la
+  // calle (los de borde de manzana salen de addLamps sin saber de qué calle son)
+  {
+    const C = 32
+    const G = new Map()
+    for (const r of L.roads) {
+      if (r.hidden || r.pave || !['avenida', 'bulevar', 'autopista', 'autovia'].includes(r.kind)) continue
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const A = r.pts[i]
+        const Bq = r.pts[i + 1]
+        const n = Math.ceil(len(A, Bq) / 16) + 1
+        const seen = new Set()
+        for (let k = 0; k <= n; k++) {
+          const x = A.x + ((Bq.x - A.x) * k) / n
+          const z = A.z + ((Bq.z - A.z) * k) / n
+          const key = Math.floor(x / C) + ',' + Math.floor(z / C)
+          if (seen.has(key)) continue
+          seen.add(key)
+          if (!G.has(key)) G.set(key, [])
+          G.get(key).push({ A, B: Bq, half: r.half })
+        }
+      }
+    }
+    if (G.size)
+      for (const l of L.lamps) {
+        if (l.bare || l.modern) continue
+        let best = null
+        const gx = Math.floor(l.x / C)
+        const gz = Math.floor(l.z / C)
+        for (let i = -1; i <= 1; i++)
+          for (let j = -1; j <= 1; j++)
+            for (const sg of G.get(gx + i + ',' + (gz + j)) || []) {
+              const dx = sg.B.x - sg.A.x
+              const dz = sg.B.z - sg.A.z
+              const t = Math.max(0, Math.min(1, ((l.x - sg.A.x) * dx + (l.z - sg.A.z) * dz) / (dx * dx + dz * dz || 1)))
+              const qx = sg.A.x + dx * t
+              const qz = sg.A.z + dz * t
+              const dd = Math.hypot(l.x - qx, l.z - qz)
+              if (dd < sg.half + 3.5 && dd > sg.half - 0.5 && (!best || dd < best.dd)) best = { dd, qx, qz }
+            }
+        if (best) (l.modern = true), (l.ry = Math.atan2(best.qx - l.x, best.qz - l.z))
+      }
+  }
   // Faroles en trinchera: caían a hw + 1,4 = DENTRO del muro (enterrados, la calle bajo nivel quedaba a oscuras).
   // Se corren adentro, al borde de la calzada
   if (L.cuts?.length) {
@@ -2347,7 +2392,9 @@ function addAvenue(L, pts, hw, kind, lane, nodeR, e) {
         const y = sp.a.y + (sp.b.y - sp.a.y) * t + 0.22
         const k = Math.round(next / 9)
         if (e.pave ? k % 2 === 0 : k % 3 === 0) {
-          L.lamps.push({ x, y, z })
+          // Empedrado: farol clásico; si no, columna moderna con dos brazos (uno hacia cada mano)
+          if (e.pave) L.lamps.push({ x, y, z })
+          else for (const sd of [-1, 1]) L.lamps.push({ x, y, z, modern: true, ry: Math.atan2(sp.rx * sd, sp.rz * sd) })
           // Empedrado: farol de dos brazos (uno hacia cada mano)
           if (e.pave) {
             const tx = sp.b.x - sp.a.x
@@ -2447,7 +2494,8 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
         L.boxes.push({ x, y: y + 1, z, w: 0.25, d: 0.25, h: 10, ry: sp.ry, color: '#8a9096', keep: true })
         for (const sd of [-1, 1]) {
           L.boxes.push({ x: x + sp.rx * 1.6 * sd, y: y + 10.8, z: z + sp.rz * 1.6 * sd, w: 3.4, d: 0.15, h: 0.15, ry: sp.ry + Math.PI / 2, color: '#8a9096', keep: true })
-          L.lamps.push({ x: x + sp.rx * 3.2 * sd, y: y + 5.2, z: z + sp.rz * 3.2 * sd, bare: true })
+          // Luminaria LED al final del brazo (geometría lampLED: cabeza a 2,25 m adelante y 8,98 m arriba del origen)
+          L.lamps.push({ x: x + sp.rx * (3.2 - 2.25) * sd, y: y + 10.75 - 8.98, z: z + sp.rz * (3.2 - 2.25) * sd, bare: true, led: true, ry: Math.atan2(sp.rx * sd, sp.rz * sd) })
         }
         next += 45
       } else {
@@ -3150,7 +3198,7 @@ function addCars(L, doc, prints = []) {
   }
 }
 
-function addStreetLamps(lamps, pts, off, skip0 = 0, skip1 = 0) {
+function addStreetLamps(lamps, pts, off, skip0 = 0, skip1 = 0, modern = false) {
   let carry = 8
   let total = 0
   for (let i = 0; i < pts.length - 1; i++) total += len(pts[i], pts[i + 1])
@@ -3168,7 +3216,8 @@ function addStreetLamps(lamps, pts, off, skip0 = 0, skip1 = 0) {
       const z = a.z + (b.z - a.z) * t
       const y = a.y + (b.y - a.y) * t
       // Nunca dentro de una esquina
-      if (base + d > skip0 && base + d < total - skip1) for (const s of [-1, 1]) lamps.push({ x: x + nx * off * s, y, z: z + nz * off * s })
+      if (base + d > skip0 && base + d < total - skip1)
+        for (const s of [-1, 1]) lamps.push(modern ? { x: x + nx * off * s, y, z: z + nz * off * s, modern: true, ry: Math.atan2(-nx * s, -nz * s) } : { x: x + nx * off * s, y, z: z + nz * off * s })
       d += 24
     }
     carry = d - l
