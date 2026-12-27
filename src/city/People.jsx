@@ -48,10 +48,52 @@ export function buildWalkNet(doc, layout) {
     const half = r.half || 6
     for (let i = 0; i < r.pts.length - 1; i++) bands.push({ a: r.pts[i], b: r.pts[i + 1], half, sw: r.bridge ? 0.3 : SW, bridge: r.bridge })
     if (r.kind === 'autopista' || r.kind === 'autovia') continue
-    if (r.kind === 'peatonal') lines.push({ pts: r.pts.map((p) => ({ x: p.x, y: p.y + 0.05, z: p.z })), kind: 'puente' })
-    else if (r.bridge && !r.foot) for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half - 1), 0.05), kind: 'puente' })
-    else if (r.foot) continue
-    else for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
+    if (r.kind === 'peatonal') {
+      lines.push({ pts: r.pts.map((p) => ({ x: p.x, y: p.y + 0.05, z: p.z })), kind: 'puente' })
+      continue
+    }
+    // Sin sentido para caminar: puentes y elevadas de autos sin vereda (se iba por los carriles), anillos de rotonda
+    // (la vereda de la isla) y calles en trinchera (bajo nivel)
+    if (r.foot || r.bridge || r.ring || r.hidden) continue
+    const sunk = r.pts.some((p) => p.y < gy(p.x, p.z) - 2.5)
+    if (sunk) continue
+    for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
+  }
+  // Veredas que caen sobre la calzada de otra calle (calles paralelas pegadas): la gente iría por el asfalto
+  {
+    const G = 32
+    const grid = new Map()
+    for (const r of layout.roads || []) {
+      if (r.rail || r.hidden || r.kind === 'peatonal') continue
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const A = r.pts[i]
+        const B = r.pts[i + 1]
+        const h = r.half || 6
+        for (let gx = Math.floor((Math.min(A.x, B.x) - h) / G); gx <= Math.floor((Math.max(A.x, B.x) + h) / G); gx++)
+          for (let gz = Math.floor((Math.min(A.z, B.z) - h) / G); gz <= Math.floor((Math.max(A.z, B.z) + h) / G); gz++) {
+            const k = gx * 100003 + gz
+            if (!grid.has(k)) grid.set(k, [])
+            grid.get(k).push({ A, B, h })
+          }
+      }
+    }
+    const onRoad = (q) => {
+      for (const s of grid.get(Math.floor(q.x / G) * 100003 + Math.floor(q.z / G)) || []) {
+        const dx = s.B.x - s.A.x
+        const dz = s.B.z - s.A.z
+        const t = Math.max(0, Math.min(1, ((q.x - s.A.x) * dx + (q.z - s.A.z) * dz) / (dx * dx + dz * dz || 1)))
+        if (Math.hypot(s.A.x + dx * t - q.x, s.A.z + dz * t - q.z) < s.h - 0.5 && Math.abs(s.A.y + (s.B.y - s.A.y) * t - q.y) < 2) return true
+      }
+      return false
+    }
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i]
+      if (l.kind !== 'vereda') continue
+      const a = l.pts[0]
+      const b = l.pts[l.pts.length - 1]
+      const at = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t })
+      if ([0.3, 0.5, 0.7].filter((t) => onRoad(at(t))).length >= 2) lines.splice(i, 1)
+    }
   }
   // Sendas que salen de las paradas en el medio de la calle (andén ↔ vereda)
   for (const pts of layout.walkLinks || []) lines.push({ pts, kind: 'senda' })
