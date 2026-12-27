@@ -567,7 +567,8 @@ export function buildLayout(doc) {
       const n = pts.length - 1
       pts = pts.map((p, i) => ({ ...p, y: p.y - (looseA ? (doc.nodes[e.a].lv || 0) * (1 - i / n) : 0) - (looseB ? (doc.nodes[e.b].lv || 0) * (i / n) : 0) }))
     }
-    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, humpE, liftNode.has(e.a), liftNode.has(e.b), rampFlat(e, e.a, lvA, lvB), rampFlat(e, e.b, lvB, lvA))
+    const humpSlope = e.kind === 'autopista' || e.kind === 'autovia' ? 0.05 : e.kind === 'avenida' || e.kind === 'bulevar' ? 0.08 : e.rail ? 0.04 : 0.12
+    if (!e.inBlock && !e.bridge) pts = followTerrain(pts, doc.terrain, lvA, lvB, humpE, liftNode.has(e.a), liftNode.has(e.b), rampFlat(e, e.a, lvA, lvB), rampFlat(e, e.b, lvB, lvA), humpSlope)
     // Elevada que cruza por arriba de una calle a nivel: ahí sube al menos 5,6 m (gálibo de 4,5 m bajo el tablero)
     // y la rampa se ajusta a ≤ 14 % para llegar
     const leveledE = !e.inBlock && !e.bridge && (lvA > 0 || lvB > 0 || (doc.streets?.[e.key]?.lv || 0) > 0)
@@ -1251,6 +1252,37 @@ export function buildLayout(doc) {
       l.x = Q.x + ((l.x - Q.x) / dd) * want
       l.z = Q.z + ((l.z - Q.z) / dd) * want
     }
+    // Luces de túnel en las paredes de la trinchera (cada 14 m, los dos lados, a 4,5 m sobre la calzada): el bajo nivel
+    // de autopista quedaba oscuro (los mástiles del medio no entran bajo los cruces)
+    for (const r of L.roads) {
+      if (r.rail || r.hidden || r.bridge || r.kind === 'peatonal' || r.pts.length < 2) continue
+      let acc = 7
+      for (let i = 1; i < r.pts.length; i++) {
+        const A = r.pts[i - 1]
+        const B = r.pts[i]
+        const l = Math.hypot(B.x - A.x, B.z - A.z)
+        if (l < 0.01) continue
+        let d = acc
+        while (d < l) {
+          const t = d / l
+          const x = A.x + (B.x - A.x) * t
+          const z = A.z + (B.z - A.z) * t
+          const y = A.y + (B.y - A.y) * t
+          if (y < heightAt(doc.terrain, x, z) - 2.5 && cutAt(x, z)) {
+            const nx = -(B.z - A.z) / l
+            const nz = (B.x - A.x) / l
+            const ry = Math.atan2(B.x - A.x, B.z - A.z)
+            for (const sd of [-1, 1]) {
+              const o = (r.half || 5) + 0.15
+              L.boxes.push({ x: x + nx * o * sd, y: y + 4.3, z: z + nz * o * sd, w: 0.35, d: 1.4, h: 0.18, ry, color: '#3a3f44', keep: true })
+              L.lamps.push({ x: x + nx * (o - 0.3) * sd, y: y + 4.25 - 5.85, z: z + nz * (o - 0.3) * sd, bare: true })
+            }
+          }
+          d += 14
+        }
+        acc = d - l
+      }
+    }
   }
   // Estaciones de servicio: la calle de adelante se parte donde llegan la entrada y la salida (nodo nuevo) → el tránsito
   // puede doblar y entrar (antes de addCars: los índices de L.roads todavía no se usan)
@@ -1767,7 +1799,7 @@ const pathLen = (pts) => pts.reduce((s, p, i) => (i ? s + len(pts[i - 1], p) : 0
 
 // Calles y vías sueltas siguen el relieve (lomas y bajadas) en vez de ir en línea recta
 // hump = cuadra elevada (o bajo nivel) con las dos puntas a nivel: sube por el medio como un puente, con rampa en cada punta
-function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, liftB = false, flatA = 0, flatB = 0) {
+function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, liftB = false, flatA = 0, flatB = 0, humpSlope = 0.18) {
   if (!terrain) return pts
   const out = []
   for (let i = 0; i < pts.length - 1; i++) {
@@ -1807,8 +1839,18 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
     const acc = [0]
     for (let i = 1; i < out.length; i++) acc.push(acc[i - 1] + len(out[i - 1], out[i]))
     const tot = acc[acc.length - 1]
-    const Rr = Math.min(tot * 0.42, Math.abs(hump) * 5.5)
-    const ss = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
+    // Largo de rampa según la pendiente que admite la calle (autopista 5 %, avenida 8 %, calle 12 %, vías 4 %),
+    // sin pasar del 42 % del tramo; rampa pareja con las puntas suavizadas (antes smoothstep de 35 m = 27 % en el medio)
+    const Rr = Math.max(8, Math.min(tot * 0.42, Math.abs(hump) / humpSlope))
+    const E = 0.25
+    const ss = (x) => {
+      if (x <= 0) return 0
+      if (x >= 1) return 1
+      const v = 1 / (1 - E)
+      if (x < E) return (v * x * x) / (2 * E)
+      if (x > 1 - E) return 1 - (v * (1 - x) * (1 - x)) / (2 * E)
+      return v * (x - E / 2)
+    }
     for (let i = 1; i < raw.length - 1; i++) add[i] += hump * ss(acc[i] / Rr) * ss((tot - acc[i]) / Rr)
   }
   // Puntas: la altura de la esquina (terreno de ahí = esa altura menos su nivel)
