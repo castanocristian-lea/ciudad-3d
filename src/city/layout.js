@@ -1753,7 +1753,8 @@ function joinAirports(L, doc) {
     const sn = Math.sin(p.ry || 0)
     const loc = (q) => ({ lx: (q.x - p.x) * c - (q.z - p.z) * sn, lz: (q.x - p.x) * sn + (q.z - p.z) * c })
     for (const r of L.roads) {
-      if (r.rail || r.hidden || r.kind === 'peatonal' || !r.a || r.bridge) continue
+      // Autopistas/autovías no (salía una diagonal de 190 m al portón)
+      if (r.rail || r.hidden || r.kind === 'peatonal' || r.kind === 'autopista' || r.kind === 'autovia' || !r.a || r.bridge) continue
       for (const end of [0, 1]) {
         if (deg[end ? r.b : r.a] > 1) continue
         const E = end ? r.pts[r.pts.length - 1] : r.pts[0]
@@ -1764,7 +1765,7 @@ function joinAirports(L, doc) {
         const dx = G.x - E.x
         const dz = G.z - E.z
         const l = Math.hypot(dx, dz)
-        if (l < 1) continue
+        if (l < 1 || l > 90) continue
         const ry = Math.atan2(dx, dz)
         const half = r.half || 6
         const k = Math.max(1, Math.ceil(l / 4))
@@ -1782,7 +1783,41 @@ function joinAirports(L, doc) {
         const nd = F.nodes.reduce((b, n) => (Math.hypot(n.x - G.x, n.z - G.z) < Math.hypot(b.x - G.x, b.z - G.z) ? n : b))
         const gy = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, G.x, G.z)) + 0.05
         L.roads.push({ key: (end ? r.b : r.a) + '|' + nd.k, pts: [{ x: E.x, y: E.y, z: E.z }, { x: G.x, y: gy, z: G.z }, { x: nd.x, y: nd.y, z: nd.z }], half, hidden: true, a: end ? r.b : r.a, b: nd.k, airJoin: true })
+        ;(F.joined ||= new Set()).add(nd.k)
       }
+    }
+    // Puntas de las calles del aeropuerto (portón y los dos extremos de la de ascenso) sin unión: calle hasta la
+    // esquina de una calle del usuario más cercana (≤ 150 m; no autopistas, vías, peatonales ni pasarelas)
+    const ends = [F.nodes[0], F.nodes[1], F.nodes[3]]
+    for (const nd of ends) {
+      if (F.joined?.has(nd.k)) continue
+      let best = null
+      for (const r of L.roads) {
+        if (r.rail || r.air || r.airJoin || r.airLot || r.ring || r.bridge || !r.a || r.kind === 'peatonal' || r.kind === 'autopista' || r.kind === 'autovia') continue
+        for (const [n, P] of [[r.a, r.pts[0]], [r.b, r.pts[r.pts.length - 1]]]) {
+          if (Math.abs((P.y ?? 0) - nd.y) > 2.5) continue
+          const dd = Math.hypot(P.x - nd.x, P.z - nd.z)
+          if (dd < 150 && (!best || dd < best.dd)) best = { dd, n, P, half: Math.min(r.half || 6, 7) }
+        }
+      }
+      if (!best || best.dd < 2) continue
+      const { P, half } = best
+      const dx = P.x - nd.x
+      const dz = P.z - nd.z
+      const l = best.dd
+      const ry = Math.atan2(dx, dz)
+      const k = Math.max(1, Math.ceil(l / 4))
+      for (let i = 0; i < k; i++) {
+        const t = (i + 0.5) / k
+        const x = nd.x + dx * t
+        const z = nd.z + dz * t
+        const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+        L.boxes.push({ x, y: g - 0.4, z, w: 2 * half, d: l / k + 0.15, h: 0.46, ry, color: '#3a3c40', keep: true })
+        if (i % 2 === 0) L.boxes.push({ x, y: g + 0.06, z, w: 0.2, d: Math.min(3, l / k), h: 0.02, ry, color: '#f2f2f2', keep: true })
+      }
+      L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [nd, P]) > half + 1)
+      L.roads.push({ key: best.n + '|' + nd.k, pts: [{ x: P.x, y: P.y, z: P.z }, { x: nd.x, y: nd.y, z: nd.z }], half, hidden: true, a: best.n, b: nd.k, airJoin: true })
+      L.airJoins = (L.airJoins || 0) + 1
     }
   }
 }
