@@ -11,7 +11,7 @@ const KINDS = [
   { id: 'colectivo', label: '🚌 Colectivos' },
 ]
 const TYPES = [
-  { id: 'rapido', label: '⚡ Rápido', hint: 'para solo en estaciones centrales, 130 km/h' },
+  { id: 'rapido', label: '⚡ Rápido', hint: 'para en las estaciones centrales y en las que toques al armarla (con menos de 2 centrales para en todas), 130 km/h' },
   { id: 'regional', label: '🚆 Regional', hint: 'para en todas, 100 km/h' },
   { id: 'local', label: '🚉 Local', hint: 'para en todas, 80 km/h' },
 ]

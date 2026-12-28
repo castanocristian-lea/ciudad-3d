@@ -66,7 +66,7 @@ function stopAhead(tr, net, type, rnd) {
     const t = net.T[ti]
     let best = null
     for (const st of t.stops) {
-      if (type === 'rapido' && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
+      if (type === 'rapido' && net.lines[tr.line]?.express && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
       if (lvl === 0 && ti === tr.ti && tr.ti * 1000 + Math.round(st.d) === tr.lastStop) continue
       const a = (st.d - d) * dir + (st.central ? 0 : LEN / 2)
       if (a < (lvl === 0 && ti === tr.ti && (tr.li === undefined || tr.li === null) ? -1 : 0)) continue
@@ -196,6 +196,9 @@ export function Trains({ trainNet, lines, stations = [] }) {
       }
     }
     // Línea al aeropuerto: por nombre o porque para en una estación "Aeropuerto"
+    // Rápido = saltea estaciones chicas solo si tiene al menos 2 centrales donde parar (si no, para en todas: una línea
+    // rápida con una sola central no tendría dónde parar)
+    for (const l of net.lines || []) l.express = new Set([...l.set].flatMap((ti) => (net.T[ti]?.stops || []).filter((st) => st.central).map((st) => st.name))).size >= 2
     for (const l of net.lines || []) l.air = l.type === 'rapido' && (/aeropuerto/i.test(l.name || '') || [...l.set].some((ti) => net.T[ti]?.stops?.some((st) => /aeropuerto/i.test(st.name))))
     return { trains, rnd }
   }, [net, stations])
@@ -238,7 +241,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
       // Próxima parada adelante en esta vía
       if (!onLink) {
         for (const st of t.stops) {
-          if (type === 'rapido' && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
+          if (type === 'rapido' && net.lines[tr.line]?.express && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
           const key = tr.ti * 1000 + Math.round(st.d)
           // Estación chica: para con el MEDIO del tren en la estación (el andén lo cubre entero); central: la trompa
           // llega a la punta del andén

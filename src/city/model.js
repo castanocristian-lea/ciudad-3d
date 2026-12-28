@@ -989,7 +989,7 @@ const kindOf = (l) => l.kind || 'tranvia'
 export function assignTramLines(doc, extend = null, onlyBare = false) {
   let out = doc
   for (const kind of Object.keys(LINE_KINDS)) out = assignKindLines(out, kind, extend, onlyBare)
-  return out
+  return extendLinesToStations(out)
 }
 function assignKindLines(doc, kind, extend = null, onlyBare = false) {
   const K = LINE_KINDS[kind]
@@ -1688,6 +1688,78 @@ export function layoutDistricts(doc) {
   return { ...doc, places }
 }
 
+// Puntas de línea que quedan a un paso de una estación (28/12, "Barrio Obrero quedaba afuera de la Línea Industrial"):
+// desde cada punta de una línea de tren/tranvía se sigue por la vía mientras haya UNA sola continuación (sin elegir
+// desvíos; ≤ 600 m, ≤ 8 cuadras); si en ese tramo hay una estación chica de esa clase (a ≤ 32 m de la vía), la línea se
+// estira hasta la cuadra de la estación. Corre al armar líneas (assignTramLines: upgradeDoc y Editor) y al guardarlas.
+export function extendLinesToStations(doc) {
+  if (!doc.lines) return doc
+  const E = deriveEdges(doc)
+  let lines = null
+  for (const [lid, l] of Object.entries(doc.lines)) {
+    const kind = kindOf(l)
+    if (kind !== 'tren' && kind !== 'tranvia') continue
+    const K = l.keys || []
+    if (!K.length) continue
+    const stations = Object.values(doc.places || {}).filter((p) => p.type === kind && (p.variant || 'central') !== 'central' && !p.mid)
+    if (!stations.length) continue
+    const at = {}
+    for (const e of E.values()) if (trackOn(kind, e) && !String(e.key).includes('dep')) for (const n of [e.a, e.b]) (at[n] ||= []).push(e.key)
+    const segNear = (k) => {
+      const [a, b] = k.split('|')
+      const A = doc.nodes[a]
+      const B = doc.nodes[b]
+      if (!A || !B) return false
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      return stations.some((p) => {
+        const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+        return Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z) <= 32
+      })
+    }
+    const inLine = new Set(K)
+    const endNode = (k0, k1) => {
+      const [a, b] = k0.split('|')
+      if (!k1) return null
+      const o = k1.split('|')
+      return o.includes(a) ? b : a
+    }
+    let keys = K
+    for (const atStart of [true, false]) {
+      const k0 = atStart ? keys[0] : keys[keys.length - 1]
+      const k1 = atStart ? keys[1] : keys[keys.length - 2]
+      let n = keys.length === 1 ? (atStart ? k0.split('|')[0] : k0.split('|')[1]) : endNode(k0, k1)
+      if (!n) continue
+      let prev = k0
+      const walk = []
+      let dist = 0
+      let hit = -1
+      for (let i = 0; i < 8 && dist < 600; i++) {
+        const nx = (at[n] || []).filter((k) => k !== prev && !inLine.has(k) && !walk.includes(k))
+        // Desde la punta: una sola vía sigue (la que llega no cuenta)
+        const back = (at[n] || []).filter((k) => k !== prev && inLine.has(k))
+        if (nx.length !== 1 || back.length) break
+        const k = nx[0]
+        walk.push(k)
+        const [a, b] = k.split('|')
+        dist += Math.hypot(doc.nodes[a].x - doc.nodes[b].x, doc.nodes[a].z - doc.nodes[b].z)
+        if (segNear(k)) {
+          hit = walk.length - 1
+          break
+        }
+        n = a === n ? b : a
+        prev = k
+      }
+      if (hit < 0) continue
+      const add = walk.slice(0, hit + 1)
+      for (const k of add) inLine.add(k)
+      keys = atStart ? [...add.reverse(), ...keys] : [...keys, ...add]
+    }
+    if (keys !== K) (lines ||= { ...doc.lines })[lid] = { ...l, keys }
+  }
+  return lines ? { ...doc, lines } : doc
+}
+
 export function saveLine(doc, line) {
   const lines = { ...(doc.lines || {}) }
   const kind = line.kind || 'tranvia'
@@ -1701,7 +1773,7 @@ export function saveLine(doc, line) {
   }
   const { id: _i, ...rest } = line
   lines[id] = { ...lines[id], ...rest, kind, auto: false }
-  return { doc: { ...doc, lines }, id }
+  return { doc: extendLinesToStations({ ...doc, lines }), id }
 }
 export function deleteLine(doc, id) {
   const lines = { ...(doc.lines || {}) }
@@ -2915,29 +2987,6 @@ export function upgradeDoc(d) {
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
   // Arreglo único: los barrios existentes reparten los huecos entre ellos
   if (!fin.fix?.barrios27) fin = { ...layoutDistricts(fin), fix: { ...(fin.fix || {}), barrios27: true } }
-  // Arreglo único (28/12 "sumá la estación Parque Industrial a esa línea"): la línea rápida que pasa a ≤ 45 m de la
-  // estación "Parque Industrial" (Línea Industrial) para ahí (l.stops)
-  if (!fin.fix?.parqueInd28) {
-    const lines = { ...(fin.lines || {}) }
-    for (const [pid, p] of Object.entries(fin.places || {})) {
-      if (p.type !== 'tren' || !/parque industrial/i.test(p.name || '')) continue
-      for (const [lid, l] of Object.entries(lines)) {
-        if (l.kind !== 'tren') continue
-        const near = (l.keys || []).some((k) => {
-          const [a, b] = k.split('|')
-          const A = fin.nodes[a]
-          const B = fin.nodes[b]
-          if (!A || !B) return false
-          const dx = B.x - A.x
-          const dz = B.z - A.z
-          const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
-          return Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z) < 45
-        })
-        if (near && !(l.stops || []).includes(pid)) lines[lid] = { ...l, stops: [...(l.stops || []), pid] }
-      }
-    }
-    fin = { ...fin, lines, fix: { ...(fin.fix || {}), parqueInd28: true } }
-  }
   if (!fin.fix?.lines27) {
     const st = Object.entries(fin.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') === 'central')
     const aero = Object.values(fin.places || {}).find((p) => p.type === 'aeropuerto')

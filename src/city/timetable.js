@@ -60,6 +60,7 @@ export function lineTimetable(doc, id) {
     return best
   }
   // Estaciones junto al recorrido
+  const lineNodes = new Set((l.keys || []).flatMap((k) => k.split('|')))
   let stops = []
   for (const [pid, p] of Object.entries(doc.places || {})) {
     if (p.type !== kind) continue
@@ -67,12 +68,15 @@ export function lineTimetable(doc, id) {
     if (kind === 'tranvia' && central) continue // cochera
     const q = project(p.x, p.z)
     const lim = kind === 'tren' ? (central ? S.near : 32) : S.near
-    if (!q || q.d > lim) continue
+    // Central: también si la línea toca una de sus entradas (p.net: garganta y vías de andén), aunque el edificio quede
+    // a más de 140 m del recorrido (los andenes siguen 118 m detrás y la garganta más atrás)
+    const touches = central && (p.net || []).some((n) => lineNodes.has(n))
+    if (!q || (q.d > lim && !touches)) continue
     stops.push({ id: pid, name: p.name || (central ? 'Estación Central' : kind === 'tren' ? 'Estación' : 'Parada'), s: q.s, central })
   }
   stops.sort((a, b) => a.s - b.s)
   stops = stops.filter((st, i) => !i || st.s - stops[i - 1].s > 25)
-  if (type === 'rapido') stops = stops.filter((st, i) => st.central || (l.stops || []).includes(st.id) || i === 0 || i === stops.length - 1)
+  if (type === 'rapido' && new Set(stops.filter((st) => st.central).map((st) => st.name)).size >= 2) stops = stops.filter((st, i) => st.central || (l.stops || []).includes(st.id) || i === 0 || i === stops.length - 1)
   // Cabeceras sin estación: punta de la línea
   const lineName = (l.name || '').split(/\s+[–-]\s+/)
   if (!stops.length || stops[0].s > 80) stops.unshift({ name: lineName[0] && lineName.length > 1 ? lineName[0] : 'Cabecera', s: 0 })
