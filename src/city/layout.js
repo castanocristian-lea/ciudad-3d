@@ -1090,7 +1090,14 @@ export function buildLayout(doc) {
     }
     rw ||= ro.variant === 'avenida' ? 7.5 : 4.5
     const ys = ro.ring.map((k) => nodeY(doc.nodes[k]))
-    L.roundRings.push({ x: ro.x, z: ro.z, y: ys.reduce((a, b) => a + b, 0) / ys.length, rIn: ro.R - rw, rOut: ro.R + rw, entries })
+    // Nunca bajo el terreno real (28/12, captura 21:53: al achicar el agua la tierra quedó apenas más alta que las
+    // esquinas guardadas y tapó el anillo): el anillo va al más alto del terreno en su corona
+    let ty = -Infinity
+    for (let i = 0; i < 48; i++) {
+      const an = (i / 48) * Math.PI * 2
+      for (const rr of [ro.R - rw, ro.R, ro.R + rw]) ty = Math.max(ty, heightAt(doc.terrain, ro.x + Math.cos(an) * rr, ro.z + Math.sin(an) * rr))
+    }
+    L.roundRings.push({ x: ro.x, z: ro.z, y: Math.max(ys.reduce((a, b) => a + b, 0) / ys.length, ty), rIn: ro.R - rw, rOut: ro.R + rw, entries })
   }
   // Esquina: disco del ancho de la calle más ancha. Si llegan calles de anchos muy distintos (autopista que termina
   // en una calle) o alguna sube/baja de nivel, en vez del disco va el contorno convexo de las bocas de las calles
