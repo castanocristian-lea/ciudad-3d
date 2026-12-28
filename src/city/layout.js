@@ -1554,6 +1554,92 @@ export function buildLayout(doc) {
         for (const q of P) delete q.nx, delete q.nz
         if (any) r.pts = P
       }
+      // Esquinas sobre el hueco (28/12, captura 22:38): disco y contorno de la esquina eran prismas hasta el fondo =
+      // pared en medio de la trinchera. Ahora losa de 1,2 m. Y todo borde de losa (calle, disco, contorno) que da al
+      // hueco lleva baranda de hormigón (si no, la esquina terminaba en un corte a pique).
+      {
+        const ring8 = [[1, 0], [0.71, 0.71], [0, 1], [-0.71, 0.71], [-1, 0], [-0.71, -0.71], [0, -1], [0.71, -0.71], [0, 0]]
+        const deckDiscs = []
+        for (const dc of L.discs || []) {
+          if (dc.top) continue
+          if (!ring8.some(([a, b]) => cutAt(dc.x + a * dc.r * 0.95, dc.z + b * dc.r * 0.95))) continue
+          dc.top = 1.2
+          deckDiscs.push(dc)
+        }
+        const deckPolys = []
+        for (const jp of L.joinPolys || []) {
+          const Q = jp.pts
+          const cx = Q.reduce((a, q) => a + q[0], 0) / Q.length
+          const cz = Q.reduce((a, q) => a + q[1], 0) / Q.length
+          const probe = [[cx, cz], ...Q.map((q) => [q[0] * 0.95 + cx * 0.05, q[1] * 0.95 + cz * 0.05]), ...Q.map((q, i) => [(q[0] + Q[(i + 1) % Q.length][0]) / 2, (q[1] + Q[(i + 1) % Q.length][1]) / 2])]
+          if (!probe.some(([x, z]) => cutAt(x, z))) continue
+          jp.deck = true
+          jp.cx = cx
+          jp.cz = cz
+          deckPolys.push(jp)
+        }
+        const inPoly = (Q, x, z) => {
+          let c = false
+          for (let i = 0, j = Q.length - 1; i < Q.length; j = i++) if ((Q[i][1] > z) !== (Q[j][1] > z) && x < ((Q[j][0] - Q[i][0]) * (z - Q[i][1])) / (Q[j][1] - Q[i][1] || 1e-9) + Q[i][0]) c = !c
+          return c
+        }
+        const inRoad = makeInRoad(L)
+        const inSurf = (x, z, y) =>
+          inRoad(x, z, y, null, 0) ||
+          (L.discs || []).some((dc) => Math.abs(dc.y - y) < 3 && Math.hypot(x - dc.x, z - dc.z) < dc.r) ||
+          (L.joinPolys || []).some((jp) => Math.abs(jp.y - y) < 3 && inPoly(jp.pts, x, z))
+        // Borde A→B con normal hacia afuera o: baranda en los tramitos que dan al hueco
+        const rail = (A, B, y, ox, oz) => {
+          const l = Math.hypot(B.x - A.x, B.z - A.z)
+          const n = Math.max(1, Math.ceil(l / 2))
+          for (let i = 0; i < n; i++) {
+            const t0 = i / n
+            const t1 = (i + 1) / n
+            const mx = A.x + (B.x - A.x) * (t0 + t1) / 2
+            const mz = A.z + (B.z - A.z) * (t0 + t1) / 2
+            const tx = mx + ox * 0.8
+            const tz = mz + oz * 0.8
+            if (!cutAt(tx, tz) || inSurf(tx, tz, y)) continue
+            const ry = Math.atan2(B.x - A.x, B.z - A.z)
+            const sl = l / n + 0.04
+            L.boxes.push({ x: mx - ox * 0.18, y: y, z: mz - oz * 0.18, w: 0.32, d: sl, h: 0.95, ry, color: '#a9a59c', keep: true })
+            L.boxes.push({ x: mx - ox * 0.18, y: y + 0.95, z: mz - oz * 0.18, w: 0.42, d: sl, h: 0.08, ry, color: '#c4c0b6', keep: true })
+          }
+        }
+        for (const r of grade) {
+          const P = r.pts
+          const h = r.half || 4
+          for (let i = 0; i < P.length - 1; i++) {
+            if (!P[i].deck || !P[i + 1].deck) continue
+            const l = Math.hypot(P[i + 1].x - P[i].x, P[i + 1].z - P[i].z) || 1
+            const nx = -(P[i + 1].z - P[i].z) / l
+            const nz = (P[i + 1].x - P[i].x) / l
+            const y = ((P[i].y ?? 0) + (P[i + 1].y ?? 0)) / 2 + 0.05
+            for (const sg of [1, -1]) rail({ x: P[i].x + nx * h * sg, z: P[i].z + nz * h * sg }, { x: P[i + 1].x + nx * h * sg, z: P[i + 1].z + nz * h * sg }, y, nx * sg, nz * sg)
+          }
+        }
+        for (const dc of deckDiscs) {
+          const n = Math.max(12, Math.ceil((2 * Math.PI * dc.r) / 2))
+          for (let i = 0; i < n; i++) {
+            const a0 = (i / n) * 2 * Math.PI
+            const a1 = ((i + 1) / n) * 2 * Math.PI
+            const am = (a0 + a1) / 2
+            rail({ x: dc.x + Math.cos(a0) * dc.r, z: dc.z + Math.sin(a0) * dc.r }, { x: dc.x + Math.cos(a1) * dc.r, z: dc.z + Math.sin(a1) * dc.r }, dc.y + 0.05, Math.cos(am), Math.sin(am))
+          }
+        }
+        for (const jp of deckPolys) {
+          const Q = jp.pts
+          for (let i = 0; i < Q.length; i++) {
+            const A = { x: Q[i][0], z: Q[i][1] }
+            const B = { x: Q[(i + 1) % Q.length][0], z: Q[(i + 1) % Q.length][1] }
+            const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+            let ox = (B.z - A.z) / l
+            let oz = -(B.x - A.x) / l
+            if (ox * ((A.x + B.x) / 2 - jp.cx) + oz * ((A.z + B.z) / 2 - jp.cz) < 0) (ox = -ox), (oz = -oz)
+            rail(A, B, jp.y + 0.05, ox, oz)
+          }
+        }
+      }
       // Postes del techo de la pasarela que caían en el hueco: se sacan (el techo sigue arriba)
       for (const b of L.boxes) if (b.cover && b.w < 0.7 && b.d < 0.7 && b.h > 1.5 && cutAt(b.x, b.z)) b.h = 0
       L.boxes = L.boxes.filter((b) => b.h > 0)

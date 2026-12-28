@@ -938,13 +938,16 @@ function JoinPolys({ polys }) {
       const v = []
       for (const p of list) {
         const top = p.y + 0.05
+        // Sobre una trinchera (p.deck): losa de 1,2 m con cara de abajo; si no, hasta el fondo
+        const bot = p.deck ? top - 1.25 : BASE_Y
         const P = p.pts
         for (let i = 1; i < P.length - 1; i++) v.push(P[0][0], top, P[0][1], P[i + 1][0], top, P[i + 1][1], P[i][0], top, P[i][1])
+        if (p.deck) for (let i = 1; i < P.length - 1; i++) v.push(P[0][0], bot, P[0][1], P[i][0], bot, P[i][1], P[i + 1][0], bot, P[i + 1][1])
         for (let i = 0; i < P.length; i++) {
           const a = P[i]
           const b = P[(i + 1) % P.length]
-          v.push(a[0], top, a[1], b[0], top, b[1], a[0], BASE_Y, a[1])
-          v.push(b[0], top, b[1], b[0], BASE_Y, b[1], a[0], BASE_Y, a[1])
+          v.push(a[0], top, a[1], b[0], top, b[1], a[0], bot, a[1])
+          v.push(b[0], top, b[1], b[0], bot, b[1], a[0], bot, a[1])
         }
       }
       if (!v.length) return null
