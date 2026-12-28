@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, CUT_N, carGeos, cityUniforms, cutUniforms, materials, geometries, setLampLights, withGround } from './materials'
+import { CAR_KIND_LIST, CAR_LOD_D, CUT_N, carGeos, carGeosLo, cityUniforms, cutUniforms, materials, geometries, setLampLights, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
@@ -214,7 +214,35 @@ function Uplights({ items }) {
   )
 }
 
-export function Instanced({ items, geometry, material, map, castShadow = true, receiveShadow = true, ...rest }) {
+// Listas grandes repartidas por la ciudad: en parcelas de INST_TILE m (cada una con su esfera). Se ve igual, pero la
+// placa saltea las parcelas fuera de cámara y fuera de la sombra (antes los árboles, faroles y casas de toda la ciudad
+// se dibujaban enteros en cada cuadro, también en la pasada de sombra que cubre solo lo que se mira). Solo sin
+// eventos (con onPointerDown el instanceId tiene que ser el índice de items)
+const INST_TILE = 800
+export function Instanced({ items, map, ...rest }) {
+  const tiles = useMemo(() => {
+    if (items.length < 400 || Object.keys(rest).some((k) => k.startsWith('on'))) return null
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    const T = items.map((it) => {
+      const t = map(it)
+      ;(x0 = Math.min(x0, t.x)), (x1 = Math.max(x1, t.x)), (z0 = Math.min(z0, t.z)), (z1 = Math.max(z1, t.z))
+      return t
+    })
+    if (x1 - x0 < INST_TILE * 2 && z1 - z0 < INST_TILE * 2) return null
+    const m = new Map()
+    items.forEach((it, i) => {
+      const k = Math.floor(T[i].x / INST_TILE) + ',' + Math.floor(T[i].z / INST_TILE)
+      let a = m.get(k)
+      if (!a) m.set(k, (a = []))
+      a.push(it)
+    })
+    return [...m]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, map])
+  if (!tiles) return <InstancedRaw items={items} map={map} {...rest} />
+  return tiles.map(([k, its]) => <InstancedRaw key={k} items={its} map={map} {...rest} />)
+}
+function InstancedRaw({ items, geometry, material, map, castShadow = true, receiveShadow = true, ...rest }) {
   const ref = useRef()
   useLayoutEffect(() => {
     const mesh = ref.current
@@ -378,18 +406,59 @@ const carMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx, color: c.co
 const plainMap = (c) => ({ x: c.x, y: c.y, z: c.z, ry: c.ry, rx: c.rx })
 
 // Autos con forma: carrocería (color de cada auto) + vidrios, ruedas y luces
+// Estacionados en parcelas de CAR_TILE m (cada una con su esfera: la placa saltea las que quedan fuera de cámara).
+// Las parcelas con algún punto a menos de CAR_LOD_D m de la cámara van con el auto completo; las demás con la
+// versión de lejos (misma silueta y colores, sin detalles de centímetros)
+const CAR_TILE = 250
+function CarSet({ items, geos }) {
+  return CAR_KIND_LIST.map((k) =>
+    items[k].length ? (
+      <group key={k}>
+        <Instanced items={items[k]} geometry={geos[k].body} material={materials.carBody} map={carMap} />
+        <Instanced items={items[k]} geometry={geos[k].detail} material={materials.carDetail} map={plainMap} castShadow={false} />
+        {geos[k].glass && <Instanced items={items[k]} geometry={geos[k].glass} material={materials.carGlass} map={plainMap} castShadow={false} />}
+      </group>
+    ) : null,
+  )
+}
 function Cars({ cars, hide }) {
-  const g = useMemo(() => {
-    const out = Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []]))
+  const tiles = useMemo(() => {
+    const m = new Map()
     // Los que circulan los dibuja el tránsito (Traffic); acá quedan los estacionados
-    for (const c of cars) if (c !== hide && (c.parked || c.ri === undefined)) (out[c.kind] || out.sedan).push(c)
-    return out
+    for (const c of cars) {
+      if (c === hide || !(c.parked || c.ri === undefined)) continue
+      const ix = Math.floor(c.x / CAR_TILE)
+      const iz = Math.floor(c.z / CAR_TILE)
+      const key = ix + ',' + iz
+      let t = m.get(key)
+      if (!t) m.set(key, (t = { key, x0: ix * CAR_TILE, z0: iz * CAR_TILE, items: Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []])) }))
+      ;(t.items[c.kind] || t.items.sedan).push(c)
+    }
+    return [...m.values()]
   }, [cars, hide])
-  return CAR_KIND_LIST.map((k) => (
-    <group key={k}>
-      <Instanced items={g[k]} geometry={carGeos[k].body} material={materials.carBody} map={carMap} />
-      <Instanced items={g[k]} geometry={carGeos[k].detail} material={materials.carDetail} map={plainMap} castShadow={false} />
-      {carGeos[k].glass && <Instanced items={g[k]} geometry={carGeos[k].glass} material={materials.carGlass} map={plainMap} castShadow={false} />}
+  const refs = useRef({})
+  const tick = useRef(0)
+  useFrame(({ camera }) => {
+    if (tick.current++ % 6) return
+    const p = camera.position
+    for (const t of tiles) {
+      const r = refs.current[t.key]
+      if (!r?.hi || !r?.lo) continue
+      const dx = Math.max(t.x0 - p.x, 0, p.x - t.x0 - CAR_TILE)
+      const dz = Math.max(t.z0 - p.z, 0, p.z - t.z0 - CAR_TILE)
+      const near = Math.hypot(dx, dz, Math.max(0, p.y - 3)) < CAR_LOD_D + 10
+      r.hi.visible = near
+      r.lo.visible = !near
+    }
+  })
+  return tiles.map((t) => (
+    <group key={t.key}>
+      <group ref={(o) => ((refs.current[t.key] ||= {}).hi = o)}>
+        <CarSet items={t.items} geos={carGeos} />
+      </group>
+      <group visible={false} ref={(o) => ((refs.current[t.key] ||= {}).lo = o)}>
+        <CarSet items={t.items} geos={carGeosLo} />
+      </group>
     </group>
   ))
 }

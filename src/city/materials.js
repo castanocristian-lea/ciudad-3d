@@ -978,11 +978,13 @@ function offsetPoly(pts, d) {
     return [p1[0] + d1[0] * t, p1[1] + d1[1] * t]
   })
 }
-function carGeometries(kind, lit) {
+// lo = versión para lejos (> CAR_LOD_D m, el auto mide pocos píxeles): misma silueta, colores y vidrios, con menos
+// segmentos en curvas y ruedas y sin los detalles de centímetros (rayos, manijas, líneas de puertas, parrilla)
+function carGeometries(kind, lit, lo = false) {
   const RED = lit ? '#ff0a12' : '#5e1418'
   const BLUE = lit ? '#0a3cff' : '#1b2a5e'
   const K = CAR_KINDS[kind]
-  if (K.moto) return motoGeometries()
+  if (K.moto) return motoGeometries(lo)
   const P = K.pts
   const big = ['van', 'ambulancia', 'camion', 'bomberos'].includes(kind)
   const y0 = P[0][1]
@@ -1013,7 +1015,7 @@ function carGeometries(kind, lit) {
   }
   shape.closePath()
   const bev = 0.1
-  const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: 3, curveSegments: 10 })
+  const body = new THREE.ExtrudeGeometry(shape, { depth: K.W - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: 0.07, bevelSegments: lo ? 1 : 3, curveSegments: lo ? 3 : 10 })
   body.translate(0, 0, -(K.W - bev * 2) / 2)
   // Forma real: la cabina se angosta hacia el techo y la trompa y la cola se redondean vistas desde arriba
   const tumble = big ? 0.05 : 0.15
@@ -1054,9 +1056,14 @@ function carGeometries(kind, lit) {
   }
   // Ruedas: cubierta, llanta con rayos y maza; adentro, el pasaruedas oscuro
   for (const sx of [-1, 1]) {
-    parts.push(painted(new THREE.CylinderGeometry(r * 0.98, r * 0.98, K.W - 0.34, 16, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(sx * K.wx, y0, 0), '#0b0c0d'))
+    parts.push(painted(new THREE.CylinderGeometry(r * 0.98, r * 0.98, K.W - 0.34, lo ? 6 : 16, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(sx * K.wx, y0, 0), '#0b0c0d'))
     for (const sz of [-1, 1]) {
       const z = sz * (K.W / 2 - 0.15)
+      if (lo) {
+        parts.push(painted(new THREE.CylinderGeometry(K.wy, K.wy, 0.27, 10).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#151618'))
+        parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.62, K.wy * 0.62, 0.285, 8).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), big ? '#9a9fa5' : '#c3c8cd'))
+        continue
+      }
       parts.push(painted(new THREE.CylinderGeometry(K.wy, K.wy, 0.27, 20).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#151618'))
       parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.82, K.wy * 0.82, 0.275, 20).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), '#1c1d1f'))
       parts.push(painted(new THREE.CylinderGeometry(K.wy * 0.62, K.wy * 0.62, 0.285, 18).rotateX(Math.PI / 2).translate(sx * K.wx, K.wy, z), big ? '#9a9fa5' : '#c3c8cd'))
@@ -1074,7 +1081,7 @@ function carGeometries(kind, lit) {
   for (const sx of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(0.2, 0.24, K.W - 0.1).translate(sx * (K.L / 2 - 0.02), y0 + 0.12, 0), '#202225'))
   for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.wx * 2 - r * 2 - 0.1, 0.12, 0.04).translate(0, y0 + 0.07, side(sz, -0.02)), '#1a1c1f'))
   parts.push(painted(new THREE.BoxGeometry(0.06, 0.18, K.W * 0.42).translate(K.L / 2 + 0.02, fy - 0.2, 0), '#0f1012'))
-  for (let i = 0; i < 3; i++) parts.push(painted(new THREE.BoxGeometry(0.065, 0.015, K.W * 0.4).translate(K.L / 2 + 0.025, fy - 0.26 + i * 0.06, 0), '#6b6f74'))
+  if (!lo) for (let i = 0; i < 3; i++) parts.push(painted(new THREE.BoxGeometry(0.065, 0.015, K.W * 0.4).translate(K.L / 2 + 0.025, fy - 0.26 + i * 0.06, 0), '#6b6f74'))
   for (const sz of [-1, 1]) {
     parts.push(painted(new THREE.BoxGeometry(0.08, hl, 0.42).translate(K.L / 2 - 0.01, fy - 0.13, sz * (K.W / 2 - 0.3)), '#fff3cf'))
     parts.push(painted(new THREE.BoxGeometry(0.06, 0.05, 0.3).translate(K.L / 2 - 0.005, fy - 0.24, sz * (K.W / 2 - 0.3)), '#e8930f'))
@@ -1082,9 +1089,9 @@ function carGeometries(kind, lit) {
     parts.push(painted(new THREE.BoxGeometry(0.2, 0.13, 0.05).translate(-K.L / 2 + 0.12, P[7][1] - 0.2, side(sz, -0.08)), '#c0261d'))
     // Espejo con pie
     parts.push(painted(new THREE.BoxGeometry(0.2, 0.13, 0.2).translate(P[K.A][0] - 0.12, belt + 0.1, side(sz, 0.1)), '#141619'))
-    parts.push(painted(new THREE.BoxGeometry(0.05, 0.12, 0.02).translate(P[K.A][0] - 0.17, belt + 0.11, side(sz, 0.2)), '#9fb3c2'))
+    if (!lo) parts.push(painted(new THREE.BoxGeometry(0.05, 0.12, 0.02).translate(P[K.A][0] - 0.17, belt + 0.11, side(sz, 0.2)), '#9fb3c2'))
     // Líneas de puertas y manijas
-    if (!big || kind === 'van') {
+    if (!lo && (!big || kind === 'van')) {
       const xs = kind === 'van' ? [P[K.A][0] - 0.05, P[K.A][0] - 1.0] : [P[K.A][0] - 0.05, (P[K.B][0] + P[K.C][0]) / 2 - 0.15, ...(kind === 'hatch' || kind === 'mini' ? [] : [P[K.D][0] + 0.25])]
       for (const x of xs) parts.push(painted(new THREE.BoxGeometry(0.018, belt - y0 - 0.12, 0.012).translate(x, (belt + y0) / 2 + 0.04, side(sz, -0.003)), '#1a1c1f'))
       for (const x of xs.slice(1)) parts.push(painted(new THREE.BoxGeometry(0.16, 0.035, 0.03).translate(x + 0.22, belt - 0.15, side(sz, 0.0)), '#c8ccd0'))
@@ -1114,7 +1121,7 @@ function carGeometries(kind, lit) {
     parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.55).translate(P[K.B][0] - 0.3, P[K.C][1] + 0.1, -0.55), RED))
     parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.55).translate(P[K.B][0] - 0.3, P[K.C][1] + 0.1, 0.55), BLUE))
     for (const sz of [-0.45, 0.45]) parts.push(painted(new THREE.BoxGeometry(6.4, 0.08, 0.08).translate(-0.9, 3.25, sz), '#c9ccd0'))
-    for (let i = 0; i < 13; i++) parts.push(painted(new THREE.BoxGeometry(0.06, 0.06, 0.9).translate(-4 + i * 0.52, 3.25, 0), '#c9ccd0'))
+    for (let i = 0; i < (lo ? 0 : 13); i++) parts.push(painted(new THREE.BoxGeometry(0.06, 0.06, 0.9).translate(-4 + i * 0.52, 3.25, 0), '#c9ccd0'))
     for (const x of [-3.6, 1.6]) parts.push(painted(new THREE.BoxGeometry(0.12, 0.25, 0.12).translate(x, 3.1, 0), '#3a3d42'))
     for (const sz of [-1, 1]) {
       parts.push(painted(new THREE.BoxGeometry(K.L * 0.96, 0.14, 0.02).translate(0, 1.3, side(sz)), '#f2f2f2'))
@@ -1135,6 +1142,9 @@ function carGeometries(kind, lit) {
   return { body, detail, glass }
 }
 export const carGeos = Object.fromEntries([...CAR_KIND_LIST.map((k) => [k, carGeometries(k, false)]), ...EMERGENCY.map((k) => [k + 'E', carGeometries(k, true)])])
+// Autos de lejos (ver carGeometries lo): a más de CAR_LOD_D m de la cámara
+export const CAR_LOD_D = 220
+export const carGeosLo = Object.fromEntries([...CAR_KIND_LIST.map((k) => [k, carGeometries(k, false, true)]), ...EMERGENCY.map((k) => [k + 'E', carGeometries(k, true, true)])])
 export const DRAW_KINDS = [...CAR_KIND_LIST, ...EMERGENCY.map((k) => k + 'E')]
 
 // Farol: poste fino con base y farola tipo linterna

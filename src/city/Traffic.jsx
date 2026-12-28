@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KINDS, DRAW_KINDS, EMERGENCY, carGeos, cityUniforms, materials } from './materials'
+import { CAR_KINDS, CAR_LOD_D, DRAW_KINDS, EMERGENCY, carGeos, carGeosLo, cityUniforms, materials } from './materials'
 import { makeSiren } from './sound'
 import { useThree } from '@react-three/fiber'
 import { signalAxis } from './layout'
@@ -241,16 +241,10 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
   const siren = useMemo(() => makeSiren(), [])
   const pools = useRef()
   const o = useMemo(() => new THREE.Object3D(), [])
-  const col = useMemo(() => new THREE.Color(), [])
 
-  useEffect(() => {
-    for (const k of DRAW_KINDS) {
-      const m = refs.current[k]
-      if (!m) continue
-      groups[k].forEach((s, i) => m.body.setColorAt(i, col.set(s.c.color)))
-      if (m.body.instanceColor) m.body.instanceColor.needsUpdate = true
-    }
-  }, [groups, col])
+  // Dibujo liviano (28/12): solo los autos en cámara (con margen para su sombra) y, a más de CAR_LOD_D m, la versión
+  // de lejos. Cada cuadro se compactan: el color va con el auto (no con el índice)
+  const fr = useMemo(() => ({ f: new THREE.Frustum(), m: new THREE.Matrix4(), sph: new THREE.Sphere() }), [])
 
   useFrame(({ clock }, dt) => {
     const k = Math.min(dt, 0.05)
@@ -262,7 +256,17 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     for (const list of Object.values(lanes)) list.sort((p, q) => (p.d - q.d) * p.dir)
     const P = live.player
     const hash = {}
-    for (const s of st) (hash[Math.floor(s.x / 12) + ',' + Math.floor(s.z / 12)] ||= []).push(s)
+    for (const s of st) (hash[Math.floor(s.x / 12) * 100003 + Math.floor(s.z / 12)] ||= []).push(s)
+    // Puntos de tranvías y trenes en una grilla (antes cada auto recorría todos los de la ciudad en cada cuadro)
+    const TG = 32
+    const tgrid = new Map()
+    for (const arr of [live.tramPts, live.trainPts])
+      for (const q of arr || []) {
+        const kq = Math.floor(q.x / TG) * 100003 + Math.floor(q.z / TG)
+        let a = tgrid.get(kq)
+        if (!a) tgrid.set(kq, (a = []))
+        a.push(q)
+      }
     // Quién está cruzando cada esquina ahora
     const occ = {}
     // Rotondas: quién viene por el anillo hacia cada nodo (o lo está pasando) → los que entran le ceden el paso
@@ -391,7 +395,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const R2 = look > 20 ? 2 : 1
           for (let dx = -R2; dx <= R2; dx++)
             for (let dz = -R2; dz <= R2; dz++)
-              for (const o2 of hash[gx + dx + ',' + (gz + dz)] || []) {
+              for (const o2 of hash[(gx + dx) * 100003 + gz + dz] || []) {
                 if (o2 === s || (o2.py !== undefined && s.py !== undefined && Math.abs(o2.py - s.py) > 3)) continue
                 // Destrabe del anillo: unos segundos sin frenar por nadie (rompe el círculo de "espero al de adelante")
                 if (s.ghostT > 0) continue
@@ -422,7 +426,9 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           // Encimado (apareció ahí o se le metió): se queda quieto y el tranvía pasa
           if (inTram) want = 0
           else
-            for (const q of live.trainPts ? [...(live.tramPts || []), ...live.trainPts] : live.tramPts || []) {
+            for (let cx = Math.floor((s.x - lookT) / TG), cx1 = Math.floor((s.x + lookT) / TG); cx <= cx1; cx++)
+              for (let cz = Math.floor((s.z - lookT) / TG), cz1 = Math.floor((s.z + lookT) / TG); cz <= cz1; cz++)
+            for (const q of tgrid.get(cx * 100003 + cz) || []) {
               const ox = q.x - s.x
               const oz = q.z - s.z
               if (Math.abs(ox) > lookT || Math.abs(oz) > lookT || (s.py !== undefined && Math.abs(q.y - s.py) > 3)) continue
@@ -545,11 +551,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     const pm = pools.current
     let pi = 0
     const out = []
+    fr.f.setFromProjectionMatrix(fr.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    const cp = camera.position
     for (const kind of DRAW_KINDS) {
       const m = refs.current[kind]
       const list = groups[kind]
-      if (!m || !list.length) continue
-      list.forEach((s, i) => {
+      if (!m || !list.length || !m.bodyLo) continue
+      let nh = 0
+      let nl = 0
+      list.forEach((s) => {
         if (s.offT !== undefined) s.off += (s.offT - s.off) * Math.min(1, k * 1.5)
         const x = R[s.ri]
         const acc = x.acc
@@ -578,9 +588,17 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         o.rotation.set(-Math.atan(slope), s.ry, 0)
         o.scale.set(1, 1, 1)
         o.updateMatrix()
-        m.body.setMatrixAt(i, o.matrix)
-        m.detail.setMatrixAt(i, o.matrix)
-        m.glass?.setMatrixAt(i, o.matrix)
+        fr.sph.center.set(s.x, py, s.z)
+        fr.sph.radius = 25
+        if (fr.f.intersectsSphere(fr.sph)) {
+          const near = (s.x - cp.x) ** 2 + (py - cp.y) ** 2 + (s.z - cp.z) ** 2 < CAR_LOD_D * CAR_LOD_D
+          const j = near ? nh++ : nl++
+          const b = near ? m.body : m.bodyLo
+          b.setMatrixAt(j, o.matrix)
+          b.setColorAt(j, (s.col ||= new THREE.Color(s.c.color)))
+          ;(near ? m.detail : m.detailLo).setMatrixAt(j, o.matrix)
+          ;(near ? m.glass : m.glassLo)?.setMatrixAt(j, o.matrix)
+        }
         s.py = py
         out.push({ x: s.x, y: py, z: s.z, ry: s.ry, c: s.c, brake: s.brake })
         if (pm && night > 0.05 && pi < pm.count) {
@@ -591,10 +609,12 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           pm.setMatrixAt(pi++, o.matrix)
         }
       })
-      m.body.instanceMatrix.needsUpdate = true
-      m.detail.instanceMatrix.needsUpdate = true
-      if (m.glass) m.glass.instanceMatrix.needsUpdate = true
-      m.body.computeBoundingSphere()
+      for (const [mm, n] of [[m.body, nh], [m.detail, nh], [m.glass, nh], [m.bodyLo, nl], [m.detailLo, nl], [m.glassLo, nl]]) {
+        if (!mm) continue
+        mm.count = n
+        mm.instanceMatrix.needsUpdate = true
+        if (mm.instanceColor) mm.instanceColor.needsUpdate = true
+      }
     }
     if (pm) {
       pm.count = night > 0.05 ? pi : 0
@@ -630,6 +650,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             {carGeos[kind].glass && <instancedMesh ref={(m) => {
               if (m) (refs.current[kind] ||= {}).glass = m
             }} args={[carGeos[kind].glass, materials.carGlass, groups[kind].length]} frustumCulled={false} raycast={() => null} />}
+            <instancedMesh ref={(m) => {
+              if (m) (refs.current[kind] ||= {}).bodyLo = m
+            }} args={[carGeosLo[kind].body, materials.carBody, groups[kind].length]} castShadow frustumCulled={false} raycast={() => null} />
+            <instancedMesh ref={(m) => {
+              if (m) (refs.current[kind] ||= {}).detailLo = m
+            }} args={[carGeosLo[kind].detail, materials.carDetail, groups[kind].length]} frustumCulled={false} raycast={() => null} />
+            {carGeosLo[kind].glass && <instancedMesh ref={(m) => {
+              if (m) (refs.current[kind] ||= {}).glassLo = m
+            }} args={[carGeosLo[kind].glass, materials.carGlass, groups[kind].length]} frustumCulled={false} raycast={() => null} />}
           </group>
         ) : null,
       )}
