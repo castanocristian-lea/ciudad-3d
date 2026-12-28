@@ -5,7 +5,7 @@
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
 import { AUTOPISTAS, CITY_NAMES } from './streetNames'
-import { CELL, DEFAULT_ROAD, PLACES, SEG, SIDEWALK_W, WATER_Y, WORLD, rowSpacing } from './constants'
+import { CELL, COSTA_W, DEFAULT_ROAD, PLACES, SEG, SIDEWALK_W, WATER_Y, WORLD, rowSpacing } from './constants'
 
 export function emptyDoc() {
   return {
@@ -2218,6 +2218,139 @@ export function passUnderCrossings(doc) {
 // Calle sin salida que termina ENCIMA de un bajo nivel que pasa sin tocarla (28/12, captura 16:50: la calle corta
 // quedaba con una losa redonda colgando sobre la trinchera): la punta se corre hacia atrás por su propia calle hasta
 // el borde de la trinchera (medio ancho del bajo nivel + 1,5 m). Lógica general: vale para cualquier ciudad.
+// Puentes que se meten en la esquina o siguen sobre tierra (28/12, capturas 21:50–21:55): el puente es solo lo que
+// cruza el agua. Por cada punta de un puente de calle (no vía suelta ni peatonal, recto): tramo seco desde la punta
+// (terreno sobre el agua y fuera del cuerpo de una costanera) y, si la punta es una esquina de 3+ calles, el lugar que
+// ocupa la esquina (medio ancho mayor de las otras + 5 m). Se corta lo mayor de los dos (dejando 4 m de tierra para la
+// rampa) y ese pedazo pasa a ser calle común (con su carril de tranvía y su nombre): la esquina queda entre calles y
+// la parada que estaba en la punta queda en la calle. Puentecitos (< 30 m) enteros sobre tierra que no cruzan nada =
+// calle común. Idempotente (lo que queda ya no tiene tierra en la punta ni esquina).
+export function shortenBridges(doc) {
+  const E = [...deriveEdges(doc).values()]
+  const at = {}
+  for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+  const hwOf = (e) => e.hw || KIND_HW[doc.streets?.[e.key]?.kind || e.kind] || (doc.road || 10) / 2
+  const costas = Object.values(doc.places || {})
+    .filter((p) => p.type === 'costanera' && p.d > 0)
+    .map((p) => ({ x: p.x, z: p.z, ux: Math.sin(p.ry || 0), uz: Math.cos(p.ry || 0), h: p.d / 2, w: (p.w || COSTA_W[p.variant] || 10) + 1 }))
+  const inCosta = (x, z) => costas.some((c) => {
+    const dx = x - c.x
+    const dz = z - c.z
+    return Math.abs(dx * c.ux + dz * c.uz) < c.h + 1 && Math.abs(dx * c.uz - dz * c.ux) < c.w
+  })
+  const wet = (x, z) => heightAt(doc.terrain, x, z) < WATER_Y || inCosta(x, z)
+  // Pasa por encima de otra calle/vía (sin tocarla): ese puentecito sí hace falta
+  const crosses = (e, A, B) => E.some((o) => {
+    if (o === e || o.a === e.a || o.a === e.b || o.b === e.a || o.b === e.b) return false
+    const C = doc.nodes[o.a]
+    const D = doc.nodes[o.b]
+    if (!C || !D) return false
+    const d1 = (B.x - A.x) * (C.z - A.z) - (B.z - A.z) * (C.x - A.x)
+    const d2 = (B.x - A.x) * (D.z - A.z) - (B.z - A.z) * (D.x - A.x)
+    const d3 = (D.x - C.x) * (A.z - C.z) - (D.z - C.z) * (A.x - C.x)
+    const d4 = (D.x - C.x) * (B.z - C.z) - (D.z - C.z) * (B.x - C.x)
+    return d1 * d2 < 0 && d3 * d4 < 0
+  })
+  let out = doc
+  const plain = (st) => {
+    const { bridge, foot, roof, ...rest } = st // eslint-disable-line no-unused-vars
+    return rest
+  }
+  for (const e of E) {
+    const st = doc.streets?.[e.key]
+    if (!st?.bridge || st.rail || st.kind === 'peatonal' || st.lv || e.inBlock || doc.curves?.[e.key]) continue
+    const A = doc.nodes[e.a]
+    const B = doc.nodes[e.b]
+    if (!A || !B || A.lv || B.lv) continue
+    const L = Math.hypot(B.x - A.x, B.z - A.z)
+    if (L < 1) continue
+    const ux = (B.x - A.x) / L
+    const uz = (B.z - A.z) / L
+    // Seco desde cada punta (de a 2 m)
+    const dryFrom = (P, sx, sz) => {
+      let s = 0
+      while (s < L && !wet(P.x + sx * s, P.z + sz * s)) s += 2
+      return s
+    }
+    const dA = dryFrom(A, ux, uz)
+    if (dA >= L) {
+      if (L < 30 && !crosses(e, A, B)) out = { ...out, streets: { ...out.streets, [e.key]: plain(out.streets[e.key]) } }
+      continue
+    }
+    const dB = dryFrom(B, -ux, -uz)
+    // Esquina = llegan calles que doblan (las que siguen derecho en la misma línea, como la continuación o un tramo
+    // repetido encima, no cuentan)
+    const need = (n) => {
+      const N = doc.nodes[n]
+      const o = (at[n] || []).filter((x) => {
+        if (x === e) return false
+        const O = doc.nodes[x.a === n ? x.b : x.a]
+        if (!O || !N) return true
+        const l = Math.hypot(O.x - N.x, O.z - N.z) || 1
+        return Math.abs(((O.x - N.x) * ux + (O.z - N.z) * uz) / l) < 0.9
+      })
+      return o.length >= 1 && (at[n] || []).length >= 3 ? Math.max(...o.map(hwOf)) + 5 : 0
+    }
+    // Lo que pasa por encima de otra calle/vía en tierra sigue siendo puente: el corte llega hasta 15 m antes del
+    // primer cruce (una autopista elevada sobre la ciudad no baja a nivel)
+    const firstCross = (P, sx, sz, skip) => {
+      let best = L
+      for (const o of E) {
+        if (o === e || o.a === e.a || o.a === e.b || o.b === e.a || o.b === e.b) continue
+        const C = doc.nodes[o.a]
+        const D = doc.nodes[o.b]
+        if (!C || !D) continue
+        const ex = D.x - C.x
+        const ez = D.z - C.z
+        const den = sx * ez - sz * ex
+        if (Math.abs(den) < 1e-9) continue
+        const t = ((C.x - P.x) * ez - (C.z - P.z) * ex) / den
+        const u = ((C.x - P.x) * sz - (C.z - P.z) * sx) / den
+        // Lo que se cruza dentro de la esquina (vías que doblan ahí) no cuenta
+        if (t > skip && t < best && u > 0 && u < 1) best = t
+      }
+      return best - 15
+    }
+    const nA = need(e.a)
+    const nB = need(e.b)
+    let cA = Math.min(Math.max(dA - 4, nA), Math.max(nA, firstCross(A, ux, uz, nA + 10)))
+    let cB = Math.min(Math.max(dB - 4, nB), Math.max(nB, firstCross(B, -ux, -uz, nB + 10)))
+    if (cA < 6) cA = 0
+    if (cB < 6) cB = 0
+    if (!cA && !cB) continue
+    // Que quede un puente de verdad (≥ 30 m): si no alcanza, se achica lo que se corta en proporción
+    const room = L - 30
+    if (room <= 0) continue
+    if (cA + cB > room) {
+      const f = room / (cA + cB)
+      cA *= f
+      cB *= f
+      if (cA < 6) cA = 0
+      if (cB < 6) cB = 0
+    }
+    let key = e.key
+    let a = e.a
+    let b = e.b
+    for (const [end, c] of [['a', cA], ['b', cB]]) {
+      if (!c) continue
+      const P = out.nodes[a]
+      const Q = out.nodes[b]
+      const l = Math.hypot(Q.x - P.x, Q.z - P.z)
+      const t = end === 'a' ? c / l : 1 - c / l
+      const r = splitStreetAt(out, { key, a, b, x: P.x + (Q.x - P.x) * t, z: P.z + (Q.z - P.z) * t, straight: true })
+      if (!r) break
+      out = r.doc
+      const land = end === 'a' ? edgeKey(a, r.id) : edgeKey(r.id, b)
+      out.streets[land] = plain(out.streets[land])
+      // El puente sigue en el otro pedazo
+      if (end === 'a') a = r.id
+      else b = r.id
+      key = edgeKey(a, b)
+    }
+  }
+  return out
+}
+
 function trimEndsOverTrench(doc) {
   const E = [...deriveEdges(doc).values()]
   const deg = {}
@@ -3134,7 +3267,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario

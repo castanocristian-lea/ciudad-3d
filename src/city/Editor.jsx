@@ -18,7 +18,7 @@ import { setStreetProp,
   joinEndsOnRoads,
   joinNearEnds,
   enlargeCrowdedRings,
-  joinLooseEnds, passUnderCrossings,
+  joinLooseEnds, passUnderCrossings, shortenBridges,
   smartTraffic,
   pathOnStreets,
   assignTramLines, dedupeTramLanes, roundTrainCorners,
@@ -1543,7 +1543,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       // Unión automática: esquinas que se pisan (calles anchas o de estilos distintos) quedan en un solo cruce
       if (r.doc !== docRef.current) {
         const endP = r.doc.nodes[r.end]
-        r.doc = passUnderCrossings(enlargeCrowdedRings(attachToRings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(tidyNetwork(r.doc).doc)))))))
+        r.doc = shortenBridges(passUnderCrossings(enlargeCrowdedRings(attachToRings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(tidyNetwork(r.doc).doc))))))))
         if (r.doc.smart) r.doc = smartTraffic(r.doc)
         if (endP && !r.doc.nodes[r.end]) r.end = nearestNode(r.doc.nodes, endP.x, endP.z, 25) || r.end
         if (['tranviaCalle', 'tranvia', 'tren', 'bulevarTram', 'empedradoTram'].includes(kind) || bs?.lane || bs?.rail) r.doc = tramLine(r.doc)
