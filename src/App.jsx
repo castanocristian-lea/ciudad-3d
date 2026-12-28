@@ -147,6 +147,7 @@ export default function App() {
   const [extend, setExtend] = useState(null)
   const [options, setOptions] = useState({ blockSize: DEFAULT_BLOCK, brushSize: 60, step: 2, variants: DEFAULT_VARIANTS, era: 'mezcla', placeEra: 'original' })
   const [picked, setPicked] = useState(null) // lo elegido con Cambiar
+  const [multiSel, setMultiSel] = useState([]) // varios elegidos a la vez (Editor sel)
   const [menuOpen, setMenuOpen] = useState(true)
   const [net, setNet] = useState(null)
   const [showNames, setShowNames] = useState(() => localStorage.getItem('ciudad3d.nombres') !== 'no')
@@ -451,6 +452,7 @@ export default function App() {
             setHoverId={setHoverId}
             onName={askName}
             onPick={setPicked}
+            onSel={setMultiSel}
             extend={extend}
             onFly={(p) => !walking && !driving && setFly({ points: [p], zoom: 0.5 })}
             cars={layout?.cars}
@@ -671,6 +673,7 @@ export default function App() {
             <EditPanel
               doc={doc}
               sel={picked}
+              multi={multiSel}
               onExtend={(x) => {
                 if (x.variantKey && x.variant) setOptions((o) => ({ ...o, variants: { ...o.variants, [x.variantKey]: x.variant } }))
                 setTool(x.tool)

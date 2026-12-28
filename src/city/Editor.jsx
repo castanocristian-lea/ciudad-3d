@@ -487,7 +487,7 @@ function JoinMarks({ from, hover }) {
   )
 }
 
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onFly, cars, onDrive, onPerson, extend, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onSel, onFly, cars, onDrive, onPerson, extend, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -565,6 +565,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const [measHover, setMeasHover] = useState(null)
   const selRef = useRef(sel)
   selRef.current = sel
+  // App (EditPanel) sabe cuáles están elegidos: girar/cambiar variante/borrar vale para todos
+  useEffect(() => {
+    onSel?.(sel)
+  }, [sel]) // eslint-disable-line react-hooks/exhaustive-deps
   // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
   const [dragDoc, setDragDoc] = useState(null)
   const dragDocRef = useRef(null)
@@ -675,6 +679,22 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           checkpoint()
           setDoc(next)
         }
+      }
+      if (d?.type === 'selBox' && d.end) {
+        // Rectángulo de selección: los del mismo tipo que lo ya elegido (o el tipo que más hay adentro)
+        const r = { x0: Math.min(d.start.x, d.end.x), x1: Math.max(d.start.x, d.end.x), z0: Math.min(d.start.z, d.end.z), z1: Math.max(d.start.z, d.end.z) }
+        const P = docRef.current.places || {}
+        const inside = Object.entries(P).filter(([, q]) => q.x >= r.x0 && q.x <= r.x1 && q.z >= r.z0 && q.z <= r.z1 && !PLACES[q.type]?.zone && !PLACES[q.type]?.line)
+        let type = P[selRef.current[0]]?.type
+        if (!type) {
+          const cnt = {}
+          for (const [, q] of inside) cnt[q.type] = (cnt[q.type] || 0) + 1
+          type = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0]
+        }
+        const ids = inside.filter(([, q]) => q.type === type).map(([id]) => id)
+        const all = [...new Set([...selRef.current.filter((id) => P[id]?.type === type), ...ids])]
+        setSel(all)
+        if (all.length) onPick({ kind: 'place', id: all[0] })
       }
       setRect(null)
       setParkRect(null)
@@ -1662,8 +1682,31 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       if (d !== docRef.current) commit(d)
     } else if (tool === 'cambiar') {
       const key = roadKeyOf(e)
-      const h = !e.shiftKey && lineHit(e)
-      if (h) startCut(h, 'edit')
+      const P0 = docRef.current.places || {}
+      const q0 = u.placeId && P0[u.placeId]
+      const isLine = q0 && (PLACES[q0.type]?.line || PLACES[q0.type]?.zone)
+      const add = e.metaKey || e.ctrlKey || (e.shiftKey && q0 && !isLine)
+      const h = !e.shiftKey && !add && lineHit(e)
+      if (add && q0) {
+        // ⌘/Ctrl/Shift + clic: suma o saca de la selección (solo del mismo tipo de objeto)
+        const cur = selRef.current.filter((id) => P0[id]?.type === q0.type)
+        const next = cur.includes(u.placeId) ? cur.filter((id) => id !== u.placeId) : [...cur, u.placeId]
+        setSel(next)
+        setPickedLot(null)
+        onPick(next.length ? { kind: 'place', id: next.includes(u.placeId) ? u.placeId : next[0] } : null)
+        const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+        if (p && next.includes(u.placeId)) startMove(next, p)
+      } else if (e.shiftKey && !q0) {
+        // Shift + arrastrar en un lugar vacío: rectángulo de selección
+        const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+        if (p) drag.current = { type: 'selBox', start: p }
+      } else if (h) startCut(h, 'edit')
+      else if (u.placeId && selRef.current.length > 1 && selRef.current.includes(u.placeId)) {
+        // Tocar uno de la selección = arrastrar mueve a todos
+        onPick({ kind: 'place', id: u.placeId })
+        const p = rayTerrain(docRef.current.terrain, e.ray) || (e.point && { x: e.point.x, z: e.point.z })
+        if (p) startMove(selRef.current, p)
+      }
       else if (u.placeId) {
         setPickedLot(null)
         onPick({ kind: 'place', id: u.placeId })
@@ -1875,7 +1918,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const x = (d.start.x + p.x) / 2
       const z = (d.start.z + p.z) / 2
       setParkRect({ x, z, y: Math.max(0, heightAt(docRef.current.terrain, x, z)), w: Math.abs(p.x - d.start.x), d: Math.abs(p.z - d.start.z), h: 3 })
-    } else if (d.type === 'rect' || d.type === 'park' || d.type === 'zone' || d.type === 'barrioRect') {
+    } else if (d.type === 'rect' || d.type === 'park' || d.type === 'zone' || d.type === 'barrioRect' || d.type === 'selBox') {
       const p = rayTerrain(docRef.current.terrain, e.ray)
       if (!p) return
       d.end = p

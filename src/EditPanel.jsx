@@ -86,7 +86,7 @@ function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelet
 }
 const TURNS = [[-45, '⟲ 45°'], [45, '⟳ 45°'], [90, '⟳ 90°'], [180, '↻ 180°']]
 
-export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelect }) {
+export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, onSelect }) {
   const [levelNote, setLevelNote] = useState('')
   if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Tocá cualquier cosa (casa, manzana, local, monumento, calle, puente…) para ver todo lo que se le puede cambiar. Arrastrándola la movés.</p>
   const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
@@ -200,8 +200,16 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
       apply((d) => updatePlace(d, sel.id, shop ? resizePlace(q, t, DEFAULT_VARIANTS[t] ?? null, doc.road) : { type: t }))
     const line = PLACES[q.type]?.line
     const turnable = !line && !PLACES[q.type]?.free
+    // Varios elegidos (⌘/Shift + clic o Shift + arrastrar): girar, variante, época y borrar valen para todos
+    const group = multi?.length > 1 && multi.includes(sel.id) ? multi.filter((id) => doc.places[id]?.type === q.type) : [sel.id]
+    const each = (fn) => apply((d) => group.reduce((acc, id) => (acc.places?.[id] ? fn(acc, id, acc.places[id]) : acc), d))
     return (
       <div className="px-1">
+        {group.length > 1 && (
+          <p className="mb-1 rounded bg-sky-500/20 px-2 py-1 text-xs text-sky-200">
+            {group.length} elegidos: girar, cambiar y borrar se aplican a todos (cada uno gira en su lugar). Arrastrar uno mueve todos. ⌘/Shift + clic suma o saca; Esc suelta.
+          </p>
+        )}
         <Header
           icon={PLACES[q.type]?.icon || '📍'}
           title={(VARIANTS[q.type]?.find((v) => v.id === (q.variant || DEFAULT_VARIANTS[q.type]))?.label || PLACES[q.type]?.label || q.type).replace(/\s*\(.*\)\s*$/, '')}
@@ -209,9 +217,9 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
           onName={(n) => apply((d) => setName(d, 'place', sel.id, n))}
           move={line ? 'Shift + arrastrar mueve la línea entera; arrastrar a lo largo elige un tramo.' : 'Arrastralo con el mouse para moverlo. G gira 45°, Supr borra.'}
           turns={TURNS}
-          onTurn={turnable ? (g) => apply((d) => updatePlace(d, sel.id, { ry: (q.ry || 0) + (g * Math.PI) / 180 })) : null}
+          onTurn={turnable ? (g) => each((d, id, o) => updatePlace(d, id, { ry: (o.ry || 0) + (g * Math.PI) / 180 })) : null}
           onDup={() => dup((d) => duplicatePlace(d, sel.id), 'place')}
-          onDelete={() => del((d) => deletePlace(d, sel.id))}
+          onDelete={() => del((d) => group.reduce((acc, id) => deletePlace(acc, id), d))}
         />
         {q.w && q.d && !line && PLACES[q.type]?.free !== undefined && (
           <>
@@ -232,7 +240,7 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
             <Chips
               items={VARIANTS[q.type]}
               value={q.variant || DEFAULT_VARIANTS[q.type]}
-              onPick={(v) => apply((d) => updatePlace(d, sel.id, MONUMENTS.includes(q.type) ? { variant: v } : resizePlace(q, q.type, v, doc.road)))}
+              onPick={(v) => each((d, id, o) => updatePlace(d, id, MONUMENTS.includes(q.type) ? { variant: v } : resizePlace(o, q.type, v, d.road)))}
             />
             {(() => {
               // Cambiar de una vez todos los iguales (mismo tipo, otra variante) a la variante de este (28/12)
@@ -273,7 +281,7 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
         {ERA_PLACES.includes(q.type) && (
           <>
             <div className={label}>Época</div>
-            <Chips items={PLACE_ERAS} value={q.era || 'original'} onPick={(e) => apply((d) => updatePlace(d, sel.id, { era: e }))} />
+            <Chips items={PLACE_ERAS} value={q.era || 'original'} onPick={(e) => each((d, id) => updatePlace(d, id, { era: e }))} />
           </>
         )}
       </div>
