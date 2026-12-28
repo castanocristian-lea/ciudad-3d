@@ -130,6 +130,8 @@ export function buildWalkNet(doc, layout) {
       areas.push({ x: q.x, z: q.z, w: q.w, d: q.d, ry: q.ry || 0, y: paved ? (q.y || 0) + 0.3 : null })
     }
   }
+  // Zonas con gente propia (cárcel: presos y guardias con uniforme): cantidad y ropa fijas
+  for (const a of layout.crowdAreas || []) areas.push({ ...a, ry: a.ry || 0 })
   // Pisos empedrados (plazas Praga, patios): se camina por arriba
   const floors = (layout.paved || []).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
@@ -418,8 +420,8 @@ export function People({ net, enabled, onSelect, look }) {
     }
     for (let ai = 0; ai < net.areas.length; ai++) {
       const a = net.areas[ai]
-      const n = Math.min(40, Math.floor((a.w * a.d) / 400))
-      for (let k = 0; k < n && people.length < MAX + 80; k++) people.push({ mode: 'area', ai, lx: (rnd() - 0.5) * a.w * 0.9, lz: (rnd() - 0.5) * a.d * 0.9, tx: 0, tz: 0, v: 0.9 + rnd() * 0.5, ph: rnd() * 6, wait: rnd() * 4 })
+      const n = a.n ?? Math.min(40, Math.floor((a.w * a.d) / 400))
+      for (let k = 0; k < n && people.length < MAX + (a.n ? 260 : 80); k++) people.push({ mode: 'area', ai, lx: (rnd() - 0.5) * a.w * 0.9, lz: (rnd() - 0.5) * a.d * 0.9, tx: 0, tz: 0, v: 0.9 + rnd() * 0.5, ph: rnd() * 6, wait: rnd() * 4 })
     }
     for (const p of people) {
       p.coat = COATS[Math.floor(rnd() * COATS.length)]
@@ -432,6 +434,16 @@ export function People({ net, enabled, onSelect, look }) {
       // Remera de manga corta (brazos color piel) en 1 de cada 5
       p.sleeve = rnd() < 0.2 ? p.skin : p.coat
       p.wide = 0.92 + rnd() * 0.2
+      const looks = p.mode === 'area' && net.areas[p.ai].looks
+      if (looks) {
+        // Uniforme: se elige por proporción (p); la gorra va como pelo oscuro
+        let r = rnd()
+        const lk = looks.find((l) => (r -= l.p) <= 0) || looks[looks.length - 1]
+        p.coat = p.sleeve = lk.coat
+        p.pants = lk.pants
+        if (lk.cap) (p.hair = lk.cap), (p.bald = false)
+        p.shoe = '#1c1c1c'
+      }
       if (p.mode === 'area') {
         p.tx = p.lx
         p.tz = p.lz

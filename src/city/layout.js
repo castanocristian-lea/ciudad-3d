@@ -10568,7 +10568,9 @@ function detailBlock(L, mark, center, block, rnd) {
 function prison(rnd, F, L) {
   L.boxes.push({ ...F.box(0, 1, 0, 1), h: 0.08, color: '#8d8a82' })
   const t = 0.8 / Math.min(F.lenU, F.lenV)
-  for (const [u0, u1, v0, v1] of [[0, 1, 0, t], [0, 1, 1 - t, 1], [0, t, 0, 1], [1 - t, 1, 0, 1]]) {
+  // Entrada de peatones (28/12): hueco de 5 m en la muralla de adelante (v = 0), frente a la administración
+  const gU = Math.min(0.12, 2.5 / F.lenU)
+  for (const [u0, u1, v0, v1] of [[0, 0.5 - gU, 0, t], [0.5 + gU, 1, 0, t], [0, 1, 1 - t, 1], [0, t, 0, 1], [1 - t, 1, 0, 1]]) {
     const b = F.box(u0, u1, v0, v1)
     L.boxes.push({ ...b, h: 7.5, color: '#a8a296' })
     L.boxes.push({ ...b, y: b.y + 7.5, h: 0.6, w: b.w * 0.98, d: b.d * 0.98, color: '#3a3a3a' })
@@ -10596,6 +10598,69 @@ function prison(rnd, F, L) {
   L.boxes.push({ ...yard, h: 0.1, color: '#9c8f75' })
   L.boxes.push({ ...F.box(0.35, 0.65, 0.78, 0.9), h: 0.12, color: '#5f8a5b' })
   for (const [u0, u1, v0, v1] of [[0.15, 0.85, 0.735, 0.74], [0.15, 0.85, 0.94, 0.945], [0.145, 0.15, 0.74, 0.94], [0.85, 0.855, 0.74, 0.94]]) L.boxes.push({ ...F.box(u0, u1, v0, v1), h: 3.5, color: '#b0b6ba' })
+  prisonLife(rnd, F, L, t, gU, adm, n)
+}
+// Cárcel por dentro (28/12): portón de peatones con garita y cartel, puertas en la administración y en cada pabellón
+// (a la calle interna y al patio), sendas (L.walkLinks) de la vereda a la administración, y gente con uniforme
+// (L.crowdAreas → People): presos de naranja en el patio y la calle interna, guardias de azul oscuro
+function prisonLife(rnd, F, L, t, gU, adm, nPab) {
+  const y = F.y
+  const g0 = F.P(0.5, 0)
+  const g1 = F.P(0.5, 1)
+  const vl = Math.hypot(g1.x - g0.x, g1.z - g0.z) || 1
+  const vin = { x: (g1.x - g0.x) / vl, z: (g1.z - g0.z) / vl } // hacia adentro
+  const ryOut = Math.atan2(-vin.x, -vin.z)
+  const gate = F.box(0.5 - gU, 0.5 + gU, 0, t)
+  const sg = Math.sign(vin.x * Math.sin(gate.ry) + vin.z * Math.cos(gate.ry)) || 1
+  const At = (b, ox, oz) => shift(b, ox, oz * sg)
+  const gw = gU * F.lenU * 2
+  // Portón: pilares, dintel con cartel, rejas abiertas hacia adentro, luces
+  for (const sd of [-1, 1]) {
+    L.boxes.push({ ...At(gate, sd * (gw / 2 + 0.5), 0), w: 1, d: 1.4, h: 8.6, color: '#8f897d' })
+    L.boxes.push({ ...At(gate, sd * (gw / 2 - 0.9), 1.4), w: 0.08, d: 2.6, h: 3.2, color: '#2f3336', ry: gate.ry + sd * 0.15 })
+    for (let k = 0; k < 6; k++) L.boxes.push({ ...At(gate, sd * (gw / 2 - 0.9), 0.3 + k * 0.42), w: 0.1, d: 0.06, h: 3.2, color: '#2f3336' })
+    L.lamps.push({ ...At(gate, sd * (gw / 2 + 0.5), -0.8), y: y + 6.2 - 5.85, bare: true })
+  }
+  L.boxes.push({ ...gate, y: y + 6.4, w: gw + 2.2, d: 1.4, h: 1.6, color: '#8f897d' })
+  { const q = At(gate, 0, -0.75); L.signs.push({ x: q.x, z: q.z, y: y + 7.2, ry: ryOut, w: Math.min(gw + 1.8, 9), h: 0.9, text: 'UNIDAD PENITENCIARIA', bg: '#2b3a4a', fg: '#f2f2ee' }) }
+  // Garita afuera, al costado del portón, con su guardia
+  const gar = At(gate, gw / 2 + 3, -2.4)
+  L.shops.push({ ...gar, y, w: 2.4, d: 2.2, h: 2.6, color: '#d8d2c4' })
+  L.boxes.push({ ...gar, y: y + 2.6, w: 2.8, d: 2.6, h: 0.2, color: '#3a3a3a' })
+  L.boxes.push({ ...At(gar, 0, -1.12), y: y + 1.1, w: 1.6, d: 0.06, h: 1, color: '#8fb8cf' })
+  // Puertas de la administración (adelante, con cartel, y atrás a la calle interna)
+  const aFront = shift(adm, 0, -sg * (adm.d / 2 + 0.06))
+  const aBack = shift(adm, 0, sg * (adm.d / 2 + 0.06))
+  L.boxes.push({ ...aFront, y, w: 2.4, d: 0.14, h: 2.6, color: '#4e3a2a' })
+  L.boxes.push({ ...aFront, y: y + 2.6, w: 3, d: 0.3, h: 0.3, color: '#8f897d' })
+  L.signs.push({ ...shift(aFront, 0, -sg * 0.1), y: y + 3.4, ry: ryOut, w: 4.5, h: 0.6, text: 'ADMINISTRACIÓN', bg: '#2b3a4a', fg: '#f2f2ee' })
+  L.lamps.push({ ...shift(aFront, 0, -sg * 0.6), y: y + 3 - 5.85, bare: true })
+  L.boxes.push({ ...aBack, y, w: 2, d: 0.14, h: 2.4, color: '#5a5f64' })
+  // Puertas de los pabellones: de chapa, a la calle interna (v 0,3) y al patio (v 0,68), con número
+  for (let k = 0; k < nPab; k++) {
+    const u0 = 0.08 + (k * 0.84) / nPab
+    const b = F.box(u0 + 0.02, u0 + 0.84 / nPab - 0.04, 0.3, 0.68)
+    for (const sd of [-1, 1]) {
+      const q = shift(b, 0, sd * sg * (b.d / 2 + 0.06))
+      L.boxes.push({ ...q, y, w: 1.8, d: 0.14, h: 2.5, color: '#5a5f64' })
+      L.boxes.push({ ...q, y: y + 2.5, w: 2.4, d: 0.24, h: 0.25, color: '#7d776c' })
+      L.lamps.push({ ...shift(q, 0, sd * sg * 0.5), y: y + 2.9 - 5.85, bare: true })
+      L.signs.push({ ...shift(q, 0, sd * sg * 0.14), y: y + 3.3, ry: sd < 0 ? ryOut : ryOut + Math.PI, w: 2.6, h: 0.5, text: 'PABELLÓN ' + (k + 1), bg: '#2b3a4a', fg: '#f2f2ee' })
+    }
+  }
+  // Senda: vereda → portón → puerta de la administración
+  const out = At(gate, 0, -4)
+  const inn = At(gate, 0, 1.2)
+  ;(L.walkLinks ||= []).push([{ x: out.x, y: y + 0.1, z: out.z }, { x: gate.x, y: y + 0.1, z: gate.z }, { x: inn.x, y: y + 0.1, z: inn.z }, { x: aFront.x, y: y + 0.1, z: aFront.z }])
+  // Gente: presos (naranja) y guardias (azul oscuro con gorra)
+  const PRESO = { coat: '#e8772e', pants: '#e8772e', cap: null }
+  const GUARD = { coat: '#1f2f4a', pants: '#1b2430', cap: '#141c2a' }
+  const area = (b, n, guards) => (L.crowdAreas ||= []).push({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry, y: null, n, looks: [{ ...GUARD, p: guards }, { ...PRESO, p: 1 - guards }] })
+  const yard = F.box(0.16, 0.84, 0.745, 0.935)
+  area(yard, Math.max(8, Math.min(28, Math.round((yard.w * yard.d) / 60))), 0.12)
+  area(F.box(0.1, 0.9, 0.215, 0.285), Math.max(4, Math.min(14, Math.round(F.lenU / 8))), 0.45)
+  area({ ...At(gate, 0, 2.6), w: gw, d: 2 }, 2, 1)
+  area({ ...At(gar, 1.6, -0.4), w: 1.2, d: 1.2 }, 1, 1)
 }
 
 // ---------- Aeropuerto ----------
