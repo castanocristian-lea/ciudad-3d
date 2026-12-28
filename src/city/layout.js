@@ -225,10 +225,16 @@ function railsOverPaved(L) {
         grid.get(k).push(p)
       }
   }
+  // Rieles sobre la calzada de una calle: la calle se dibuja encima del empedrado de abajo (costanera, plaza que
+  // llega al cordón) → esos no se suben (28/12 captura 23:21: rieles 0,3 m en el aire sobre el asfalto)
+  const inRoad = makeInRoad(L)
+  const railCover = new Set(L.__railCover || [])
   for (const b of L.boxes) {
     if (!RAIL_COLORS.has(b.color) || b.w > 0.2 || b.h > 0.1) continue
     let top = -Infinity
+    const onRoad = inRoad(b.x, b.z, b.y, null, -0.2)
     for (const p of grid.get(Math.floor(b.x / G) + ',' + Math.floor(b.z / G)) || []) {
+      if (onRoad && !railCover.has(p)) continue
       const c = Math.cos(p.ry || 0)
       const sn = Math.sin(p.ry || 0)
       const dx = b.x - p.x
@@ -3466,6 +3472,33 @@ function addTramJunctions(L) {
       ;(at[e ? t.b : t.a] ||= []).push({ ti, e, P, u, o: t.off, lane: t.lane })
     }
   })
+  // Lugar para doblar (28/12, captura 23:37: bulevar borde de manzana corrido 9 m → su punta quedaba al lado de donde
+  // empezaba la vía de la calle que cruza y la curva tenía que volver para atrás = no se dibujaba): en cada esquina, la
+  // vía corta sus rieles al menos 5 m más allá de donde quedan las puntas de las otras (medido a lo largo de ella).
+  for (const [node, list] of Object.entries(at)) {
+    if (list.length < 2) continue
+    const ends = list.map((I) => {
+      const t = tracks[I.ti]
+      return I.e ? t.pts[t.pts.length - 1] : t.pts[0]
+    })
+    list.forEach((I, k) => {
+      const t = tracks[I.ti]
+      const N0 = ends[k]
+      let need = 0
+      for (const J of list) {
+        if (J === I || J.ti === I.ti) continue
+        // −u = alejándose de la esquina por esta vía
+        need = Math.max(need, (J.P.x - N0.x) * -I.u.x + (J.P.z - N0.z) * -I.u.z + 5)
+      }
+      const c = Math.min(need, t.total * 0.45)
+      if (c <= t.cuts[I.e] + 0.5) return
+      t.cuts = [...t.cuts]
+      t.cuts[I.e] = c
+      const P = pointAt(t.pts, I.e ? t.total - c : c)
+      I.P = P
+      I.u = I.e ? { x: P.tx, z: P.tz } : { x: -P.tx, z: -P.tz }
+    })
+  }
   for (const list of Object.values(at)) {
     if (list.length < 2) {
       // Fin de la vía: un paragolpes en cada carril
@@ -3473,7 +3506,7 @@ function addTramJunctions(L) {
       continue
     }
     // Radio de giro posible de I a J (28/12, captura 23:21: en una esquina con muchas vías salían curvas con rulos):
-    // la curva tiene que doblar con el cruce de las dos rectas ADELANTE de las dos puntas y con radio ≥ 9 m. Si una vía
+    // la curva tiene que doblar con el cruce de las dos rectas ADELANTE de las dos puntas y con radio ≥ 4 m (las esquinas comunes doblan con ~7 m). Si una vía
     // no tiene ninguna así, se queda con la de radio mayor (que no quede sin salida).
     const radius = (I, J) => {
       const v = { x: -J.u.x, z: -J.u.z }
@@ -3484,7 +3517,7 @@ function addTramJunctions(L) {
       const wx = J.P.x - I.P.x
       const wz = J.P.z - I.P.z
       const sP = (wx * v.z - wz * v.x) / cr
-      const tP = (wx * I.u.z - wz * I.u.x) / cr
+      const tP = (I.u.x * wz - I.u.z * wx) / cr
       if (sP < -1 || tP < -1) return 0
       const th = Math.acos(Math.max(-1, Math.min(1, dot)))
       return Math.max(0, Math.min(sP, tP)) / Math.tan(th / 2)
@@ -3496,7 +3529,7 @@ function addTramJunctions(L) {
         const v = { x: -J.u.x, z: -J.u.z }
         if (I.u.x * v.x + I.u.z * v.z < -0.55) continue // casi media vuelta: no
         const rIJ = radius(I, J)
-        if (rIJ < 9 && rIJ < bestR.get(I)) continue
+        if (rIJ < 4 && rIJ < bestR.get(I)) continue
         // Carril de la derecha según hacia dónde se va
         const S = { x: I.P.x - I.u.z * I.o, y: I.P.y, z: I.P.z + I.u.x * I.o }
         const E = { x: J.P.x - v.z * J.o, y: J.P.y, z: J.P.z + v.x * J.o }
@@ -3532,13 +3565,17 @@ function addTramJunctions(L) {
                 const ex = B.x - A.x
                 const ez = B.z - A.z
                 const l2 = ex * ex + ez * ez || 1
-                const u = Math.max(0, Math.min(1, ((q.x - A.x) * ex + (q.z - A.z) * ez) / l2))
+                const u0 = ((q.x - A.x) * ex + (q.z - A.z) * ez) / l2
+                // Pasada la punta de esa vía no hay piso de ella (si no, la curva que sale de un puente seguía a la
+                // altura del puente por encima de la calle: rieles en el aire, 28/12 captura 23:21)
+                if ((m === 1 && u0 < 0) || (m === tr.pts.length - 1 && u0 > 1)) continue
+                const u = Math.max(0, Math.min(1, u0))
                 const dd = Math.hypot(q.x - A.x - ex * u, q.z - A.z - ez * u)
                 const y = A.y + (B.y - A.y) * u
                 // Donde se pisan dos pisos (en el codo), manda el de arriba
                 if (!best || (dd < 3.6 && (best.dd >= 3.6 || y > best.y)) || (best.dd >= 3.6 && dd < best.dd)) best = { dd, y }
               }
-            if (best) q.y = best.y
+            if (best && best.dd < 6) q.y = best.y
           }
         links.push({ i: I.ti, ei: I.e, j: J.ti, ej: J.e, pts })
         for (const sp of spans(pts, 0, pathLen(pts)).out) {

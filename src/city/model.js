@@ -3235,7 +3235,7 @@ export function fitTramStops(doc, ids) {
   for (const [id, p] of list) {
     const mid = p.variant === 'centro'
     let best = null
-    for (const { pts, hw } of samples) {
+    for (const { e, pts, hw } of samples) {
       for (let i = 1; i < pts.length; i++) {
         const P0 = pts[i - 1]
         const P1 = pts[i]
@@ -3246,7 +3246,7 @@ export function fitTramStops(doc, ids) {
         const x = P0.x + ex * u
         const z = P0.z + ez * u
         const dd = Math.hypot(p.x - x, p.z - z)
-        if (dd < (mid ? hw + 4 : hw + 16) && (!best || dd < best.dd)) best = { dd, x, z, tx: ex / Math.sqrt(l2), tz: ez / Math.sqrt(l2), hw }
+        if (dd < (mid ? hw + 4 : hw + 16) && (!best || dd < best.dd)) best = { dd, x, z, tx: ex / Math.sqrt(l2), tz: ez / Math.sqrt(l2), hw, inBlock: e.inBlock }
       }
     }
     if (!best) continue
@@ -3258,7 +3258,10 @@ export function fitTramStops(doc, ids) {
       // local +x = (cos ry, −sin ry) a lo largo de la vía; de los dos sentidos, el más parecido al actual
       const a = Math.atan2(-best.tz, best.tx)
       ry = near(cur)(a) <= near(cur)(a + Math.PI) ? a : a + Math.PI
-      if (best.dd < best.hw) (x = best.x), (z = best.z)
+      // Se centra en la vía UNA vez (p.tramFit); si después el usuario la mueve, queda donde la dejó (28/12, captura
+      // 23:36: la ponía entre las vías del bulevar y volvía a correrse a la vía del puente de al lado)
+      // (borde de manzana: layout la dibuja corrida hacia afuera → no se centra en la línea de esquinas)
+      if (best.dd < best.hw && !p.tramFit && ids && !best.inBlock) (x = best.x), (z = best.z)
     } else {
       // Frente hacia la vía
       let nx = best.x - p.x
@@ -3282,9 +3285,9 @@ export function fitTramStops(doc, ids) {
       const rz = best.z + best.tz * along * 2 - vz
       twin = { ...twin, x: rx, z: rz, ry: ry + Math.PI }
     }
-    if (Math.abs(x - p.x) < 0.05 && Math.abs(z - p.z) < 0.05 && near(cur)(ry) < 0.002 && (!twin || (Math.abs(twin.x - p.twin.x) < 0.05 && Math.abs(twin.z - p.twin.z) < 0.05))) continue
+    if ((!mid || p.tramFit) && Math.abs(x - p.x) < 0.05 && Math.abs(z - p.z) < 0.05 && near(cur)(ry) < 0.002 && (!twin || (Math.abs(twin.x - p.twin.x) < 0.05 && Math.abs(twin.z - p.twin.z) < 0.05))) continue
     places ||= { ...doc.places }
-    places[id] = { ...p, x, z, ry, ...(twin ? { twin } : {}) }
+    places[id] = { ...p, x, z, ry, ...(twin ? { twin } : {}), ...(mid ? { tramFit: true } : {}) }
   }
   return places ? { ...doc, places } : doc
 }
