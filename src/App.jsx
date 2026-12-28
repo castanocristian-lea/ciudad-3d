@@ -382,7 +382,7 @@ export default function App() {
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)
-  const trainStations = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tren').map((q) => ({ x: q.x, z: q.z, name: q.name, central: (q.variant || 'central') === 'central' })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  const trainStations = useMemo(() => Object.entries(doc?.places || {}).filter(([, q]) => q.type === 'tren').map(([id, q]) => ({ ...(layout?.platCenter?.[id] || { x: q.x, z: q.z }), name: q.name, central: (q.variant || 'central') === 'central' })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central').map((q) => ({ x: q.x, z: q.z, name: q.name })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {

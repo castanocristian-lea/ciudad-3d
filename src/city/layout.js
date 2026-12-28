@@ -270,6 +270,8 @@ export function buildLayout(doc) {
     signals: [],
     streetSigns: [],
   }
+  L.__terrain = doc.terrain
+
   const half = doc.road / 2
 
   // Calles (de manzanas y sueltas) y puentes
@@ -3593,8 +3595,9 @@ function buildTrainNet(L) {
   return { tracks, links }
 }
 
-function addDirectionSigns(L, doc) {
-  // Tramos elevados (puentes, viaductos, vías altas): grilla de 48 m para ver si algo pasa por encima de un punto
+// Tramos elevados (puentes, viaductos, pasarelas, vías altas): overheadAt(x, z, y0, y1, span) = ¿algo pasa por
+// encima de (x, z) entre y0 e y1, a menos de su medio ancho + span? (grilla de 48 m)
+function makeOverhead(L, terrain) {
   const OG = 48
   const og = new Map()
   for (const r of L.roads) {
@@ -3604,7 +3607,7 @@ function addDirectionSigns(L, doc) {
       const B = P[i]
       const ya = A.y ?? 0
       const yb = B.y ?? 0
-      const g = heightAt(doc.terrain, (A.x + B.x) / 2, (A.z + B.z) / 2)
+      const g = heightAt(terrain, (A.x + B.x) / 2, (A.z + B.z) / 2)
       if (Math.max(ya, yb) < g + 2.5) continue
       const s = { A, B, h: (r.half || 4) + (r.rail ? 1.5 : 0.5) }
       for (let gx = Math.floor((Math.min(A.x, B.x) - 20) / OG); gx <= Math.floor((Math.max(A.x, B.x) + 20) / OG); gx++)
@@ -3615,7 +3618,7 @@ function addDirectionSigns(L, doc) {
         }
     }
   }
-  const overheadAt = (x, z, y0, y1, span) => {
+  return (x, z, y0, y1, span) => {
     for (const s of og.get(Math.floor(x / OG) * 100003 + Math.floor(z / OG)) || []) {
       const dx = s.B.x - s.A.x
       const dz = s.B.z - s.A.z
@@ -3626,6 +3629,10 @@ function addDirectionSigns(L, doc) {
     }
     return false
   }
+}
+
+function addDirectionSigns(L, doc) {
+  const overheadAt = makeOverhead(L, doc.terrain)
   const N = doc.nodes
   const dest = []
   for (const p of Object.values(doc.places || {})) {
@@ -7743,30 +7750,145 @@ function pointOn(pts, s) {
 // Estación chica junto a la vía: el andén sigue a los dos lados del edificio hasta cubrir el tren entero (5 coches,
 // ~104 m; el tren para con el medio en la estación): andén, borde amarillo, cerco de atrás, faroles y bancos
 const SMALL_PLAT = 112
-function longPlatform(B, glow, L, T, p, w, d, y) {
+// Vía de tren por donde pasa el punto: la cuadra más cercana encadenada con las que siguen derecho en cada punta
+// (hasta 4 de cada lado) → polilínea
+function trenChainAt(L, x, z, maxD = 15) {
+  const rails = (L.__trenRails ||= L.roads.filter((r) => (r.rail === 'tren' || r.lane === 'tren') && !r.station && r.pts.length > 1))
+  let best = null
+  for (const r of rails) {
+    const P = r.pts
+    if (Math.abs(P[0].x - x) > 3000 && Math.abs(P[P.length - 1].x - x) > 3000) continue
+    const dd = segDist(x, z, P)
+    if (dd < maxD && (!best || dd < best.dd)) best = { r, dd }
+  }
+  if (!best) return null
+  const used = new Set([best.r])
+  let pts = best.r.pts.map((q) => ({ x: q.x, y: q.y ?? 0, z: q.z }))
+  const dirAt = (P, end) => {
+    const A = end ? P[P.length - 2] : P[1]
+    const B = end ? P[P.length - 1] : P[0]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    return { x: (B.x - A.x) / l, z: (B.z - A.z) / l }
+  }
+  for (const end of [true, false]) {
+    let node = end ? best.r.b : best.r.a
+    for (let hop = 0; hop < 4 && node; hop++) {
+      const u = dirAt(pts, end)
+      let pick = null
+      for (const r of rails) {
+        if (used.has(r) || (r.a !== node && r.b !== node)) continue
+        const P = r.a === node ? r.pts : [...r.pts].reverse()
+        const v = dirAt(P, false)
+        const dot = -(u.x * v.x + u.z * v.z)
+        if (dot > 0.85 && (!pick || dot > pick.dot)) pick = { r, P, dot }
+      }
+      if (!pick) break
+      used.add(pick.r)
+      const add = pick.P.slice(1).map((q) => ({ x: q.x, y: q.y ?? 0, z: q.z }))
+      pts = end ? pts.concat(add) : add.reverse().concat(pts)
+      node = pick.r.a === node ? pick.r.b : pick.r.a
+    }
+  }
+  return { pts, used }
+}
+
+function longPlatform(B, glow, L, T, p, w, d, y, id) {
   if (!p.railFit || w >= SMALL_PLAT) return
-  const ext0 = (SMALL_PLAT - w) / 2
+  const want = SMALL_PLAT - w
   const pz = -d / 2 + 3
-  // El andén termina donde empieza una calle (no se mete en el asfalto)
+  // El andén sigue la vía (también en curva) a la distancia a la que está el de la estación. Para donde empieza una
+  // calle, donde pasa algo por arriba (puente, pasarela, viaducto), donde se acerca otra vía (desvío) o donde la
+  // vía termina. Lo que no entra de un lado se suma al otro → siempre cabe el tren entero; el tren frena con el
+  // medio en el medio del andén (L.platCenter). El gemelo (andén del otro sentido) usa el mismo tramo.
   const inRoad = (L.__inRoad ||= makeInRoad(L))
-  for (const sd of [-1, 1]) {
-    let ext = 0
-    while (ext < ext0) {
-      const q = T.W(sd * (w / 2 + ext + 1), pz)
-      if (inRoad(q.x, q.z, y, null, 1)) break
-      ext += 1
+  const over = (L.__over ||= makeOverhead(L, L.__terrain))
+  const P0 = T.W(0, pz)
+  let info = L.__platSpan?.[id]
+  if (!info) {
+    const ch = trenChainAt(L, P0.x, P0.z)
+    if (!ch) return
+    const pr = projectOn(ch.pts, P0.x, P0.z)
+    const total = pathLen(ch.pts)
+    const others = (L.__trenRails || []).filter((r) => !ch.used.has(r))
+    const lats = [pr.lat]
+    if (p.twin) {
+      const tw = placeFrame({ ...p, x: p.twin.x, z: p.twin.z, ry: p.twin.ry }).W(0, pz)
+      lats.push(projectOn(ch.pts, tw.x, tw.z).lat)
     }
-    if (ext < 2) continue
-    const cx = sd * (w / 2 + ext / 2)
-    B(cx, pz, ext, 4, y, 0.8, '#bdbdbd')
-    B(cx, pz - 1.9, ext, 0.16, y + 0.8, 0.02, '#f2d43a')
-    B(cx, pz + 1.95, ext, 0.06, y + 0.8, 1.1, '#5f6368')
-    for (let k = 6; k < ext; k += 14) {
-      const lx = sd * (w / 2 + k)
-      B(lx, pz + 1.6, 0.14, 0.14, y + 0.8, 4.2, '#3a3f44')
-      glow(lx, pz + 0.6, 4.4, 5)
-      if (Math.floor(k / 14) % 2 === 0) B(lx + sd * 4, pz + 1.1, 1.6, 0.5, y + 1.2, 0.45, '#7a5a3a')
+    let loose = false
+    const free = (sv) => {
+      if (sv < 2 || sv > total - 2) return false
+      const q = pointOn(ch.pts, sv)
+      // La vía sube a un puente o baja: el andén termina ahí
+      if (Math.abs((q.y ?? 0) - (P0.y ?? y)) > 0.9 && Math.abs((q.y ?? 0) - y) > 0.9) return false
+      for (const lt of lats) {
+        const x = q.x + q.nx * lt
+        const z = q.z + q.nz * lt
+        if (inRoad(x, z, y, null, 1)) return false
+        // Algo por arriba: no; si con eso no entra el tren, se acepta pasar bajo un puente alto (≥ 6 m)
+        if (over(x, z, y + 1.2, loose ? y + 6 : y + 14, 0.5)) return false
+        for (const r of others) if (Math.abs(r.pts[0].x - x) < 3000 && segDist(x, z, r.pts) < 4.5) return false
+      }
+      return true
     }
+    const room = {}
+    const measure = () => {
+    for (const sd of [-1, 1]) {
+      let ext = 0
+      while (ext < want && free(pr.s + sd * (w / 2 + ext + 1))) ext += 1
+      room[sd] = ext
+    }
+    }
+    measure()
+    if (room[-1] + room[1] < want - 14) {
+      loose = true
+      measure()
+    }
+    let e0 = Math.min(room[-1], want / 2)
+    let e1 = Math.min(room[1], want / 2)
+    let rest = want - e0 - e1
+    const add0 = Math.min(room[-1] - e0, rest)
+    e0 += add0
+    rest -= add0
+    e1 += Math.min(room[1] - e1, rest)
+    info = { pts: ch.pts, s0: pr.s, lo: pr.s - w / 2 - e0, hi: pr.s + w / 2 + e1 }
+    ;(L.__platSpan ||= {})[id] = info
+    const c = pointOn(ch.pts, (info.lo + info.hi) / 2)
+    ;(L.platCenter ||= {})[id] = { x: c.x, z: c.z }
+  }
+  // Este andén (principal o gemelo): su distancia a la vía y su tramo propio del edificio
+  const me = projectOn(info.pts, P0.x, P0.z)
+  const lat = me.lat
+  const sg = Math.sign(lat) || 1
+  const runs = [[info.lo, me.s - w / 2], [me.s + w / 2, info.hi]]
+  let lastLight = -1e9
+  for (const [a, b] of runs) {
+    if (b - a < 2) continue
+    const n = Math.ceil((b - a) / 2)
+    const st = (b - a) / n
+    for (let i = 0; i < n; i++) {
+      const sv = a + st * (i + 0.5)
+      const q = pointOn(info.pts, sv)
+      const at = (o) => ({ x: q.x + q.nx * (lat + o), z: q.z + q.nz * (lat + o) })
+      const c = at(0)
+      L.boxes.push({ ...c, y, w: 4, d: st + 0.06, h: 0.8, ry: q.ry, color: '#bdbdbd' })
+      L.boxes.push({ ...at(-sg * 1.9), y: y + 0.8, w: 0.16, d: st + 0.06, h: 0.02, ry: q.ry, color: '#f2d43a' })
+      L.boxes.push({ ...at(sg * 1.95), y: y + 0.8, w: 0.06, d: st + 0.06, h: 1.1, ry: q.ry, color: '#5f6368' })
+      if (sv - lastLight >= 14) {
+        lastLight = sv
+        const pole = at(sg * 1.6)
+        L.boxes.push({ ...pole, y: y + 0.8, w: 0.14, d: 0.14, h: 4.2, ry: q.ry, color: '#3a3f44' })
+        const lamp = at(sg * 0.6)
+        L.lamps.push({ ...lamp, y: y + 5 - 5.85, bare: true })
+        L.boxes.push({ ...lamp, y: y + 5, w: 0.5, d: 0.5, h: 0.12, ry: q.ry, color: '#3a3f44' })
+        L.boxes.push({ x: (pole.x + lamp.x) / 2, z: (pole.z + lamp.z) / 2, y: y + 5, w: 1.1, d: 0.08, h: 0.08, ry: q.ry, color: '#3a3f44' })
+        const bq = pointOn(info.pts, sv + 4)
+        if (bq && Math.floor(sv / 14) % 2 === 0) L.boxes.push({ x: bq.x + bq.nx * (lat + sg * 1.1), z: bq.z + bq.nz * (lat + sg * 1.1), y: y + 1.2, w: 0.5, d: 1.6, h: 0.45, ry: bq.ry, color: '#7a5a3a' })
+      }
+    }
+    // Rampa en la punta (del lado de afuera del andén)
+    const tip = pointOn(info.pts, a === info.lo ? a - 1.5 : b + 1.5)
+    if (tip) L.boxes.push({ x: tip.x + tip.nx * lat, z: tip.z + tip.nz * lat, y, w: 4, d: 3, h: 0.4, ry: tip.ry, color: '#a9a9a9' })
   }
 }
 
@@ -7916,7 +8038,7 @@ function station(rnd, p, L, id) {
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
     L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
   } else if (p.type === 'tren' && p.twinPart) {
-    longPlatform(B, glow, L, T, p, w, d, y)
+    longPlatform(B, glow, L, T, p, w, d, y, id)
     // Andén del otro sentido (estación de ida y vuelta): andén con alero, bancos, luces y cartel, sin edificio
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
     for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
@@ -7927,7 +8049,7 @@ function station(rnd, p, L, id) {
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
     return
   } else if (p.type === 'tren') {
-    longPlatform(B, glow, L, T, p, w, d, y)
+    longPlatform(B, glow, L, T, p, w, d, y, id)
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
