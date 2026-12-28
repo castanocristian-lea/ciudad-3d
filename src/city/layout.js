@@ -4410,6 +4410,8 @@ function malaShop(rnd, p, L, id) {
   const zk = big ? -d / 2 + d * 0.42 : -d / 2 // pared de la cocina (grande)
   // Piso de baldosas y paredes
   B(cx, 0, ws, d, 0, FL, '#d8c7ad')
+  // Piso por donde se camina adentro (People: sin esto la persona quedaba en el terreno, 15–40 cm bajo las baldosas)
+  ;(L.walkFloors ||= []).push({ ...T.W(cx, 0), w: ws - 0.3, d: d - 0.3, ry: p.ry || 0, y: y + FL })
   for (let lx = xl + 0.6; lx < xr; lx += 0.6) B(lx, 0, 0.02, d - 0.4, FL, 0.005, '#b9a68a')
   wall('x', d / 2 - 0.15, xl, xr, [{ a: cx - doorW / 2, b: cx + doorW / 2, t: 'door' }, ...wins(xl + 0.4, xr - 0.4, [[cx - doorW / 2 - 0.4, cx + doorW / 2 + 0.4]])])
   const backDoorZ = big ? -d / 2 + 2.2 : null

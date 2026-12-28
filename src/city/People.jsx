@@ -134,6 +134,8 @@ export function buildWalkNet(doc, layout) {
   for (const a of layout.crowdAreas || []) areas.push({ ...a, ry: a.ry || 0 })
   // Pisos empedrados (plazas Praga, patios): se camina por arriba
   const floors = (layout.paved || []).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
+  // Pisos de adentro de locales (layout.walkFloors: salón de Malá Argenta…)
+  for (const f of layout.walkFloors || []) floors.push({ ...f, ry: f.ry || 0 })
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
   const block = new Map()
   const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || [])]
