@@ -1007,6 +1007,181 @@ export function nearestTrackNode(doc, kind, x, z, maxD = 80) {
 }
 // Camino por las vías de esa clase entre dos esquinas (Dijkstra; los giros cerrados cuestan, las medias vueltas no se
 // permiten). Devuelve las cuadras en orden o null.
+// Carril de tranvía sobre una calle que va pegado (≤ 12 m, ≥ 60 % del largo) a una vía de tranvía suelta = vía
+// repetida (dos juegos de rieles uno al lado del otro). Se saca el carril y cada línea que pasaba por esa cuadra se
+// rehace por la vía de al lado (tracksPath entre las esquinas de antes y después); si alguna línea no encuentra
+// camino, ese carril se deja. Corre al abrir (upgradeDoc) y después de trazar vías (Editor).
+// Paso 0: vía suelta recta (tranvía/tren) que pasa por encima de esquinas de calles sin tocarlas (mismo eje ≤ 1,5 m,
+// mismo nivel) → se parte en esas esquinas; los tramos que coinciden con una calle quedan como carril de esa calle
+// (no dos juegos de rieles encimados) y las líneas cambian la vía vieja por los tramos nuevos, en orden.
+export function splitRailsOnStreets(doc) {
+  let next = doc
+  for (let pass = 0; pass < 200; pass++) {
+    const E = deriveEdges(next)
+    const used = new Set()
+    for (const e of E.values()) used.add(e.a).add(e.b)
+    let done = false
+    for (const [key, s] of Object.entries(next.streets || {})) {
+      if ((s.rail !== 'tranvia' && s.rail !== 'tren') || s.bridge || s.station || s.depot || next.curves?.[key]) continue
+      const A = next.nodes[s.a]
+      const B = next.nodes[s.b]
+      if (!A || !B || (A.lv || 0) !== (B.lv || 0) || s.lv) continue
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const L2 = dx * dx + dz * dz
+      if (L2 < 400) continue
+      const l = Math.sqrt(L2)
+      const mids = []
+      for (const id of used) {
+        if (id === s.a || id === s.b) continue
+        const Q = next.nodes[id]
+        if (!Q || Q.lot || (Q.lv || 0) !== (A.lv || 0)) continue
+        const t = ((Q.x - A.x) * dx + (Q.z - A.z) * dz) / L2
+        if (t * l < 3 || (1 - t) * l < 3) continue
+        if (Math.abs((Q.x - A.x) * dz - (Q.z - A.z) * dx) / l < 1.5) mids.push({ id, t })
+      }
+      // Solo si alguno de los tramos coincide con una calle (si no, son cruces sueltos: queda como está)
+      if (!mids.length) continue
+      mids.sort((p, q) => p.t - q.t)
+      const chain = [s.a, ...mids.map((m) => m.id), s.b]
+      const pieces = []
+      for (let i = 0; i < chain.length - 1; i++) pieces.push(edgeKey(chain[i], chain[i + 1]))
+      if (!pieces.some((k) => next.streets[k] && !next.streets[k].rail || E.get(k)?.inBlock)) continue
+      next = { ...next, streets: { ...next.streets }, lanes: { ...(next.lanes || {}) } }
+      delete next.streets[key]
+      for (const k of pieces) {
+        const [x1, x2] = k.split('|')
+        if ((next.streets[k] && !next.streets[k].rail) || E.get(k)?.inBlock) {
+          if (!next.lanes[k]) next.lanes[k] = s.rail
+        } else if (!next.streets[k]) next.streets[k] = { ...s, a: x1, b: x2 }
+      }
+      if (next.lines) {
+        const lines = {}
+        for (const [id, ln] of Object.entries(next.lines)) {
+          const i = (ln.keys || []).indexOf(key)
+          if (i < 0) {
+            lines[id] = ln
+            continue
+          }
+          const prev = ln.keys[i - 1]
+          const nxt = ln.keys[i + 1]
+          const fwd = prev ? prev.split('|').includes(s.a) : nxt ? nxt.split('|').includes(s.b) : true
+          lines[id] = { ...ln, keys: [...ln.keys.slice(0, i), ...(fwd ? pieces : [...pieces].reverse()), ...ln.keys.slice(i + 1)] }
+        }
+        next.lines = lines
+      }
+      done = true
+      break
+    }
+    if (!done) break
+  }
+  return next
+}
+
+export function dedupeTramLanes(doc0) {
+  const doc = splitRailsOnStreets(doc0)
+  const N = doc.nodes
+  const lanes = doc.lanes || {}
+  const rails = []
+  for (const s of Object.values(doc.streets || {})) {
+    if (s.rail !== 'tranvia' || s.station || s.depot) continue
+    const a = N[s.a]
+    const b = N[s.b]
+    if (a && b) rails.push([a, b, (nodeY(a) + nodeY(b)) / 2])
+  }
+  if (!rails.length) return doc
+  const dSeg = (p, a, b) => {
+    const dx = b.x - a.x
+    const dz = b.z - a.z
+    const l = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l))
+    return Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z)
+  }
+  const dups = []
+  for (const e of deriveEdges(doc).values()) {
+    if (lanes[e.key] !== 'tranvia' || e.rail) continue
+    const a = N[e.a]
+    const b = N[e.b]
+    if (!a || !b) continue
+    const y = (nodeY(a) + nodeY(b)) / 2
+    let hit = 0
+    for (let k = 1; k <= 9; k++) {
+      const t = k / 10
+      const p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+      if (rails.some(([c, d, ry]) => Math.abs(ry - y) < 3 && dSeg(p, c, d) < 12)) hit++
+    }
+    if (hit >= 6) dups.push(e.key)
+  }
+  if (!dups.length) return doc
+  // 1) Vía suelta que corre pegada a carriles de tranvía (≥ 60 % de SU largo a ≤ 12 m) y que ninguna línea usa → se
+  // borra la vía (el carril ya forma parte de las líneas). Si queda alguna, 2) se saca el carril y se desvía la línea.
+  const laneSegs = []
+  for (const e of deriveEdges(doc).values()) {
+    if (lanes[e.key] !== 'tranvia' || e.rail || !N[e.a] || !N[e.b]) continue
+    laneSegs.push([N[e.a], N[e.b], (nodeY(N[e.a]) + nodeY(N[e.b])) / 2, e.key])
+  }
+  const used = new Set()
+  for (const l of Object.values(doc.lines || {})) for (const k of l.keys || []) used.add(k)
+  const streets = { ...doc.streets }
+  const solved = new Set()
+  for (const [k, st] of Object.entries(doc.streets)) {
+    if (st.rail !== 'tranvia' || st.station || st.depot || used.has(k) || doc.curves?.[k]) continue
+    const a = N[st.a]
+    const b = N[st.b]
+    if (!a || !b) continue
+    const y = (nodeY(a) + nodeY(b)) / 2
+    let hit = 0
+    const near = new Set()
+    for (let i = 1; i <= 9; i++) {
+      const t = i / 10
+      const p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
+      const m = laneSegs.find(([c, d, ly]) => Math.abs(ly - y) < 3 && dSeg(p, c, d) < 12)
+      if (m) {
+        hit++
+        near.add(m[3])
+      }
+    }
+    if (hit >= 6) {
+      delete streets[k]
+      for (const q of near) solved.add(q)
+    }
+  }
+  let cur = Object.keys(streets).length !== Object.keys(doc.streets).length ? { ...doc, streets } : doc
+  for (const key of dups) {
+    if (solved.has(key)) continue
+    const nl = { ...(cur.lanes || {}) }
+    delete nl[key]
+    let next = { ...cur, lanes: nl }
+    const lines = { ...(next.lines || {}) }
+    let ok = true
+    for (const [id, l] of Object.entries(lines)) {
+      if ((l.kind || 'tranvia') !== 'tranvia') continue
+      const i = (l.keys || []).indexOf(key)
+      if (i < 0) continue
+      const ks = l.keys
+      const [ka, kb] = key.split('|')
+      const shared = (k1, k2) => {
+        const A = k1.split('|')
+        return k2.split('|').find((n) => A.includes(n))
+      }
+      if (i === 0 || i === ks.length - 1) {
+        lines[id] = { ...l, keys: ks.filter((k) => k !== key) }
+        continue
+      }
+      const from = shared(ks[i - 1], key) || ka
+      const to = shared(key, ks[i + 1]) || kb
+      const path = tracksPath(next, 'tranvia', from, to)
+      if (!path || !path.length || path.length > 12) {
+        ok = false
+        break
+      }
+      lines[id] = { ...l, keys: [...ks.slice(0, i), ...path, ...ks.slice(i + 1)] }
+    }
+    if (ok) cur = { ...next, lines }
+  }
+  return cur
+}
+
 export function tracksPath(doc, kind, a, b) {
   if (!a || !b || a === b) return a === b ? [] : null
   const N = doc.nodes
@@ -2557,7 +2732,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -2969,7 +3144,26 @@ export function mergeNodes(doc, from, to) {
   delete nodes[from]
   const lanes = re(doc.lanes) || {}
   for (const [k, v] of Object.entries(railLane)) if (!lanes[k]) lanes[k] = v
-  return { ...doc, nodes, blocks, streets, lanes, pave: re(doc.pave), curves: re(doc.curves), streetNames: re(doc.streetNames) }
+  // Las líneas siguen por las cuadras renombradas (si no, quedaba un hueco donde se fundió la esquina)
+  let lines = doc.lines
+  if (lines) {
+    lines = {}
+    for (const [id, l] of Object.entries(doc.lines)) {
+      if (!(l.keys || []).some((k) => k.split('|').includes(from))) {
+        lines[id] = l
+        continue
+      }
+      const keys = []
+      for (const k of l.keys) {
+        const [a, b] = sw(k)
+        if (a === b) continue
+        const k2 = edgeKey(a, b)
+        if (keys[keys.length - 1] !== k2) keys.push(k2)
+      }
+      lines[id] = { ...l, keys }
+    }
+  }
+  return { ...doc, nodes, blocks, streets, lanes, lines, pave: re(doc.pave), curves: re(doc.curves), streetNames: re(doc.streetNames) }
 }
 
 // Parte una calle suelta recta en el punto (x, z) y devuelve el nodo nuevo
@@ -2989,6 +3183,24 @@ function splitStreetAt(doc, h) {
     for (const m of ['lanes', 'pave', 'streetNames']) if (doc[m]?.[h.key]) next[m][k2] = doc[m][h.key]
   }
   for (const m of ['lanes', 'pave', 'streetNames']) delete next[m][h.key]
+  // Líneas que pasaban por esa cuadra: las dos mitades, en el orden en que la recorrían
+  if (doc.lines) {
+    const k1 = edgeKey(h.a, id)
+    const k2 = edgeKey(id, h.b)
+    const lines = {}
+    for (const [lid, l] of Object.entries(doc.lines)) {
+      const i = (l.keys || []).indexOf(h.key)
+      if (i < 0) {
+        lines[lid] = l
+        continue
+      }
+      const prev = l.keys[i - 1]
+      const nxt = l.keys[i + 1]
+      const fwd = prev ? prev.split('|').includes(h.a) : nxt ? nxt.split('|').includes(h.b) : true
+      lines[lid] = { ...l, keys: [...l.keys.slice(0, i), ...(fwd ? [k1, k2] : [k2, k1]), ...l.keys.slice(i + 1)] }
+    }
+    next.lines = lines
+  }
   return { doc: next, id }
 }
 

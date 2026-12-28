@@ -21,7 +21,7 @@ import { setStreetProp,
   joinLooseEnds,
   smartTraffic,
   pathOnStreets,
-  assignTramLines,
+  assignTramLines, dedupeTramLanes,
   tramThroughRings,
   nearestStreetNode,
   nameStations,
@@ -1022,7 +1022,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   const tramLine = (d) => {
     const before = new Set(Object.keys(d.lines || {}))
     // Vías de tren nuevas cerca de una estación central: la estación se vuelve a enganchar (adapta todas las que llegan)
-    const out = assignTramLines(connectStations(tramThroughRings(d)), tramLineRef.current)
+    const out = assignTramLines(dedupeTramLanes(connectStations(tramThroughRings(d))), tramLineRef.current)
     if (!tramLineRef.current) {
       const fresh = Object.keys(out.lines || {}).filter((k) => !before.has(k))
       if (fresh.length) tramLineRef.current = fresh[fresh.length - 1]
