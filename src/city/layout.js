@@ -1258,6 +1258,7 @@ export function buildLayout(doc) {
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
+    else if (p.type === 'hotel') hotel(rnd, p, L, id)
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
@@ -7536,6 +7537,146 @@ const HEALTH_LOOK = {
   sanatorio: { band: '#2e7d32', cross: '#d32f2f', text: 'SANATORIO' },
   hospital: { band: '#c62828', cross: '#d32f2f', text: 'HOSPITAL' },
 }
+// Hoteles (28/12): variante tamaño_estilo (hostal/mediano/grande/torre × clasico/artdeco/moderno/boutique) o resort.
+// Cuerpo en L.towers (ventanas del shader, se prenden de noche), lobby vidriado con puerta giratoria, marquesina con
+// alfombra y luces, banderas, cartel con el nombre y estrellas; arriba según estilo: mansarda (clásico), escalonado
+// con aguja y neón (art déco), corona de luz y pileta en la terraza (moderno), terraza con pérgola (boutique).
+const HOTEL_LOOK = {
+  clasico: { body: '#e6dac4', trim: '#c9b994', canopy: '#7a1f2b', sign: '#7a1f2b', fg: '#f3d27a', roof: '#3e4a59' },
+  artdeco: { body: '#d9c9a5', trim: '#a88f5c', canopy: '#1d2a3a', sign: '#1d2a3a', fg: '#f5c400' },
+  moderno: { body: '#86a9bf', trim: '#d9dde0', canopy: '#2b2f33', sign: '#111418', fg: '#ffffff' },
+  boutique: { body: '#9a5a3d', trim: '#2b2b2b', canopy: '#1f1f1f', sign: '#1f1f1f', fg: '#e8d9b0' },
+}
+function hotel(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const v = p.variant || 'mediano_clasico'
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const name = (p.name || 'Hotel').toUpperCase()
+  if (v === 'resort') {
+    // Edificio bajo en U alrededor de la pileta, jardín con palmeras, reposeras y sombrillas
+    const lk = HOTEL_LOOK.clasico
+    const bd = 14
+    B(0, d / 2 - bd / 2 - 2, w - 4, bd, y, h, '#f1ece2', L.towers)
+    for (const sd of [-1, 1]) B(sd * (w / 2 - 9), -4, 14, d - 30, y, h - 6, '#f1ece2', L.towers)
+    B(0, d / 2 - bd / 2 - 2, w - 3, bd + 1, y + h, 0.6, '#d8cdb8')
+    for (const sd of [-1, 1]) B(sd * (w / 2 - 9), -4, 15, d - 29, y + h - 6, 0.6, '#d8cdb8')
+    L.roofs.push({ ...T.W(0, d / 2 - bd / 2 - 2), y: y + h + 0.6, w: w - 2, d: bd + 2, h: 3, ry: p.ry, color: '#b5553c' })
+    // Pileta con borde, solárium y bar
+    B(0, -8, w * 0.42, d * 0.32, y, 0.15, '#d9d2c4')
+    B(0, -8, w * 0.38, d * 0.27, y + 0.15, 0.03, '#3fb6d8')
+    for (let k = 0; k < 8; k++) {
+      const lx = -w * 0.18 + (k * w * 0.36) / 7
+      B(lx, -8 + d * 0.17 + 1.6, 0.7, 1.9, y + 0.15, 0.35, '#ffffff')
+      if (k % 2 === 0) {
+        B(lx, -8 + d * 0.17 + 3.4, 0.08, 0.08, y, 2.4, '#8d6e63')
+        B(lx, -8 + d * 0.17 + 3.4, 2.6, 2.6, y + 2.4, 0.15, k % 4 ? '#f4f1ea' : '#e0703c')
+      }
+    }
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2
+      L.trees.push({ ...T.W(Math.cos(a) * w * 0.3, -8 + Math.sin(a) * d * 0.24), y, s: 0.9 + rnd() * 0.3, kind: 'palmera' })
+    }
+    B(-w * 0.3, -d / 2 + 6, 6, 3, y, 1.1, '#8d6e63')
+    B(-w * 0.3, -d / 2 + 6, 7, 4, y + 2.6, 0.3, '#c9a86a')
+    // Entrada con marquesina y cartel
+    B(0, d / 2 + 1.5, 12, 5, y + 4.2, 0.35, lk.canopy)
+    for (const sd of [-1, 1]) B(sd * 5.5, d / 2 + 3.7, 0.25, 0.25, y, 4.2, '#c9a86a')
+    for (const lx of [-3, 3]) glow(lx, d / 2 + 1.5, 4)
+    L.signs.push({ ...T.W(0, d / 2 + 4.05), y: y + 4.75, ry: p.ry, w: 11, h: 0.75, text: name + ' RESORT', bg: lk.sign, fg: lk.fg })
+    L.signs.push({ ...T.W(0, d / 2 - 0.9), y: y + h - 2, ry: p.ry, w: Math.min(w * 0.5, name.length * 1.4 + 2), h: 2, text: name, bg: lk.sign, fg: lk.fg })
+    return
+  }
+  const [size, style] = v.split('_')
+  const lk = HOTEL_LOOK[style] || HOTEL_LOOK.clasico
+  const lobby = size === 'hostal' ? 3.6 : 5.2
+  const bodyD = d - 4
+  const bz = -2
+  const fz = bz + bodyD / 2
+  // Cuerpo con ventanas (L.towers) sobre el lobby; art déco escalonado arriba
+  const steps = style === 'artdeco' && size !== 'hostal' ? 2 : 0
+  const mainH = steps ? h * 0.72 : h
+  B(0, bz, w, bodyD, y, lobby, '#3b4148')
+  B(0, bz, w, bodyD, y + lobby, mainH - lobby, lk.body, L.towers)
+  if (steps) {
+    B(0, bz - 1, w * 0.74, bodyD * 0.74, y + mainH, h * 0.16, lk.body, L.towers)
+    B(0, bz - 1, w * 0.5, bodyD * 0.5, y + mainH + h * 0.16, h * 0.12, lk.body, L.towers)
+    for (const [k, f] of [[0, 1], [1, 0.74], [2, 0.5]]) B(0, bz - (k ? 1 : 0), w * f + 0.3, bodyD * f + 0.3, y + (k === 0 ? mainH : k === 1 ? mainH + h * 0.16 : h) - 0.4, 0.5, lk.trim)
+    // Aguja y franjas verticales
+    B(0, bz - 1, 0.8, 0.8, y + h, h * 0.12, lk.trim)
+    for (const lx of [-w * 0.25, 0, w * 0.25]) B(lx, fz + 0.12, 0.6, 0.3, y + lobby, mainH - lobby, lk.trim)
+  }
+  // Lobby: vidriado, puerta giratoria, banda arriba
+  B(0, fz + 0.06, w - 2, 0.12, y + 0.2, lobby - 0.8, '#7fa6bd')
+  for (let lx = -w / 2 + 1; lx <= w / 2 - 1; lx += 3) B(lx, fz + 0.12, 0.2, 0.2, y, lobby - 0.5, '#2b2f33')
+  B(0, fz + 0.6, 2.6, 1.2, y, 2.8, '#9fb7c6')
+  B(0, fz + 0.6, 2.8, 1.4, y + 2.8, 0.2, '#c9a86a')
+  B(0, fz + 0.15, w + 0.2, 0.4, y + lobby - 0.5, 0.5, lk.trim)
+  // Cornisas por piso (clásico) / aletas (moderno) / marcos negros (boutique)
+  if (style === 'clasico') {
+    for (let yy = y + lobby + 3.2 * 3; yy < y + h - 2; yy += 3.2 * 3) B(0, bz, w + 0.3, bodyD + 0.3, yy, 0.25, lk.trim)
+    B(0, bz, w + 0.8, bodyD + 0.8, y + h - 0.6, 0.6, lk.trim)
+    L.roofs.push({ ...T.W(0, bz), y: y + h, w: w + 0.4, d: bodyD + 0.4, h: Math.min(6, 2 + h * 0.08), ry: p.ry, color: lk.roof })
+  } else if (style === 'moderno') {
+    for (let lx = -w / 2; lx <= w / 2 + 0.01; lx += 2.6) B(lx, fz + 0.35, 0.18, 0.7, y + lobby, h - lobby, lk.trim)
+    // Corona de luz arriba
+    B(0, bz, w + 0.2, bodyD + 0.2, y + h, 1.2, '#e8f1f6')
+    glow(0, bz, h + 2)
+    if (size !== 'hostal') {
+      // Pileta en la terraza
+      B(0, bz, w * 0.6, bodyD * 0.4, y + h + 1.2, 0.3, '#d9d2c4')
+      B(0, bz, w * 0.55, bodyD * 0.35, y + h + 1.5, 0.03, '#3fb6d8')
+      for (const sd of [-1, 1]) B(sd * (w / 2 - 0.1), bz, 0.1, bodyD, y + h + 1.2, 1.1, '#9fb7c6')
+    }
+  } else if (style === 'boutique') {
+    for (let yy = y + lobby + 3; yy < y + h - 1; yy += 3) B(0, fz + 0.1, w + 0.1, 0.12, yy, 0.18, '#d8cfc2')
+    B(0, bz, w + 0.3, bodyD + 0.3, y + h, 1.1, '#2b2b2b')
+    // Terraza con pérgola y plantas
+    for (const [lx, lz] of [[-w / 2 + 2, bz - bodyD / 2 + 2], [w / 2 - 2, bz - bodyD / 2 + 2], [-w / 2 + 2, fz - 2], [w / 2 - 2, fz - 2]]) B(lx, lz, 0.2, 0.2, y + h, 3, '#2b2b2b')
+    for (let lx = -w / 2 + 2; lx <= w / 2 - 2; lx += 1.2) B(lx, bz, 0.12, bodyD - 2, y + h + 3, 0.12, '#6d4c41')
+    for (let k = 0; k < 4; k++) L.trees.push({ ...T.W(-w / 3 + (k * w * 0.66) / 3, fz - 3), y: y + h, s: 0.35, kind: 'olivo' })
+    // Toldos negros sobre la planta baja
+    for (let lx = -w / 2 + 2.5; lx < w / 2 - 1; lx += 4) if (Math.abs(lx) > 2) B(lx, fz + 0.9, 3, 1.6, y + 2.9, 0.12, '#1f1f1f')
+  } else if (style === 'artdeco' && !steps) {
+    B(0, bz, w + 0.4, bodyD + 0.4, y + h - 0.5, 0.5, lk.trim)
+  }
+  // Marquesina con alfombra, postes dorados y luces (no en el hostal: alero chico)
+  if (size === 'hostal') {
+    B(0, fz + 0.9, 3.2, 1.8, y + 3, 0.15, lk.canopy)
+    glow(0, fz + 1, 3)
+  } else {
+    const cw = Math.min(12, w * 0.5)
+    B(0, fz + 2.6, cw, 5.2, y + lobby - 1, 0.4, lk.canopy)
+    B(0, fz + 2.6, cw + 0.2, 5.4, y + lobby - 0.6, 0.12, lk.trim)
+    for (const sd of [-1, 1]) B(sd * (cw / 2 - 0.4), fz + 5, 0.22, 0.22, y, lobby - 1, '#c9a86a')
+    B(0, fz + 2.8, 2, 5.4, y + 0.01, 0.03, '#8b1e2b')
+    for (const lx of [-cw / 4, cw / 4]) glow(lx, fz + 2.6, lobby - 1.2)
+    L.signs.push({ ...T.W(0, fz + 5.25), y: y + lobby - 0.8, ry: p.ry, w: cw - 0.6, h: 0.7, text: name, bg: lk.canopy, fg: lk.fg })
+    // Banderas
+    for (const [k, c] of [[-1, 'ar'], [1, 'cz']]) {
+      const lx = k * (cw / 2 + 2.2)
+      B(lx, fz + 4.6, 0.12, 0.12, y, 8.4, '#c9c9c9')
+      L.flags.push({ ...T.W(lx + 0.06, fz + 4.6), y: y + 8, ry: p.ry, w: 1.8, h: 1.2, country: c })
+    }
+    // Lugar para dejar pasajeros: un taxi
+    L.cars.push({ ...T.W(w / 2 - 3, fz + 8.5), y: y + 0.2, ry: p.ry + Math.PI / 2, color: '#f2c400', kind: 'sedan' })
+  }
+  // Cartel con el nombre arriba (y estrellas)
+  const stars = { hostal: '★★', mediano: '★★★', grande: '★★★★', torre: '★★★★★' }[size] || '★★★'
+  const top = steps ? y + mainH - 1.6 : y + h - 1.6
+  L.signs.push({ ...T.W(0, fz + 0.3), y: top, ry: p.ry, w: Math.min(w * 0.8, name.length * 1.5 + 2), h: Math.min(2.2, 1 + h * 0.03), text: name, bg: lk.sign, fg: lk.fg })
+  L.signs.push({ ...T.W(0, fz + 0.3), y: y + lobby + 0.8, ry: p.ry, w: Math.min(6, w * 0.4), h: 0.8, text: stars + ' HOTEL', bg: lk.sign, fg: lk.fg })
+  if (style === 'artdeco') {
+    // Cartel vertical de neón en la esquina
+    B(w / 2 + 0.6, fz - 1, 0.3, 1.6, y + lobby + 2, Math.min(14, h * 0.4), lk.sign)
+    for (let k = 0; k < 5; k++) glow(w / 2 + 0.8, fz - 1, lobby + 3 + k * Math.min(14, h * 0.4) / 5)
+  }
+  // Luces de la vereda
+  for (const lx of [-w / 2 + 1.5, w / 2 - 1.5]) glow(lx, fz + 1.2, 3.5)
+}
+
 function health(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)

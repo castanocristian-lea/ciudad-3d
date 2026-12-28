@@ -45,6 +45,7 @@ export const PLACES = {
   tranvia: { label: 'Tranvía', icon: '🚋', w: 40, d: 30, h: 8 },
   comisaria: { label: 'Comisaría', icon: '🚓', w: 22, d: 20, h: 9 },
   salud: { label: 'Salud', icon: '🏥', w: 18, d: 14, h: 5 },
+  hotel: { label: 'Hotel', icon: '🏨', w: 22, d: 24, h: 24 },
   servicio: { label: 'Estación de servicio', icon: '⛽', w: 40, d: 32, h: 6 },
   bomberos: { label: 'Bomberos', icon: '🚒', w: 22, d: 24, h: 9 },
   obelisco: { label: 'Obelisco', icon: '🗼', w: 10, d: 10, h: 30, spot: true },
@@ -170,6 +171,25 @@ export const VARIANTS = {
     { id: 'mixta_chica', label: '⛽⚡ Nafta y eléctrica (chica)', w: 28, d: 24, h: 6 },
     { id: 'mixta_mediana', label: '⛽⚡ Nafta y eléctrica (mediana)', w: 44, d: 34, h: 6 },
     { id: 'mixta_grande', label: '⛽⚡ Nafta y eléctrica (grande)', w: 68, d: 48, h: 6.5 },
+  ],
+  hotel: [
+    { id: 'hostal_clasico', label: '🏛 Clásico hostal (4 pisos)', w: 14, d: 18, h: 12 },
+    { id: 'hostal_artdeco', label: '🌃 Art déco hostal (4 pisos)', w: 14, d: 18, h: 12 },
+    { id: 'hostal_moderno', label: '🏙 Moderno hostal (4 pisos)', w: 14, d: 18, h: 12 },
+    { id: 'hostal_boutique', label: '🧱 Boutique hostal (4 pisos)', w: 14, d: 18, h: 12 },
+    { id: 'mediano_clasico', label: '🏛 Clásico mediano (8 pisos)', w: 22, d: 24, h: 24 },
+    { id: 'mediano_artdeco', label: '🌃 Art déco mediano (8 pisos)', w: 22, d: 24, h: 24 },
+    { id: 'mediano_moderno', label: '🏙 Moderno mediano (8 pisos)', w: 22, d: 24, h: 24 },
+    { id: 'mediano_boutique', label: '🧱 Boutique mediano (8 pisos)', w: 22, d: 24, h: 24 },
+    { id: 'grande_clasico', label: '🏛 Clásico grande (14 pisos)', w: 34, d: 30, h: 42 },
+    { id: 'grande_artdeco', label: '🌃 Art déco grande (14 pisos)', w: 34, d: 30, h: 42 },
+    { id: 'grande_moderno', label: '🏙 Moderno grande (14 pisos)', w: 34, d: 30, h: 42 },
+    { id: 'grande_boutique', label: '🧱 Boutique grande (14 pisos)', w: 34, d: 30, h: 42 },
+    { id: 'torre_clasico', label: '🏛 Clásico torre (30 pisos)', w: 30, d: 30, h: 90 },
+    { id: 'torre_artdeco', label: '🌃 Art déco torre (30 pisos)', w: 30, d: 30, h: 90 },
+    { id: 'torre_moderno', label: '🏙 Moderno torre (30 pisos)', w: 30, d: 30, h: 90 },
+    { id: 'torre_boutique', label: '🧱 Boutique torre (30 pisos)', w: 30, d: 30, h: 90 },
+    { id: 'resort', label: '🌴 Resort (pileta y jardín)', w: 80, d: 60, h: 18 },
   ],
   salud: [
     { id: 'salita', label: '🩺 Salita (centro de salud barrial)', w: 18, d: 14, h: 5 },
@@ -503,7 +523,7 @@ export const VARIANTS = {
   ],
 }
 
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -627,6 +647,7 @@ export const TOOLS = [
   { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
   placeTool('estacionamiento', 'Arrastrá un rectángulo (clic = 120 m): cocheras, pasillos, faroles y autos; hacé llegar calles hasta el borde o adentro y se unen solas'),
   placeTool('servicio', 'Elegí el tipo (nafta, eléctrica o las dos) y el tamaño, y hacé clic en una manzana: mira a la calle'),
+  placeTool('hotel', 'Elegí tamaño y estilo y hacé clic en una manzana: hotel mirando a la calle, con marquesina, cartel y ventanas'),
   placeTool('salud', 'Elegí qué (salita, consultorios, laboratorio, ambulancias, clínica, maternidad, sanatorio, hospital…) y hacé clic en una manzana: mira a la calle'),
   placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
   placeTool('obelisco', 'Elegí la época y hacé clic donde quieras: en una plaza, una manzana o un parque'),
@@ -680,7 +701,7 @@ export const GROUPS = [
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', 'servicio', 'estacionamiento', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
-  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
+  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'hotel', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'mastil', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },
