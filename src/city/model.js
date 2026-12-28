@@ -1302,7 +1302,7 @@ export function dedupeTramLanes(doc0) {
   const lanes = doc.lanes || {}
   const rails = []
   for (const s of Object.values(doc.streets || {})) {
-    if (s.rail !== 'tranvia' || s.station || s.depot) continue
+    if (s.rail !== 'tranvia' || s.station || s.depot || s.joined) continue
     const a = N[s.a]
     const b = N[s.b]
     if (a && b) rails.push([a, b, (nodeY(a) + nodeY(b)) / 2])
@@ -1343,7 +1343,7 @@ export function dedupeTramLanes(doc0) {
   const streets = { ...doc.streets }
   const solved = new Set()
   for (const [k, st] of Object.entries(doc.streets)) {
-    if (st.rail !== 'tranvia' || st.station || st.depot || used.has(k) || doc.curves?.[k]) continue
+    if (st.rail !== 'tranvia' || st.station || st.depot || st.joined || used.has(k) || doc.curves?.[k]) continue
     const a = N[st.a]
     const b = N[st.b]
     if (!a || !b) continue
@@ -2176,6 +2176,68 @@ export function smartTraffic(doc) {
 // muros en el medio. Se parte el otro ahí (curva: de Casteljau) con una esquina al nivel (lv) y la punta se funde en
 // ella; los tramos que tocan esa esquina pierden el hump (bajan de su otra punta a la esquina). Vías y calles por igual
 // (mismo tipo de vía si son vías). Corre en upgradeDoc y al trazar.
+// Puntas de vía que quedan sueltas cerca de otra vía (28/12, captura 23:01 "no tengo manera de unir esas vías": un
+// puente de tranvía terminaba con paragolpes a 15 m del tranvía del bulevar): punta suelta (grado 1 en la red de ese
+// tipo, a nivel o al mismo nivel) con un nodo de vía del mismo tipo ADELANTE (≤ 40 m, ≥ 45° de la dirección en que
+// sigue) → vía suelta nueva entre los dos (los empalmes curvos los arma layout). No a nodos de cochera/estación.
+export function joinTrackEnds(doc) {
+  let out = doc
+  for (const kind of ['tranvia', 'tren']) {
+    for (let pass = 0; pass < 40; pass++) {
+      const E = [...deriveEdges(out).values()].filter((e) => !e.station && !e.depot && (e.rail === kind || e.lane === kind || (Array.isArray(e.lane) && e.lane.includes(kind))))
+      const deg = {}
+      for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+      const N = out.nodes
+      const lvY = (n) => (N[n]?.lv || 0) + (N[n]?.y || 0)
+      let did = false
+      for (const e of E) {
+        for (const dn of [e.a, e.b]) {
+          if (deg[dn] !== 1 || String(dn).startsWith('dep') || !N[dn]) continue
+          const P = N[dn]
+          const o = N[e.a === dn ? e.b : e.a]
+          const C = out.curves?.[e.key]
+          const from = C || o
+          const ul = Math.hypot(P.x - from.x, P.z - from.z) || 1
+          const ux = (P.x - from.x) / ul
+          const uz = (P.z - from.z) / ul
+          let best = null
+          for (const f of E) {
+            if (f === e) continue
+            for (const m of [f.a, f.b]) {
+              if (m === dn || String(m).startsWith('dep') || !N[m]) continue
+              const Q = N[m]
+              const dd = Math.hypot(Q.x - P.x, Q.z - P.z)
+              if (dd > 40 || dd < 0.5 || Math.abs(lvY(m) - lvY(dn)) > 3) continue
+              if (((Q.x - P.x) * ux + (Q.z - P.z) * uz) / dd < 0.7) continue
+              if (out.streets[edgeKey(dn, m)]) continue
+              if (!best || dd < best.d) best = { m, d: dd, br: f.bridge }
+            }
+          }
+          if (!best) continue
+          // Vía suelta o puente: se estira la misma hasta ahí (la punta se funde en ese nodo)
+          if (out.streets[e.key]?.rail === kind && !out.curves?.[e.key]) {
+            out = mergeNodes(out, dn, best.m)
+            did = true
+            break
+          }
+          const k = edgeKey(dn, best.m)
+          const [x1, x2] = k.split('|')
+          // Si alguna de las dos es puente (o el tramo cruza agua), la unión sigue como puente del mismo estilo
+          const mid = { x: (P.x + N[best.m].x) / 2, z: (P.z + N[best.m].z) / 2 }
+          const wet = out.terrain && heightAt(out.terrain, mid.x, mid.z) < WATER_Y
+          const br = e.bridge || best.br || (wet ? 'plano' : false)
+          out = { ...out, streets: { ...out.streets, [k]: { a: x1, b: x2, bridge: br, rail: kind, joined: true } } }
+          did = true
+          break
+        }
+        if (did) break
+      }
+      if (!did) break
+    }
+  }
+  return out
+}
+
 export function joinLowTracks(doc) {
   let out = doc
   for (let pass = 0; pass < 40; pass++) {
@@ -3424,7 +3486,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
