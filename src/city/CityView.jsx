@@ -102,6 +102,69 @@ function LampPools({ warm, cool }) {
   )
 }
 
+// Humo de chimeneas (L.smoke {x,y,z,s,dark}): bocanadas que suben, se agrandan, se corren con el viento y se
+// desvanecen. Un solo InstancedBufferGeometry (8 bocanadas por chimenea) con billboard en el shader y uTime.
+const SMOKE_N = 16
+function Smoke({ items }) {
+  const geo = useMemo(() => {
+    if (!items.length) return null
+    const g = new THREE.InstancedBufferGeometry()
+    const q = new THREE.PlaneGeometry(1, 1)
+    g.index = q.index
+    g.setAttribute('position', q.attributes.position)
+    g.setAttribute('uv', q.attributes.uv)
+    const n = items.length * SMOKE_N
+    const pos = new Float32Array(n * 3)
+    const inf = new Float32Array(n * 4)
+    items.forEach((it, i) => {
+      for (let k = 0; k < SMOKE_N; k++) {
+        const j = i * SMOKE_N + k
+        pos.set([it.x, it.y, it.z], j * 3)
+        const h = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453
+        inf.set([(k + (h - Math.floor(h)) * 0.6) / SMOKE_N, it.s || 1, it.dark ? 1 : 0, i * 0.37], j * 4)
+      }
+    })
+    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3))
+    g.setAttribute('iInf', new THREE.InstancedBufferAttribute(inf, 4))
+    g.instanceCount = n
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6)
+    return g
+  }, [items])
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { uTime: cityUniforms.uTime, uNight: cityUniforms.uNight },
+        vertexShader: `
+          attribute vec3 iPos; attribute vec4 iInf; uniform float uTime;
+          varying vec2 vUv; varying float vLife; varying float vDark;
+          void main() {
+            float life = fract(uTime * 0.05 + iInf.x + iInf.w);
+            vLife = life; vDark = iInf.z; vUv = uv;
+            float sz = iInf.y * (2.2 + life * 11.0);
+            vec3 c = iPos + vec3(life * life * 14.0 + sin(life * 6.0 + iInf.w) * 1.2, life * 30.0, life * 5.0 + cos(life * 5.0 + iInf.w));
+            vec4 mv = modelViewMatrix * vec4(c, 1.0);
+            mv.xy += position.xy * sz;
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          uniform float uNight; varying vec2 vUv; varying float vLife; varying float vDark;
+          void main() {
+            vec2 d = vUv - 0.5;
+            float r = length(d) * 2.0;
+            float n = sin(d.x * 13.0 + vLife * 9.0) * sin(d.y * 11.0 - vLife * 7.0) * 0.12;
+            float a = smoothstep(1.0, 0.25, r + n) * smoothstep(0.0, 0.08, vLife) * (1.0 - vLife) * (1.0 - vLife) * mix(0.5, 0.55, vDark);
+            vec3 col = mix(vec3(0.93, 0.94, 0.95), vec3(0.42, 0.41, 0.40), vDark) * mix(1.0, 0.25, uNight);
+            gl_FragColor = vec4(col, a);
+          }`,
+      }),
+    [],
+  )
+  if (!geo) return null
+  return <mesh geometry={geo} material={mat} frustumCulled={false} renderOrder={5} />
+}
+
 function Uplights({ items }) {
   const planes = useRef()
   const fixes = useRef()
@@ -1285,6 +1348,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
+      <Smoke items={layout.smoke || []} />
       <LampPools warm={warmPools} cool={modern} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <JoinPolys polys={layout.joinPolys || []} />

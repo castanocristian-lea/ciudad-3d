@@ -4133,6 +4133,23 @@ function addCars(L, doc, prints = []) {
     const mid = pts[Math.floor(pts.length / 2)]
     const dens = L.densAt ? L.densAt(mid.x, mid.z) : 0.3
     const busy = Math.max(0.12, (HW[r.kind] || AVE[r.kind] ? 0.45 : 0.8) - dens * 0.55)
+    // Camino de camiones de una industria: un camión circulando (va y viene del muelle)
+    if (r.indDock) {
+      if (rnd() < 0.6 && total > 12) {
+        const d0 = total * 0.5
+        const i = Math.max(1, acc.findIndex((a) => a >= d0))
+        const a = pts[i - 1]
+        const b = pts[i]
+        const l = len(a, b) || 1
+        const t = (d0 - acc[i - 1]) / l
+        const tx = (b.x - a.x) / l
+        const tz = (b.z - a.z) / l
+        const off = rh * 0.45
+        L.cars.push({ x: a.x + (b.x - a.x) * t - tz * off, y: a.y + (b.y - a.y) * t + 0.05, z: a.z + (b.z - a.z) * t + tx * off, ry: Math.atan2(tx, tz), kind: 'camion', color: pick(rnd, ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e']), ri, d: d0, side: 1, off, parked: false })
+      }
+      continue
+    }
+    const inInd = (L.indZones || []).some((Z) => Math.hypot(mid.x - Z.x, mid.z - Z.z) < Z.r)
     for (let d = ra; d < total - rb; d += range(rnd, 9, 20)) {
       if (rnd() < busy) continue
       const i = Math.max(1, acc.findIndex((a) => a >= d))
@@ -4162,7 +4179,9 @@ function addCars(L, doc, prints = []) {
       const k = rnd()
       // Inclinado como la calle (puentes, rampas): la nariz sube o baja según hacia dónde mira
       const slope = ((b.y - a.y) / l) * (side < 0 ? -1 : 1)
-      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), ...carKind(k, parked), ri, d, side, off, parked })
+      // Zona industrial: 4 de cada 10 son camiones
+      const ck = inInd && !parked && rnd() < 0.4 ? { kind: 'camion', color: pick(rnd, ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e']) } : carKind(k, parked)
+      L.cars.push({ x, y, z, ry, rx: -Math.atan(slope), color: pick(rnd, CAR_COLORS), ...ck, ri, d, side, off, parked })
     }
   }
 }
@@ -10499,7 +10518,18 @@ function industryFront(rnd, F, L, mark) {
       const it = arr[i]
       const q = local(it.x, it.z)
       const rr = Math.min(6, Math.max(it.w || 0, it.d || 0, (it.r || 0) * 2) / 2)
-      const inZone = zones.some((Z) => q.s > Z.s0 - rr && q.s < Z.s1 + rr && q.d > Z.d0 - rr - 1 && q.d < Z.d1 + rr)
+      let inZone = zones.some((Z) => q.s > Z.s0 - rr && q.s < Z.s1 + rr && q.d > Z.d0 - rr - 1 && q.d < Z.d1 + rr)
+      // Piezas largas (caños entre tanques, cintas): se mira todo su largo, no solo el centro
+      const Lg = Math.max(it.w || 0, it.d || 0)
+      if (!inZone && Lg > 12) {
+        const c0 = Math.cos(it.ry || 0)
+        const s0 = Math.sin(it.ry || 0)
+        const ax = it.w >= it.d ? [c0, -s0] : [s0, c0]
+        for (let t = -Lg / 2; t <= Lg / 2 && !inZone; t += 2) {
+          const qq = local(it.x + ax[0] * t, it.z + ax[1] * t)
+          inZone = zones.some((Z) => qq.s > Z.s0 - 1 && qq.s < Z.s1 + 1 && qq.d > Z.d0 - 1 && qq.d < Z.d1 + 1)
+        }
+      }
       const oldFence = k === 'boxes' && it.h >= 1.5 && it.h <= 3 && Math.min(it.w, it.d) < 0.6 && Math.abs(q.d) < 1.5
       if (!inZone && !oldFence) keep.push(it)
     }
@@ -10594,10 +10624,60 @@ function industryFront(rnd, F, L, mark) {
     const qc = Q(tg, D / 2)
     ;(L.driveAreas ||= []).push({ x: qc.x, z: qc.z, ry: ryIn, w: W + 6, d: D, y: y + 0.07, noAuto: true })
     driveway(tg, Math.min(12, W))
-    const b = { ...Q(tg, 0), y, ry: ryIn }
+    // Camiones de verdad (L.cars camion: se ven como el camión que se maneja) esperando a los costados del playón
     const nT = D > 24 ? 2 : 1
-    for (let k = 0; k < nT; k++) truck(rnd, L, b, (k ? 1 : -1) * Math.min(3.2, W / 4), D - 9)
+    for (let k = 0; k < nT; k++) {
+      const q = Q(tg + (k ? 1 : -1) * Math.min(5, W / 2 - 2.5), D - 7)
+      L.cars.push({ ...q, y: y + 0.1, ry: ryIn + Math.PI, kind: 'camion', color: pick(rnd, ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e']), parked: true, lotCar: true })
+    }
     L.lamps.push({ ...Q(tg - W / 2 - 1.5, 1), y, modern: true, ry: ryIn })
+    // Camino de los camiones que llegan (solo camiones, Traffic indDock): de la calle (se parte ahí, gasLinks) al
+    // muelle del fondo del playón; ahí cargan 15–30 s y vuelven
+    const G0 = Q(tg, 0)
+    const rnT = roadNear(L, G0.x, G0.z, true, 120)
+    if (rnT && !rnT.hidden) {
+      const n = (L.__ind = (L.__ind || 0) + 1)
+      const P0 = rnT.closest
+      const O = { x: G0.x - nx * Math.max(0.5, rnT.dist - rnT.half + 0.3), z: G0.z - nz * Math.max(0.5, rnT.dist - rnT.half + 0.3) }
+      const Yd = Q(tg, Math.max(8, D - 4))
+      const py = rnT.yAt(P0.x, P0.z)
+      const gk = 'ind:' + n + ':g'
+      L.roads.push({ key: 'ind:' + n + ':dock', pts: [{ x: P0.x, y: py, z: P0.z }, { ...O, y: y + 0.1 }, { ...G0, y: y + 0.1 }, { ...Yd, y: y + 0.1 }], half: 3.5, hidden: true, a: gk, b: 'ind:' + n + ':end', indDock: true })
+      ;(L.gasLinks ||= []).push({ at: [[P0, rnT.key, gk]] })
+    }
+    ;(L.indZones ||= []).push({ x: mid.x, z: mid.z, r: Math.max(Ls, deep) * 0.8 + 60 })
+  }
+}
+
+// Humo y detalles de industrias (28/12 "que hagan humo y cosas más reales"): chimeneas de ladrillo del generador →
+// L.smoke (humo gris oscuro); galpones grandes (h ≥ 6, ≥ 300 m²) llevan extractores en el techo y algunos una chimenea
+// metálica con vapor blanco. CityView Smoke los anima (bocanadas que suben, se agrandan y se desvanecen).
+function industrySmoke(rnd, L, mark) {
+  for (let i = mark.cyls || 0; i < L.cyls.length; i++) {
+    const c = L.cyls[i]
+    if (c.color === '#7b3f2e' && c.r <= 1.6 && c.h > 8) (L.smoke ||= []).push({ x: c.x, y: c.y + c.h, z: c.z, s: 1.4 + c.r, dark: true })
+  }
+  const sheds = []
+  for (const k of ['boxes', 'shops', 'towers']) for (let i = mark[k] || 0; i < L[k].length; i++) {
+    const b = L[k][i]
+    if (b.h >= 6 && b.w * b.d >= 300 && !b.keep) sheds.push(b)
+  }
+  for (const b of sheds.slice(0, 12)) {
+    const top = b.y + b.h
+    // Extractores (hongo de chapa)
+    for (const [fx, fz] of [[-0.3, -0.25], [0.3, 0.25], [0, 0]]) {
+      if (rnd() < 0.35) continue
+      const q = shift(b, fx * b.w, fz * b.d)
+      L.cyls.push({ x: q.x, y: top, z: q.z, r: 0.45, h: 0.9, color: '#9ea7ad' })
+      L.cyls.push({ x: q.x, y: top + 0.9, z: q.z, r: 0.75, h: 0.3, color: '#b0b8bd' })
+    }
+    if (rnd() < 0.55) {
+      const q = shift(b, b.w * 0.36, -b.d * 0.3)
+      const hh = range(rnd, 5, 9)
+      L.cyls.push({ x: q.x, y: top, z: q.z, r: 0.5, h: hh, color: '#8d969c' })
+      L.cyls.push({ x: q.x, y: top + hh - 0.4, z: q.z, r: 0.62, h: 0.4, color: '#5f6368' })
+      ;(L.smoke ||= []).push({ x: q.x, y: top + hh, z: q.z, s: 1.1, dark: false })
+    }
   }
 }
 
@@ -11705,12 +11785,14 @@ const GENERATORS = {
     const v = block.variant || 'mezcla'
     const kind = v === 'mezcla' ? pick(rnd, Object.keys(INDUSTRY)) : v
     INDUSTRY[kind](rnd, F, L)
+    industrySmoke(rnd, L, mark)
     industryFront(rnd, F, L, mark)
   },
 
   parqueIndustrial(rnd, F, L) {
     const mark = industryMark(L)
     GENERATORS.__parqueIndustrial(rnd, F, L)
+    industrySmoke(rnd, L, mark)
     industryFront(rnd, F, L, mark)
   },
 

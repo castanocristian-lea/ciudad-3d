@@ -465,6 +465,9 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         // Frente a los surtidores: para a cargar 8–16 s (una vez por pasada)
         if (x.r.gasPass && s.gasAt !== s.ri && (s.dir > 0 ? s.d : x.total - s.d) > x.total * 0.45) (s.gasAt = s.ri), (s.pause = 8 + (s.seed % 9))
         if (!x.r.gasPass && s.gasAt !== undefined && !x.r.gas) s.gasAt = undefined
+        // Muelle de una industria: el camión llega al fondo, carga 15–30 s y vuelve
+        if (x.r.indDock && s.dir > 0 && s.dockAt !== s.ri && x.total - s.d < 5) (s.dockAt = s.ri), (s.pause = 15 + (s.seed % 16))
+        if (!x.r.indDock && s.dockAt !== undefined) s.dockAt = undefined
         if (!VMAX[x.r.kind] && !s.em && !onRing && !ringNode.has(node)) {
           if (s.pause > 0) {
             s.pause -= k
@@ -516,6 +519,11 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
           const opts1b = opts1.filter(accessOk)
           if (opts1b.length) opts1.splice(0, opts1.length, ...opts1b)
+          // Caminos de camiones de industrias: solo camiones (1 de cada 3 que pasan)
+          {
+            const tk = opts1.filter((i) => !R[i].r.indDock || (s.c.kind === 'camion' && (s.seed >>> 5) % 3 === 0))
+            if (tk.length) opts1.splice(0, opts1.length, ...tk)
+          }
           const opts2 = opts1.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
           const pool = opts2.length ? opts2 : opts1.length ? opts1 : opts
           const ni = pool.length ? pool[s.seed % pool.length] : s.ri
@@ -593,6 +601,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       pm.instanceMatrix.needsUpdate = true
     }
     live.cars = out
+    if (import.meta.env.DEV) (live.st = st), (live.net = net)
     // Sirena: se oye la del vehículo en emergencia más cercano (a quien maneja o a la cámara)
     const L0 = live.player || camera.position
     let near = Infinity
