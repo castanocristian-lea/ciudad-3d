@@ -108,6 +108,9 @@ export function lineTimetable(doc, id) {
   // La vuelta: media frecuencia corrida, y nunca antes de que pueda llegar el primero
   const back = departures(Math.round(H[1][2] / 2))
   return {
+    path: P,
+    acc,
+    stopS: stops.map((st) => st.s),
     kind,
     type,
     num: l.num,
@@ -128,4 +131,49 @@ export function fleetNeeded(tt) {
   const peak = Math.min(...tt.headways.map((h) => h[2]))
   const cycle = tt.dirs[0].runMin + tt.dirs[1].runMin + 2 * tt.layover
   return Math.max(1, Math.ceil(cycle / peak))
+}
+
+// Minutos entre salidas a esa hora del día (fuera de servicio: el de la última franja)
+export function headwayAt(type, min) {
+  const H = HEADWAYS[type] || HEADWAYS.local
+  const h = ((min / 60) % 24 + 24) % 24
+  for (const [h0, h1, hw] of H) if (h >= h0 && h < h1) return hw
+  return H[H.length - 1][2]
+}
+
+// Segundos de viaje por la línea de s0 a s1 (con las paradas del medio)
+function legTime(tt, a, b) {
+  const S = SPEC[tt.type] || SPEC.local
+  const lo = Math.min(a, b)
+  const hi = Math.max(a, b)
+  let t = segTime(hi - lo, S)
+  for (const s of tt.stopS) if (s > lo + 5 && s < hi - 5) t += S.dwell
+  return t
+}
+
+// ETA (segundos) de un vehículo en sv (sobre el recorrido) que va en sentido dir (+1 hacia el final) hasta la
+// estación en sst; si ya la pasó, va hasta la cabecera, espera y vuelve. Devuelve también el destino que muestra.
+export function etaOf(tt, sv, dir, sst) {
+  const S = SPEC[tt.type] || SPEC.local
+  const lay = S.layover * 60
+  const end = dir > 0 ? tt.total : 0
+  if ((dir > 0 && sst >= sv - 3) || (dir < 0 && sst <= sv + 3)) return { t: legTime(tt, sv, sst), dir }
+  return { t: legTime(tt, sv, end) + lay + legTime(tt, end, sst), dir: -dir }
+}
+
+// Posición de un punto sobre el recorrido (s y distancia)
+export function onPath(tt, x, z) {
+  const P = tt.path
+  let best = null
+  for (let i = 1; i < P.length; i++) {
+    const A = P[i - 1]
+    const B = P[i]
+    const ex = B.x - A.x
+    const ez = B.z - A.z
+    const l2 = ex * ex + ez * ez || 1
+    const u = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / l2))
+    const d = Math.hypot(x - A.x - ex * u, z - A.z - ez * u)
+    if (!best || d < best.d) best = { d, s: tt.acc[i - 1] + Math.sqrt(l2) * u }
+  }
+  return best
 }

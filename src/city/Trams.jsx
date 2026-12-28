@@ -8,6 +8,8 @@ import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
+import { headwayAt } from './timetable'
+import { clockMin, clockSec } from './clock'
 import { makeTramSound, stationChime, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
@@ -54,13 +56,33 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
   const byKey = {}
   T.forEach((t, i) => (byKey[t.key] = i))
   const lines = []
-  for (const l of Object.values(docLines || {}).filter((l) => (l.kind || 'tranvia') === kind).sort((a, b) => a.num - b.num)) {
+  for (const [lid, l] of Object.entries(docLines || {}).filter(([, l]) => (l.kind || 'tranvia') === kind).sort((a, b) => a[1].num - b[1].num)) {
     const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
     if (!set.size) continue
     for (const i of set) (T[i].lines ||= []).push(lines.length)
-    lines.push({ num: l.num, set, type: l.type || 'local', color: l.color, name: l.name })
+    lines.push({ id: lid, num: l.num, set, type: l.type || 'local', color: l.color, name: l.name })
   }
   return { T, links, lines }
+}
+
+// Horario en la cabecera (28/12): el vehículo que llega a la punta de su línea sale recién cuando pasó el intervalo
+// desde el anterior de esa línea en esa cabecera. Intervalo = el del horario a esa hora (timetable.headwayAt), pero
+// nunca más que vuelta completa / vehículos de la línea (si no se amontonaban esperando): así salen parejos.
+const paceT = {}
+export function paceAtTerminal(tr, all, net, type, avgV) {
+  const ln = net.lines?.[tr.line]
+  if (!ln) return
+  const h = headOf(tr, net)
+  if (!h) return
+  const key = type + ':' + tr.line + ':' + Math.round(h.x / 60) + ',' + Math.round(h.z / 60)
+  let len = 0
+  for (const i of ln.set) len += net.T[i]?.total || 0
+  const n = all.filter((o) => o.line === tr.line).length || 1
+  const hw = Math.min(headwayAt(type, clockMin()) * 60, (2 * len) / avgV / n)
+  const now = clockSec()
+  const go = Math.max(now + tr.pause, (paceT[key] ?? -1e9) + hw)
+  tr.pause = Math.min(go - now, hw + 60)
+  paceT[key] = now + tr.pause
 }
 
 // Hasta dónde llega el tranvía en esa punta: si hay curva, hasta donde empieza; si no, hasta el final
@@ -498,6 +520,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           tr.v = 0
           tr.pause = 8 + rnd() * 6
           turnAround(tr, net)
+          paceAtTerminal(tr, trams, net, 'tranvia', 7)
         }
       }
       pushTrail(tr, headOf(tr, net))

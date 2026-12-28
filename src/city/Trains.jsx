@@ -5,7 +5,7 @@ import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './rai
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR } from './cabin.js'
-import { advance, announce, buildTramNet, headOf, limit, reverseOnTrack, trailAlong } from './Trams'
+import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
@@ -296,6 +296,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           tr.pause = 35 + rnd() * 15
           reverseOnTrack(tr, net, LEN)
           tr.lastStop = -1
+          paceAtTerminal(tr, trains, net, net.lines[tr.line]?.type || 'local', 16)
         }
       }
       pushTrail(tr, headOf(tr, net))

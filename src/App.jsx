@@ -1,3 +1,5 @@
+import { Boards } from './city/Boards'
+import { setClockPreset } from './city/clock'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 // Al recargar, la cámara vuelve al último lugar donde estabas en esa ciudad (localStorage)
@@ -139,6 +141,7 @@ export default function App() {
   const [{ cities, currentId }, setState] = useState(loadInitial)
   const [time, setTime] = useState('dia')
   if (import.meta.env.DEV) window.__setTime = setTime
+  useEffect(() => setClockPreset(time), [time])
   const night = time === 'noche'
   const [tool, setTool] = useState('mirar')
   const [extend, setExtend] = useState(null)
@@ -463,6 +466,7 @@ export default function App() {
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             {layout && <Trains trainNet={layout.trainNet} lines={doc.lines} stations={trainStations} />}
+            {layout?.boards && <Boards boards={layout.boards} doc={doc} />}
             {layout && <XingSignals data={layout.railX} trainLive={trainLive} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />

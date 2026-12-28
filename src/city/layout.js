@@ -8138,7 +8138,8 @@ function station(rnd, p, L, id) {
     L.signs.push({ ...T.W(0, zc + fd * 0.18 + 1.25), y: y + 3.4, ry: p.ry, w: 5, h: 0.9, text: 'BOLETERÍA', bg: '#1f3a5f', fg: '#ffffff' })
     const nAnd = Math.max(1, Math.floor((w - 8) / 7) + 1)
     B(0, z0 + 2, Math.min(14, w * 0.3), 0.3, y + 5.2, 2.6, '#111')
-    L.signs.push({ ...T.W(0, z0 + 2.2), y: y + 5.4, ry: p.ry, w: Math.min(13, w * 0.28), h: 2.2, text: 'SALIDAS · ANDENES 1–' + nAnd, bg: '#111111', fg: '#ffb300' })
+    // Tablero de salidas EN VIVO (city/Boards.jsx): próximos trenes, hora, destino y andén
+    ;(L.boards ||= []).push({ ...T.W(0, z0 + 2.2), y: y + 6.5, ry: p.ry, w: Math.min(13, w * 0.28), h: 2.5, kind: 'central', id, nAnd })
     for (const lx of [-w * 0.28, w * 0.28]) for (const lz of [zc - 2, zc + 2]) B(lx, lz, 4, 0.6, y + 0.15, 0.5, '#7a5a3a')
     for (const lx of [-w / 3, 0, w / 3]) glow(lx, zc, 6, h - 0.7)
     // Número de cada andén, colgado en la cabecera (mirando al hall)
@@ -8147,6 +8148,8 @@ function station(rnd, p, L, id) {
       na++
       B(lx, z0 - 1.5, 0.08, 0.08, y + 4.6, 3.4, '#2b2f33')
       L.signs.push({ ...T.W(lx, z0 - 1.5), y: y + 4.0, ry: p.ry, w: 2.6, h: 1.1, text: 'ANDÉN ' + na, bg: '#1f3a5f', fg: '#ffffff' })
+      // Indicador del andén: el próximo tren que sale de acá
+      L.boards.push({ ...T.W(lx, z0 - 1.5), y: y + 2.95, ry: p.ry, w: 2.6, h: 0.95, kind: 'anden', id, num: na, nAnd })
     }
     // Bóveda sobre los andenes
     for (let k = 0; k < 6; k++) B(0, bz, w * (1 - k * 0.15), back, y + 8 + k * 1.3, 1.3, k % 2 ? '#6b7b8c' : '#8fa1b3')
@@ -8186,6 +8189,7 @@ function station(rnd, p, L, id) {
     B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
     for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
     L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: y + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 2', bg: '#1f3a5f', fg: '#ffffff' })
+    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
     L.signs.push({ ...T.W(0, -d / 2 + 5.15), y: y + 2.4, ry: p.ry, w: 1.8, h: 0.6, text: (p.name || 'ESTACIÓN').toUpperCase().slice(0, 22), bg: '#1f3a5f', fg: '#ffffff' })
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
     return
@@ -8193,6 +8197,7 @@ function station(rnd, p, L, id) {
     longPlatform(B, glow, L, T, p, w, d, y, id)
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
+    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
     for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
     B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
@@ -8269,6 +8274,8 @@ function station(rnd, p, L, id) {
     B(0, 0, sw + 0.6, d * 0.8, y + 2.7, 0.14, tram ? '#c62828' : '#f9a825')
     B(-sw / 4, 0.5, sw * 0.4, 0.4, y + 0.3, 0.45, '#6d4c41')
     B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
+    // Cartelito con los próximos tranvías (en vivo), de los dos lados del poste
+    if (tram) for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.45, ry: p.ry + f, w: 1.5, h: 0.9, kind: 'tram', id })
     for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
     for (const s of [-1, 1]) glow((s * W) / 2 - s * 1.2, 0, 3.6)
     // Sendas peatonales en las dos puntas del andén, de vereda a vereda, apoyadas en la calle (sigue la pendiente)
@@ -8376,6 +8383,9 @@ function station(rnd, p, L, id) {
     glow(w / 2 - 0.5, d / 2 - 0.3, 3.2)
     L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
     if (p.type === 'tranvia') {
+      // Cartelito con los próximos tranvías (en vivo), en un poste junto al refugio, mirando a la vía
+      B(-w / 2 + 0.8, d / 2 - 0.35, 0.1, 0.1, y + 0.3, 2.2, '#455a64')
+      ;(L.boards ||= []).push({ ...T.W(-w / 2 + 0.8, d / 2 - 0.3), y: y + 2.2, ry: p.ry, w: 1.5, h: 0.9, kind: 'tram', id })
       // Andén (sin techo) hasta cubrir el tranvía entero, con borde amarillo del lado de la vía
       const W = Math.max(w, TRAM_STOP_LEN)
       const ex = (W - w) / 2
