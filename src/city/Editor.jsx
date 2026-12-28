@@ -53,7 +53,7 @@ import { setStreetProp,
   raiseBlock,
   rayTerrain,
   sampleEdge,
-  nearestTrackNode,
+  nearestTrackNode, trackPointNode,
   setCurve,
   setUse,
   setLane,
@@ -1645,7 +1645,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const D = lineDraft.get()
       const p = groundPoint(e)
       if (!D.editing || !p) return
-      const n = nearestTrackNode(doc, D.kind, p.x, p.z, 120)
+      const r = trackPointNode(docRef.current, D.kind, p.x, p.z)
+      const n = r?.id
+      if (r && r.doc !== docRef.current) {
+        checkpoint()
+        commit(r.doc)
+      }
       if (n && D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n] })
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)

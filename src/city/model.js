@@ -1132,6 +1132,40 @@ function lineEnds(doc, keys) {
 // ---- Líneas armadas por el usuario (Transporte › Líneas) ----
 const trackOn = (kind, e) => LINE_KINDS[kind].on(e)
 // Esquina de la red de esa clase (tranvía/tren/colectivo) más cercana a (x, z)
+// Punto de una línea (Transporte › Líneas, 28/12 "la estación Parque Industrial no me deja agarrarla"): clic cerca de
+// una estación de esa clase (≤ 80 m) = la estación; esquina de vía a ≤ 25 m de ese punto → esa; si no, la vía recta
+// más cercana (≤ 60 m) se parte ahí (splitStreetAt: las líneas que la usaban siguen enteras). Devuelve { doc, id } o null.
+export function trackPointNode(doc, kind, x, z) {
+  const st = Object.values(doc.places || {}).filter((p) => p.type === (kind === 'tren' ? 'tren' : kind) && Math.hypot(p.x - x, p.z - z) < 80)
+  if (st.length) {
+    const s0 = st.reduce((b, p) => (Math.hypot(p.x - x, p.z - z) < Math.hypot(b.x - x, b.z - z) ? p : b))
+    x = s0.x
+    z = s0.z
+  }
+  const near = nearestTrackNode(doc, kind, x, z, 25)
+  if (near) return { doc, id: near }
+  let best = null
+  for (const e of deriveEdges(doc).values()) {
+    if (!trackOn(kind, e) || doc.curves?.[e.key] || !doc.streets?.[e.key]) continue
+    const A = doc.nodes[e.a]
+    const B = doc.nodes[e.b]
+    if (!A || !B) continue
+    const dx = B.x - A.x
+    const dz = B.z - A.z
+    const l2 = dx * dx + dz * dz || 1
+    const t = Math.max(0.05, Math.min(0.95, ((x - A.x) * dx + (z - A.z) * dz) / l2))
+    const px = A.x + dx * t
+    const pz = A.z + dz * t
+    const dd = Math.hypot(px - x, pz - z)
+    if (dd < 60 && (!best || dd < best.dd)) best = { dd, e, px, pz }
+  }
+  if (best) {
+    const r = splitStreetAt(doc, { key: best.e.key, a: best.e.a, b: best.e.b, x: best.px, z: best.pz, straight: true })
+    if (r) return r
+  }
+  const far = nearestTrackNode(doc, kind, x, z, 120)
+  return far ? { doc, id: far } : null
+}
 export function nearestTrackNode(doc, kind, x, z, maxD = 80) {
   let best = null
   let bd = maxD
