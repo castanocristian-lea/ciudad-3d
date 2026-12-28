@@ -153,8 +153,20 @@ export function Trains({ trainNet, lines, stations = [] }) {
         const tot = ts.reduce((t, i) => t + net.T[i].total, 0)
         const n = Math.max(1, Math.min(4, Math.round(tot / 1800)))
         for (let k = 0; k < n; k++) {
-          const ti = ts[Math.floor((k / n) * ts.length)]
-          spawn(ti, net.T[ti].total / 2, k % 2 ? -1 : 1, li)
+          // Un lugar libre: si en esa vía ya hay un tren (otra línea que la comparte), la siguiente vía de la línea
+          // o corrido; si no, no lo pone (antes dos trenes nacían encimados y viajaban juntos)
+          let placed = false
+          for (let m = 0; m < ts.length && !placed; m++) {
+            const ti = ts[(Math.floor((k / n) * ts.length) + m) % ts.length]
+            const T = net.T[ti]
+            for (const d of [T.total / 2, T.total * 0.15, T.total * 0.85]) {
+              if (T.total < LEN + 20) break
+              if (trains.some((o) => o.ti === ti && Math.abs(o.d - d) < LEN + 60)) continue
+              spawn(ti, d, k % 2 ? -1 : 1, li)
+              placed = true
+              break
+            }
+          }
         }
       })
     else {
@@ -263,12 +275,15 @@ export function Trains({ trainNet, lines, stations = [] }) {
       const h = headOf(tr, net)
       const fx = Math.sin(h.ry)
       const fz = Math.cos(h.ry)
+      const myI = trains.indexOf(tr)
       for (const o2 of trains) {
         if (o2 === tr || !o2.secs) continue
         for (const sc of o2.secs) {
           const dx = sc.x - h.x
           const dz = sc.z - h.z
           const ahead = dx * fx + dz * fz
+          // Encimados (la cabeza dentro del otro tren): espera el de número más alto hasta que se separen
+          if (ahead > -SEC / 2 && ahead <= 0 && Math.abs(dx * fz - dz * fx) < 2.5 && Math.abs(sc.y - h.y) < 3 && trains.indexOf(o2) < myI) target = 0
           if (ahead > 0 && ahead < 150 && Math.abs(dx * fz - dz * fx) < 2.5 && Math.abs(sc.y - h.y) < 3) target = Math.min(target, Math.max(0, (ahead - SEC / 2 - 25) * 0.25))
         }
       }
