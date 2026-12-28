@@ -523,6 +523,14 @@ export const VARIANTS = {
   ],
 }
 
+// Separación lógica entre los de una fila (arrastrar): luminarias como en una calle real (28/12: "quedan una pegada a
+// la otra"). model.spaceLampRows aplica lo mismo a las filas ya puestas.
+export const ROW_SPACING = { luminaria: { moderna: 28, doble: 30, clasica: 16, imperial: 24, imperial3: 20 }, semaforo: 12, mastil: 8 }
+export const rowSpacing = (type, variant) => {
+  const v = ROW_SPACING[type]
+  if (v == null) return 0
+  return typeof v === 'number' ? v : v[variant || DEFAULT_VARIANTS[type]] || Math.max(...Object.values(v))
+}
 export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios

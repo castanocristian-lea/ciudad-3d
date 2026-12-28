@@ -70,7 +70,7 @@ import { setStreetProp,
   removeRoundabout,
   ROUNDABOUT,
 } from './model'
-import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, bridgeSetup, lotSize, placeSize } from './constants'
+import { ERA_PLACES, ERA_USES, FLOOR_CHOICES, LEVEL_Y, LOT_SIZES, PLACES, SIDEWALK_W, TOOL_BY_ID, WALL_TOWER, WALL_W, PATH_W, COSTA_W, bridgeSetup, lotSize, placeSize, rowSpacing } from './constants'
 
 const plane = new THREE.Plane()
 const hit = new THREE.Vector3()
@@ -1322,7 +1322,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
     const dd = d.pose0.d ?? size.d
     const ext = w * Math.abs(Math.cos(r0) * ux - Math.sin(r0) * uz) + dd * Math.abs(Math.sin(r0) * ux + Math.cos(r0) * uz)
     // Árboles: la copa es más ancha que el tronco
-    let step = Math.max(ext + Math.max(0.4, ext * 0.12), toolDef.place === 'arbol' ? 6 : 0)
+    let step = Math.max(ext + Math.max(0.4, ext * 0.12), toolDef.place === 'arbol' ? 6 : 0, rowSpacing(toolDef.place, variant))
     if (snapStep) step = Math.max(snapStep, Math.ceil(step / snapStep - 1e-6) * snapStep)
     if (L < Math.max(2, step * 0.6)) return [d.pose0]
     const n = Math.min(60, Math.floor(L / step + 0.5) + 1)

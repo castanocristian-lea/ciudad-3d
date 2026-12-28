@@ -5,7 +5,7 @@
 // - terrain: alturas del terreno (agua y montañas)
 // Las calles no se guardan aparte: son los lados de las manzanas.
 import { AUTOPISTAS, CITY_NAMES } from './streetNames'
-import { CELL, DEFAULT_ROAD, PLACES, SEG, SIDEWALK_W, WATER_Y, WORLD } from './constants'
+import { CELL, DEFAULT_ROAD, PLACES, SEG, SIDEWALK_W, WATER_Y, WORLD, rowSpacing } from './constants'
 
 export function emptyDoc() {
   return {
@@ -2212,7 +2212,68 @@ export function passUnderCrossings(doc) {
     }
     if (!done) break
   }
-  return d
+  return trimEndsOverTrench(d)
+}
+
+// Calle sin salida que termina ENCIMA de un bajo nivel que pasa sin tocarla (28/12, captura 16:50: la calle corta
+// quedaba con una losa redonda colgando sobre la trinchera): la punta se corre hacia atrás por su propia calle hasta
+// el borde de la trinchera (medio ancho del bajo nivel + 1,5 m). Lógica general: vale para cualquier ciudad.
+function trimEndsOverTrench(doc) {
+  const E = [...deriveEdges(doc).values()]
+  const deg = {}
+  for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+  const hwOf = (e) => e.hw || KIND_HW[doc.streets?.[e.key]?.kind || e.kind] || (doc.road || 10) / 2
+  const low = E.filter((e) => {
+    const st = doc.streets?.[e.key]
+    if (!st || st.bridge) return false
+    return (st.lv || 0) < 0 || (doc.nodes[e.a]?.lv || 0) < 0 || (doc.nodes[e.b]?.lv || 0) < 0
+  })
+  if (!low.length) return doc
+  let nodes = null
+  for (const e of E) {
+    const st = doc.streets?.[e.key]
+    if (!st || st.rail || st.bridge || st.lv || e.inBlock || doc.curves?.[e.key]) continue
+    for (const [n, o] of [[e.a, e.b], [e.b, e.a]]) {
+      const P = doc.nodes[n]
+      const O = doc.nodes[o]
+      if (deg[n] !== 1 || !P || !O || P.lv || P.lot) continue
+      const len = Math.hypot(P.x - O.x, P.z - O.z)
+      if (len < 8) continue
+      const ux = (P.x - O.x) / len
+      const uz = (P.z - O.z) / len
+      // Bajo nivel más cercano que pasa por la punta sin tocarla
+      let best = null
+      for (const l of low) {
+        if (l.a === n || l.b === n) continue
+        const A = doc.nodes[l.a]
+        const B = doc.nodes[l.b]
+        const dx = B.x - A.x
+        const dz = B.z - A.z
+        const L2 = dx * dx + dz * dz || 1
+        const t = Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.z - A.z) * dz) / L2))
+        if (t <= 0.02 || t >= 0.98) continue
+        const dd = Math.hypot(A.x + dx * t - P.x, A.z + dz * t - P.z)
+        const need = hwOf(l) + 1.5
+        if (dd < need && (!best || dd < best.dd)) best = { dd, A, B, need }
+      }
+      if (!best) continue
+      // Retroceder por la calle hasta salir de la franja del bajo nivel
+      const { A, B, need } = best
+      const dx = B.x - A.x
+      const dz = B.z - A.z
+      const L2 = dx * dx + dz * dz || 1
+      const distAt = (x, z) => {
+        const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / L2))
+        return Math.hypot(A.x + dx * t - x, A.z + dz * t - z)
+      }
+      let back = 0
+      while (back < len - 5 && distAt(P.x - ux * back, P.z - uz * back) < need + hwOf(e) + 0.5) back += 0.5
+      if (back <= 0 || back >= len - 5) continue
+      nodes ||= { ...doc.nodes }
+      nodes[n] = { ...P, x: P.x - ux * back, z: P.z - uz * back }
+    }
+  }
+  return nodes ? { ...doc, nodes } : doc
 }
 
 export function joinLooseEnds(doc) {
@@ -3073,7 +3134,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -4496,6 +4557,80 @@ export function setName(doc, kind, id, name) {
   if (!item) return doc
   // Nombre puesto a mano: deja de ser automático (si no, nameStations lo pisaba al recargar). Vacío = vuelve a automático
   return { ...doc, [coll]: { ...doc[coll], [id]: { ...item, name: name || undefined, autoName: name ? false : item.autoName } } }
+}
+
+// Filas de luminarias pegadas (28/12): luminarias del mismo tipo y variante a < 3 m una de otra (fila arrastrada con
+// el paso viejo) forman un grupo; en cada grupo se ordenan a lo largo de la fila y quedan la primera y las que están a
+// ≥ rowSpacing de la última que quedó (el resto se saca). Las sueltas no se tocan. Idempotente.
+function spaceLampRows(doc) {
+  const L = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'luminaria' && p.x != null)
+  if (L.length < 2) return doc
+  const par = L.map((_, i) => i)
+  const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])))
+  const grid = new Map()
+  L.forEach(([, p], i) => {
+    const k = Math.floor(p.x / 4) + ',' + Math.floor(p.z / 4)
+    if (!grid.has(k)) grid.set(k, [])
+    grid.get(k).push(i)
+  })
+  L.forEach(([, p], i) => {
+    const gx = Math.floor(p.x / 4)
+    const gz = Math.floor(p.z / 4)
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++)
+      for (const j of grid.get(gx + a + ',' + (gz + b)) || []) {
+        if (j <= i) continue
+        const q = L[j][1]
+        if ((q.variant || '') === (p.variant || '') && Math.hypot(q.x - p.x, q.z - p.z) < 3) par[find(i)] = find(j)
+      }
+  })
+  const groups = new Map()
+  L.forEach((_, i) => {
+    const r = find(i)
+    if (!groups.has(r)) groups.set(r, [])
+    groups.get(r).push(i)
+  })
+  let places = null
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    const pts = g.map((i) => L[i][1])
+    // Eje de la fila = de punta a punta (los dos más lejanos)
+    let A = pts[0]
+    let B = pts[0]
+    for (const p of pts) if (Math.hypot(p.x - A.x, p.z - A.z) > Math.hypot(B.x - A.x, B.z - A.z)) B = p
+    A = B
+    for (const p of pts) if (Math.hypot(p.x - B.x, p.z - B.z) > Math.hypot(A.x - B.x, A.z - B.z)) A = p
+    const ux = B.x - A.x
+    const uz = B.z - A.z
+    const ord = [...g].sort((i, j) => (L[i][1].x - A.x) * ux + (L[i][1].z - A.z) * uz - ((L[j][1].x - A.x) * ux + (L[j][1].z - A.z) * uz))
+    const step = Math.max(6, rowSpacing('luminaria', L[g[0]][1].variant))
+    // Repartidas parejo de punta a punta: n = largo / paso + 1, en cada lugar queda la más cercana
+    const len = Math.hypot(ux, uz)
+    const n = Math.max(2, Math.round(len / step) + 1)
+    if (n >= ord.length) continue
+    const sOf = (i) => ((L[i][1].x - A.x) * ux + (L[i][1].z - A.z) * uz) / (len || 1)
+    const keep = new Set()
+    for (let k = 0; k < n; k++) {
+      const t = (len * k) / (n - 1)
+      let bi = null
+      for (const i of ord) if (!keep.has(i) && (bi == null || Math.abs(sOf(i) - t) < Math.abs(sOf(bi) - t))) bi = i
+      keep.add(bi)
+    }
+    for (const i of ord) {
+      if (keep.has(i)) continue
+      places ||= { ...doc.places }
+      delete places[L[i][0]]
+    }
+  }
+  return places ? { ...doc, places } : doc
+}
+
+// Arreglo único (28/12, pedido del usuario): las luminarias LED moderna (y las viejas sin variante, que se dibujaban
+// igual) pasan a LED doble. Candelabros imperiales y faroles clásicos quedan como están.
+function ledDoble28(doc) {
+  if (doc.fix?.ledDoble28) return doc
+  const places = { ...(doc.places || {}) }
+  for (const [id, p] of Object.entries(places)) if (p.type === 'luminaria' && (!p.variant || p.variant === 'moderna')) places[id] = { ...p, variant: 'doble' }
+  return { ...doc, places, fix: { ...(doc.fix || {}), ledDoble28: true } }
 }
 
 // Arreglo único (27/12): nombres de las estaciones de tren que pidió el usuario
