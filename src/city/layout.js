@@ -1516,6 +1516,34 @@ export function buildLayout(doc) {
   }
   railsOverPaved(L)
   addDirectionSigns(L, doc)
+  // Faroles de calle/sendero debajo o al costado de un techo de pasarela/sendero: se sacan (la luz va colgada adentro)
+  if (L.coverSegs?.length) {
+    const G = 32
+    const grid = new Map()
+    for (const c of L.coverSegs)
+      for (const P of [c.a, c.b, { x: (c.a.x + c.b.x) / 2, z: (c.a.z + c.b.z) / 2 }]) {
+        const k = Math.floor(P.x / G) + ',' + Math.floor(P.z / G)
+        if (!grid.has(k)) grid.set(k, new Set())
+        grid.get(k).add(c)
+      }
+    const under = (x, z, y) => {
+      const cx = Math.floor(x / G)
+      const cz = Math.floor(z / G)
+      for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++)
+          for (const c of grid.get(cx + i + ',' + (cz + j)) || []) {
+            const ex = c.b.x - c.a.x
+            const ez = c.b.z - c.a.z
+            const l2 = ex * ex + ez * ez || 1
+            const t = ((x - c.a.x) * ex + (z - c.a.z) * ez) / l2
+            if (t < -0.02 || t > 1.02) continue
+            const py = c.a.y + (c.b.y - c.a.y) * t
+            if (Math.hypot(x - c.a.x - ex * t, z - c.a.z - ez * t) < c.half + 2.4 && Math.abs(y - py) < 3) return true
+          }
+      return false
+    }
+    L.lamps = L.lamps.filter((l) => l.bare || l.plaza || !under(l.x, l.z, l.y))
+  }
   L.trainNet = buildTrainNet(L)
   L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
@@ -1813,7 +1841,9 @@ function coveredWalk(L, pts, half, era) {
   if (!out.length) return
   // Postes de este techo (si después caen en el hueco de una trinchera se sacan)
   const i0 = L.boxes.length
-  const H = S.H
+  // 28/12 "da la sensación de ser muy petizo": 1,2 m más alto que antes (4,2–4,8 m)
+  const H = S.H + 1.2
+  for (const sp of out) (L.coverSegs ||= []).push({ a: sp.a, b: sp.b, half })
   // Cubierta: capas que se angostan (a dos aguas / bóveda) por tramo
   for (const sp of out) {
     S.roof.forEach((c, i) => {
@@ -1844,10 +1874,19 @@ function coveredWalk(L, pts, half, era) {
     }
     L.boxes.push({ x: q.x, y: q.y + H - 0.25, z: q.z, w: 2 * half + 0.8, d: S.pw, h: 0.22, ry: q.sp.ry, color: S.beam, keep: true })
   }
-  // Luces colgadas bajo el techo (se prenden de noche con los faroles), una cada ~8 m por el medio
-  for (let s = 4; s <= total - 2; s += 8) {
+  // Luminarias colgadas bajo el techo (caja + foco que se prende de noche), una cada ~6 m por el medio; en los
+  // anchos (≥ 5 m) dos filas
+  const rows = half >= 2.5 ? [-half * 0.45, half * 0.45] : [0]
+  for (let s = 3; s <= total - 2; s += 6) {
     const q = at(s)
-    if (q) L.lamps.push({ x: q.x, y: q.y + H - 0.55, z: q.z, bare: true })
+    if (!q) continue
+    for (const o of rows) {
+      const x = q.x + q.sp.rx * o
+      const z = q.z + q.sp.rz * o
+      L.boxes.push({ x, y: q.y + H - 0.62, z, w: 0.05, d: 0.05, h: 0.4, ry: q.sp.ry, color: '#2a2c2e', keep: true })
+      L.boxes.push({ x, y: q.y + H - 0.74, z, w: 0.5, d: 1.1, h: 0.12, ry: q.sp.ry, color: '#3a3d40', keep: true })
+      L.lamps.push({ x, y: q.y + H - 0.82, z, bare: true })
+    }
   }
   const rib = S.ribs || S.slats
   if (rib)
