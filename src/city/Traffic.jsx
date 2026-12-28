@@ -84,6 +84,16 @@ const poolTex = (() => {
 export const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 })
 export const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 
+// Zona de parada de tranvía ocupada: algún módulo de tranvía dentro de la zona (+ 4 m). Solo adentro: si contara
+// también al que viene de atrás, el auto frenaría delante de él y el tranvía quedaría esperando al auto (trabados).
+// Se recalcula cada 0,4 s por señal
+function tramZoneBusy(sg, t) {
+  if (sg.bT != null && t - sg.bT < 0.4) return sg.busy
+  sg.bT = t
+  const R = sg.len / 2 + 4
+  sg.busy = (live.tramSecs || []).some((m) => Math.abs(m.x - sg.x) < R && Math.abs(m.z - sg.z) < R && Math.hypot(m.x - sg.x, m.z - sg.z) < R)
+  return sg.busy
+}
 // ¿Esta señal le cierra el paso a quien va en el sentido dir? (dir de la señal = sentido que la tiene a la derecha)
 const closedFor = (sg, dir) => sg.kind === 'prohibido' || (sg.kind === 'contramano' && sg.dir === dir) || (sg.kind === 'unico' && sg.dir !== dir)
 
@@ -182,7 +192,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
         }
       })
-      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis, barrier: sg.barrier })
+      if (best) (R[best.i].signs ||= []).push({ id: si, d: best.d, dir: best.dir, kind: sg.kind, limit: sg.limit, axis: sg.axis, barrier: sg.barrier, len: sg.len, both: sg.both, x: sg.x, z: sg.z })
     }
     const nodePos = {}
     for (const x of R) {
@@ -332,6 +342,13 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
               want = Math.min(want, Math.max(0, rem - 4) * 0.8)
               if (rem < 7 && s.v < 0.6) (s.dir = -s.dir), (s.offT = laneOff(x.r))
             }
+            continue
+          }
+          // Parada de tranvía en la calle: con un tranvía llegando o parado, los autos no entran a la zona pintada
+          if (sg.kind === 'tramzona') {
+            if (!sg.both && sg.dir !== s.dir) continue
+            const rem = (sg.d - s.d) * s.dir - sg.len / 2
+            if (rem > -0.5 && rem < 35 && tramZoneBusy(sg, t)) want = Math.min(want, Math.max(0, rem - 1.5) * 0.9)
             continue
           }
           // Semáforo suelto: vale para los dos sentidos (tiene luces para cada lado)

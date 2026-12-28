@@ -7263,7 +7263,7 @@ function roadNear(L, x, z, visible = false, maxD = 40) {
     }
     return by
   }
-  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key, closest: bpt }
+  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key, closest: bpt, lane: best.lane }
 }
 
 // Punto más cercano de una línea: distancia a lo largo (s), lateral con signo (izquierda +) y el punto
@@ -7329,6 +7329,29 @@ function longPlatform(B, glow, L, T, p, w, d, y) {
       glow(lx, pz + 0.6, 4.4, 5)
       if (Math.floor(k / 14) % 2 === 0) B(lx + sd * 4, pz + 1.1, 1.6, 0.5, y + 1.2, 0.45, '#7a5a3a')
     }
+  }
+}
+
+// Largo de andén de tranvía (3 módulos de 9,4 + fuelles + trompas)
+const TRAM_STOP_LEN = 32
+// Zona de parada del tranvía pintada en la calle: bordes amarillos y rayas en diagonal, de lat0 a lat1 (con signo,
+// izquierda +) y de s − len/2 a s + len/2 a lo largo de la calle (sigue la curva)
+function tramStopZone(L, road, s, lat0, lat1, len) {
+  const lo = Math.min(lat0, lat1)
+  const hi = Math.max(lat0, lat1)
+  const wd = hi - lo
+  const mid = (lo + hi) / 2
+  for (let a = s - len / 2; a < s + len / 2 - 0.01; a += 2) {
+    const q = pointOn(road.pts, a + 1)
+    if (!q) continue
+    const yy = road.yAt(q.x, q.z) + 0.045
+    for (const lt of [lo + 0.08, hi - 0.08]) L.boxes.push({ x: q.x + q.nx * lt, y: yy, z: q.z + q.nz * lt, w: 0.16, d: 2.04, h: 0.02, ry: q.ry, color: '#f2c230', keep: true })
+    L.boxes.push({ x: q.x + q.nx * mid, y: yy, z: q.z + q.nz * mid, w: 0.14, d: wd * 1.3, h: 0.02, ry: q.ry + Math.PI / 4, color: '#f2c230', keep: true })
+  }
+  for (const e of [s - len / 2, s + len / 2]) {
+    const q = pointOn(road.pts, e)
+    if (!q) continue
+    L.boxes.push({ x: q.x + q.nx * mid, y: road.yAt(q.x, q.z) + 0.045, z: q.z + q.nz * mid, w: wd, d: 0.16, h: 0.02, ry: q.ry, color: '#f2c230', keep: true })
   }
 }
 
@@ -7534,9 +7557,11 @@ function station(rnd, p, L, id) {
   } else if (p.variant === 'centro') {
     // Isla en el medio de la calle: andén elevado con bordes amarillos y refugio central
     const tram = p.type === 'tranvia'
-    B(0, 0, w, d, y, 0.3, '#c9c4ba')
-    for (const s of [-1, 1]) B(0, (s * d) / 2 - s * 0.15, w, 0.3, y + 0.3, 0.01, '#f2c230')
-    for (const s of [-1, 1]) B((s * w) / 2, 0, 0.3, d, y, 0.6, '#9e9e9e')
+    // El andén cubre el tranvía entero (3 módulos ≈ 32 m); el refugio queda del tamaño de la parada
+    const W = tram ? Math.max(w, TRAM_STOP_LEN) : w
+    B(0, 0, W, d, y, 0.3, '#c9c4ba')
+    for (const s of [-1, 1]) B(0, (s * d) / 2 - s * 0.15, W, 0.3, y + 0.3, 0.01, '#f2c230')
+    for (const s of [-1, 1]) B((s * W) / 2, 0, 0.3, d, y, 0.6, '#9e9e9e')
     const sw = Math.min(w * 0.45, 9)
     B(0, 0, sw, 0.08, y + 0.3, 2.2, '#9fd3f0')
     for (const lx of [-sw / 2, 0, sw / 2]) B(lx, 0, 0.14, 0.14, y + 0.3, 2.4, '#455a64')
@@ -7544,13 +7569,13 @@ function station(rnd, p, L, id) {
     B(-sw / 4, 0.5, sw * 0.4, 0.4, y + 0.3, 0.45, '#6d4c41')
     B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
     for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
-    for (const s of [-1, 1]) glow((s * w) / 2 - s * 1.2, 0, 3.6)
+    for (const s of [-1, 1]) glow((s * W) / 2 - s * 1.2, 0, 3.6)
     // Sendas peatonales en las dos puntas del andén, de vereda a vereda, apoyadas en la calle (sigue la pendiente)
     const road = roadNear(L, p.x, p.z)
     if (!road || road.dist > road.half) {
       // Parada sobre una vía suelta (en el pasto): caminito de baldosas a los dos lados en cada punta
       for (const sx of [-1, 1]) {
-        const lx = sx * (w / 2 + 1.6)
+        const lx = sx * (W / 2 + 1.6)
         for (const s of [-1, 1]) {
           const C = T.W(lx, s * (d / 2 + 3))
           L.boxes.push({ x: C.x, y: y - 0.2, z: C.z, w: 2.4, d: 6, h: 0.26, ry: p.ry, color: '#bdb8ad', keep: true })
@@ -7565,7 +7590,7 @@ function station(rnd, p, L, id) {
       // Si hay una calle cerca (≤ 40 m), un sendero desde cada punta del andén hasta su vereda más cercana
       if (road && road.dist < 40) {
         for (const sx of [-1, 1]) {
-          const A = T.W(sx * (w / 2 + 1.6), 0)
+          const A = T.W(sx * (W / 2 + 1.6), 0)
           const pr = projectOn(road.pts, A.x, A.z)
           if (!pr || pr.dd <= road.half + 1.4) continue
           const k = (pr.dd - (road.half + 1.4)) / pr.dd
@@ -7594,8 +7619,8 @@ function station(rnd, p, L, id) {
         const s1 = tot - (L.nodeR?.[nb] || half) - 2
         for (let s = s0; s + 2 <= s1; s += 2) {
           const m = s + 1
-          if (Math.abs(m - pr.s) < w / 2 + 1) continue
-          if (Math.abs(Math.abs(m - pr.s) - (w / 2 + 2.2)) < 2.2) continue
+          if (Math.abs(m - pr.s) < W / 2 + 1) continue
+          if (Math.abs(Math.abs(m - pr.s) - (W / 2 + 2.2)) < 2.2) continue
           const q = pointOn(pts, m)
           if (!q) continue
           const x = q.x + q.nx * pr.lat
@@ -7605,8 +7630,15 @@ function station(rnd, p, L, id) {
           for (const hh of [0.55, 1.05]) L.boxes.push({ x, y: yy + hh, z, w: 0.05, d: 2.02, h: 0.05, ry: q.ry, color: '#4f5b62', keep: true })
         }
       }
+      // Zona del tranvía pintada a los dos lados del andén (los autos no la pisan con un tranvía en la parada)
+      if (tram) {
+        const pr0 = projectOn(road.pts, p.x, p.z)
+        for (const sd of [-1, 1]) tramStopZone(L, road, pr0.s, pr0.lat + sd * (d / 2 + 0.25), pr0.lat + sd * (d / 2 + 3.3), W)
+        const c = pointOn(road.pts, pr0.s)
+        if (c) (L.trafficSigns ||= []).push({ x: c.x + c.nx * pr0.lat, z: c.z + c.nz * pr0.lat, fy: c.ry, kind: 'tramzona', len: W + 2, both: true })
+      }
       for (const sx of [-1, 1]) {
-        const lx = sx * (w / 2 + 2.2)
+        const lx = sx * (W / 2 + 2.2)
         for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
           if (Math.abs(o) < d / 2 + 0.2) continue
           const P = T.W(lx, o)
@@ -7642,6 +7674,26 @@ function station(rnd, p, L, id) {
     glow(0, 0, 2.45)
     glow(w / 2 - 0.5, d / 2 - 0.3, 3.2)
     L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
+    if (p.type === 'tranvia') {
+      // Andén (sin techo) hasta cubrir el tranvía entero, con borde amarillo del lado de la vía
+      const W = Math.max(w, TRAM_STOP_LEN)
+      const ex = (W - w) / 2
+      if (ex > 0.5)
+        for (const sx of [-1, 1]) {
+          B(sx * (w / 2 + ex / 2), 0, ex, d, y, 0.3, '#bdbdbd')
+          B(sx * (w / 2 + ex / 2), d / 2 - 0.15, ex, 0.3, y + 0.3, 0.01, '#f2c230')
+        }
+      B(0, d / 2 - 0.15, w, 0.3, y + 0.3, 0.01, '#f2c230')
+      // Si el tranvía para en el carril de una calle: zona pintada en ese carril y señal para los autos
+      const road = roadNear(L, p.x, p.z, true, 25)
+      if (road && road.lane === 'tranvia') {
+        const pr = projectOn(road.pts, p.x, p.z)
+        const sd = pr.lat >= 0 ? 1 : -1
+        tramStopZone(L, road, pr.s, sd * (road.half - 0.25), sd * Math.max(0.3, road.half - 3.3), W)
+        const c = pointOn(road.pts, pr.s)
+        if (c) (L.trafficSigns ||= []).push({ x: c.x + c.nx * sd * (road.half - 1.7), z: c.z + c.nz * sd * (road.half - 1.7), fy: c.ry, kind: 'tramzona', len: W + 2 })
+      }
+    }
   }
   if (p.twinPart) return
   addPlaceMeta(L, id, p, T, w, d, Math.max(h, 3))
