@@ -275,6 +275,147 @@ export function snapSignals(doc) {
   return places ? { ...doc, places } : doc
 }
 
+// Vías de tren redondeadas (28/12, captura 13:44 "redondealas automáticamente para que tengan sentido"): en vías de
+// tren sueltas (no carril en calle, puente, estación, cochera ni nivel distinto, sin curva puesta a mano):
+// - esquina (2 vías, desvío > 8°): se parte cada cuadra a t = R·tan(θ/2) de la esquina (R 160 m, máx. 45 % de cada
+//   cuadra) y la esquina se corre al medio del arco: dos curvas (Bézier cuadrática partida al medio, tangente a las dos)
+// - desvío (3 vías, dos casi en línea ≥ 150° y la tercera saliendo a ≤ 75° de una): el cambio se corre hacia atrás por
+//   la principal (t) y el ramal sale en curva tangente (control = la esquina vieja); las líneas que iban por el ramal
+//   pasan por la curva nueva. Idempotente: lo ya redondeado tiene curva y se saltea.
+export function roundTrainCorners(doc) {
+  let d = doc
+  const RAD = 160
+  const okSt = (k) => {
+    const st = d.streets?.[k]
+    return st && st.rail === 'tren' && !st.bridge && !st.station && !st.depot && !st.lv && !d.curves?.[k] && !d.lanes?.[k]
+  }
+  const unit = (n, o) => {
+    const P = d.nodes[n]
+    const Q = d.nodes[o]
+    const l = Math.hypot(Q.x - P.x, Q.z - P.z)
+    return { x: (Q.x - P.x) / (l || 1), z: (Q.z - P.z) / (l || 1), l }
+  }
+  const ang = (u, v) => Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.z * v.z)))
+  const splitAt = (k, n, t) => {
+    const [a, b] = k.split('|')
+    const o = a === n ? b : a
+    const u = unit(n, o)
+    const P = d.nodes[n]
+    const r = splitStreetAt(d, { key: k, a, b, x: P.x + u.x * t, z: P.z + u.z * t, straight: true })
+    if (!r) return null
+    d = r.doc
+    return r.id
+  }
+  const skip = new Set()
+  for (let pass = 0; pass < 400; pass++) {
+    const inBlock = new Set(Object.values(d.blocks || {}).flatMap((b) => b.n || []))
+    const ring = new Set(Object.values(d.roundabouts || {}).flatMap((r) => r.ring || []))
+    const at = {}
+    for (const k of Object.keys(d.streets || {})) for (const n of k.split('|')) (at[n] ||= []).push(k)
+    let done = false
+    for (const [n, ks] of Object.entries(at)) {
+      if (skip.has(n) || inBlock.has(n) || ring.has(n) || String(n).startsWith('dep') || d.nodes[n]?.lv || !d.nodes[n]) continue
+      if ((ks.length !== 2 && ks.length !== 3) || !ks.every(okSt)) continue
+      const other = (k) => k.split('|').find((x) => x !== n)
+      const U = ks.map((k) => unit(n, other(k)))
+      if (U.some((u) => !(u.l > 0))) continue
+      if (ks.length === 2) {
+        const th = Math.PI - ang(U[0], U[1])
+        if (th < (8 * Math.PI) / 180 || th > (150 * Math.PI) / 180) {
+          skip.add(n)
+          continue
+        }
+        const t = Math.min(RAD * Math.tan(th / 2), U[0].l * 0.45, U[1].l * 0.45)
+        if (t < 3) {
+          skip.add(n)
+          continue
+        }
+        const O = { ...d.nodes[n] }
+        const A = { x: O.x + U[0].x * t, z: O.z + U[0].z * t }
+        const B = { x: O.x + U[1].x * t, z: O.z + U[1].z * t }
+        const ia = splitAt(ks[0], n, t)
+        if (!ia) {
+          skip.add(n)
+          continue
+        }
+        const k1 = edgeKey(n, other(ks[1]))
+        const ib = splitAt(k1, n, t)
+        if (!ib) {
+          skip.add(n)
+          continue
+        }
+        d = { ...d, nodes: { ...d.nodes, [n]: { ...d.nodes[n], x: 0.25 * A.x + 0.5 * O.x + 0.25 * B.x, z: 0.25 * A.z + 0.5 * O.z + 0.25 * B.z } }, curves: { ...(d.curves || {}), [edgeKey(ia, n)]: { x: (A.x + O.x) / 2, z: (A.z + O.z) / 2 }, [edgeKey(n, ib)]: { x: (O.x + B.x) / 2, z: (O.z + B.z) / 2 } } }
+        skip.add(n)
+        done = true
+        break
+      }
+      // Desvío
+      let best = null
+      for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (!best || ang(U[i], U[j]) > best.a) best = { i, j, a: ang(U[i], U[j]) }
+      if (best.a < (150 * Math.PI) / 180) {
+        skip.add(n)
+        continue
+      }
+      const bi = 3 - best.i - best.j
+      const m1 = ang(U[best.i], U[bi]) < ang(U[best.j], U[bi]) ? best.i : best.j
+      const m2 = m1 === best.i ? best.j : best.i
+      const phi = ang(U[m1], U[bi])
+      if (phi < (6 * Math.PI) / 180 || phi > (75 * Math.PI) / 180) {
+        skip.add(n)
+        continue
+      }
+      const t = Math.min(RAD * Math.tan(phi / 2), U[m2].l * 0.45, U[bi].l * 0.45)
+      if (t < 4) {
+        skip.add(n)
+        continue
+      }
+      const O = { ...d.nodes[n] }
+      const bFar = other(ks[bi])
+      const S = splitAt(ks[m2], n, t)
+      if (!S) {
+        skip.add(n)
+        continue
+      }
+      const Q = splitAt(edgeKey(n, bFar), n, t)
+      if (!Q) {
+        skip.add(n)
+        continue
+      }
+      // El primer tramo del ramal (n–Q) pasa a salir del cambio (S–Q), en curva
+      const kOld = edgeKey(n, Q)
+      const kNew = edgeKey(S, Q)
+      const kSn = edgeKey(S, n)
+      const st = d.streets[kOld]
+      const [na, nb] = kNew.split('|')
+      const streets = { ...d.streets, [kNew]: { ...st, a: na, b: nb } }
+      delete streets[kOld]
+      const next = { ...d, streets, curves: { ...(d.curves || {}), [kNew]: { x: O.x, z: O.z } } }
+      for (const m of ['lanes', 'pave', 'streetNames']) if (d[m]?.[kOld]) next[m] = { ...d[m], [kNew]: d[m][kOld] }
+      if (d.lines) {
+        const lines = {}
+        for (const [lid, l] of Object.entries(d.lines)) {
+          const K = l.keys || []
+          const out = []
+          for (let i = 0; i < K.length; i++) {
+            if (K[i] === kSn && K[i + 1] === kOld) (out.push(kNew), i++)
+            else if (K[i] === kOld && K[i + 1] === kSn) (out.push(kNew), i++)
+            else if (K[i] === kOld) out.push(kSn, kNew)
+            else out.push(K[i])
+          }
+          lines[lid] = out.length === K.length && out.every((k, i) => k === K[i]) ? l : { ...l, keys: out }
+        }
+        next.lines = lines
+      }
+      d = next
+      skip.add(n)
+      done = true
+      break
+    }
+    if (!done) break
+  }
+  return d
+}
+
 export function repairTramNet(doc) {
   let d = doc
   const N = () => d.nodes
@@ -2732,7 +2873,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
