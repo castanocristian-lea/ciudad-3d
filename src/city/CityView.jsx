@@ -85,8 +85,8 @@ const poolGeoUp = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 const mkPool = (color) => new THREE.MeshBasicMaterial({ map: lampPoolTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 })
 const warmPool = mkPool('#ffcb8f')
 const coolPool = mkPool('#e8eeff')
-const warmPoolMap = (l) => ({ x: l.x, y: l.y + 0.04, z: l.z, sx: 13, sy: 0.01, sz: 13 })
-const coolPoolMap = (l) => ({ x: l.x + Math.sin(l.ry || 0) * 2.3, y: l.y + 0.04, z: l.z + Math.cos(l.ry || 0) * 2.3, sx: 22, sy: 0.01, sz: 22 })
+const warmPoolMap = (l) => ({ x: l.x, y: l.y + 0.04, z: l.z, sx: 13 * (l.s || 1), sy: 0.01, sz: 13 * (l.s || 1) })
+const coolPoolMap = (l) => { const o = l.off ?? 2.3; return { x: l.x + Math.sin(l.ry || 0) * o, y: l.y + 0.04, z: l.z + Math.cos(l.ry || 0) * o, sx: 22, sy: 0.01, sz: 22 } }
 function LampPools({ warm, cool }) {
   useFrame(() => {
     const n = cityUniforms.uNight.value
@@ -1318,8 +1318,10 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   const poles = useMemo(() => layout.lamps.filter((l) => !l.bare && !l.modern), [layout.lamps])
   const heads = useMemo(() => layout.lamps.filter((l) => !l.modern && !l.led), [layout.lamps])
   const modern = useMemo(() => layout.lamps.filter((l) => l.modern), [layout.lamps])
+  // Luminarias puestas a mano (bare = solo el foco): su mancha de luz en el piso viene en L.lampPools (y = suelo)
+  const coolPools = useMemo(() => [...modern, ...(layout.lampPools || []).filter((l) => l.cool)], [modern, layout.lampPools])
   const leds = useMemo(() => layout.lamps.filter((l) => l.modern || l.led), [layout.lamps])
-  const warmPools = useMemo(() => layout.lamps.filter((l) => !l.bare && !l.modern), [layout.lamps])
+  const warmPools = useMemo(() => [...layout.lamps.filter((l) => !l.bare && !l.modern), ...(layout.lampPools || []).filter((l) => !l.cool)], [layout.lamps, layout.lampPools])
   const discsPlain = useMemo(() => layout.discs.filter((d) => !d.pave), [layout.discs])
   const discsPaved = useMemo(() => layout.discs.filter((d) => d.pave), [layout.discs])
   return (
@@ -1349,7 +1351,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
       <Smoke items={layout.smoke || []} />
-      <LampPools warm={warmPools} cool={modern} />
+      <LampPools warm={warmPools} cool={coolPools} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <JoinPolys polys={layout.joinPolys || []} />
       <Instanced items={layout.glass || []} geometry={geometries.box} material={glassMat} map={boxMap} castShadow={false} receiveShadow={false} />
