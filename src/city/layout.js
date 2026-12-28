@@ -8097,12 +8097,30 @@ function station(rnd, p, L, id) {
     let prev = -w / 2
     for (let k = 0; k <= nDoor; k++) {
       const x1 = k < nDoor ? doorX(k) - doorW / 2 : w / 2
-      if (x1 - prev > 0.05) B((prev + x1) / 2, fz, x1 - prev, 0.6, y, h, STONE_H)
+      if (x1 - prev > 0.05) {
+        const pw = x1 - prev
+        const px = (prev + x1) / 2
+        B(px, fz, pw, 0.6, y, h, STONE_H)
+        // Zócalo de granito, almohadillado (juntas) en la planta baja y pilastra en el medio del paño
+        B(px, fz + 0.36, pw, 0.14, y, 1.1, '#7d7468')
+        for (let yy = y + 1.6; yy < y + 4.4; yy += 0.7) B(px, fz + 0.31, pw, 0.04, yy, 0.06, '#b3a083')
+        if (pw > 2.4) {
+          B(px, fz + 0.42, 1.1, 0.26, y + 1.1, h - 2.2, '#d9c6a8')
+          B(px, fz + 0.5, 1.5, 0.4, y + h - 1.9, 0.5, '#c4ae8c')
+        }
+        // Ventanas de arco en el piso alto de los paños anchos
+        if (pw > 6) for (let wx = px - pw / 2 + 2.2; wx < px + pw / 2 - 1.5; wx += 3.2) if (Math.abs(wx - px) > 1.1) {
+          B(wx, fz + 0.32, 1.6, 0.06, y + 6.4, Math.max(1.2, h - 10), '#8fb8cf')
+          L.cyls.push({ ...T.W(wx, fz + 0.33), y: y + 6.4 + Math.max(1.2, h - 10), r: 0.8, h: 0.06, rx: Math.PI / 2, ry: p.ry, color: '#8fb8cf' })
+          B(wx, fz + 0.36, 2.0, 0.12, y + 6.25, 0.15, '#c4ae8c')
+        }
+      }
       if (k < nDoor) {
         const cx = doorX(k)
         B(cx, fz, doorW, 0.6, y + 4.6, h - 4.6, STONE_H)
-        // Puerta de vidrio de dos hojas con marco, alero y número
-        for (const s2 of [-1, 1]) B(cx + s2 * doorW * 0.25, fz, doorW / 2 - 0.12, 0.08, y + 0.15, 3.6, '#9fc4d6')
+        // Puerta de vidrio de dos hojas ABIERTAS (corridas a los costados): se puede pasar caminando
+        for (const s2 of [-1, 1]) B(cx + s2 * (doorW / 2 - 0.05), fz - 0.2, doorW / 2 - 0.12, 0.08, y + 0.15, 3.6, '#9fc4d6')
+        for (const s2 of [-1, 1]) B(cx + s2 * (doorW / 2 + 0.05), fz, 0.18, 0.7, y, 3.9, '#3a3f44')
         B(cx, fz, doorW + 0.3, 0.7, y + 3.75, 0.3, '#3a3f44')
         B(cx, fz + 1.2, doorW + 1.2, 2.4, y + 4.3, 0.18, '#2f3a45')
         L.signs.push({ ...T.W(cx, d / 2 + 0.05), y: y + 5.6, ry: p.ry, w: 2.6, h: 1.1, text: 'PUERTA ' + (k + 1), bg: '#1f3a5f', fg: '#ffffff' })
@@ -8111,6 +8129,59 @@ function station(rnd, p, L, id) {
         B(cx, fz + 0.32, doorW - 0.6, 0.06, y + 6.6, Math.max(1, h - 9), '#8fb8cf')
       }
       prev = k < nDoor ? doorX(k) + doorW / 2 : prev
+    }
+    // Molduras corridas, cornisa con balaustrada, reloj sobre la puerta del medio, marquesina de hierro y vidrio a lo
+    // largo del frente, faroles, bolardos, bicicleteros, bancos y parada de taxis
+    B(0, fz + 0.4, w, 0.25, y + 4.45, 0.3, '#c4ae8c')
+    B(0, fz + 0.45, w + 0.4, 0.5, y + h - 0.9, 0.9, '#b9a586')
+    B(0, fz + 0.6, w + 0.8, 0.8, y + h, 0.25, '#a8957a')
+    for (let lx = -w / 2 + 0.6; lx <= w / 2 - 0.6; lx += 1.1) B(lx, fz + 0.2, 0.22, 0.22, y + h + 0.25, 0.8, '#d9c6a8')
+    B(0, fz + 0.2, w, 0.3, y + h + 1.05, 0.18, '#c4ae8c')
+    {
+      const cy = y + Math.max(7.5, h - 7.4)
+      L.cyls.push({ ...T.W(0, fz + 0.55), y: cy, r: 2.2, h: 0.3, rx: Math.PI / 2, ry: p.ry, color: '#c9a86a' })
+      L.cyls.push({ ...T.W(0, fz + 0.62), y: cy, r: 1.95, h: 0.3, rx: Math.PI / 2, ry: p.ry, color: '#f4f1ea' })
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2
+        B(Math.cos(a) * 1.7, fz + 0.95, 0.12, 0.05, cy + Math.sin(a) * 1.7 - 0.12, 0.24, '#222')
+      }
+      B(0.45, fz + 1.0, 0.95, 0.05, cy - 0.06, 0.12, '#111')
+      B(0, fz + 1.02, 0.1, 0.05, cy - 0.05, 1.45, '#111')
+      L.lamps.push({ ...T.W(0, fz + 2.5), y: cy - 5.85, bare: true })
+    }
+    B(0, d / 2 + 2.3, w - 2, 4.6, y + 4.95, 0.1, '#a9cbdc')
+    for (let lx = -w / 2 + 1; lx <= w / 2 - 1; lx += 3) B(lx, d / 2 + 2.3, 0.12, 4.6, y + 5.05, 0.12, '#2f3a45')
+    for (let lx = -w / 2 + 3; lx <= w / 2 - 3; lx += 9) {
+      B(lx, d / 2 + 4.4, 0.25, 0.25, y, 4.95, '#2f3a45')
+      B(lx, d / 2 + 3.3, 0.12, 2.3, y + 4.6, 0.12, '#2f3a45')
+    }
+    for (let lx = -w / 2 + 2; lx <= w / 2 - 2; lx += 2.4) if (![...Array(nDoor).keys()].some((k) => Math.abs(lx - doorX(k)) < doorW / 2 + 0.6)) B(lx, d / 2 + 6.5, 0.22, 0.22, y, 0.9, '#3a3f44')
+    for (const s2 of [-1, 1]) {
+      const bx = s2 * (w / 2 - 6)
+      for (let k = 0; k < 6; k++) B(bx + k * 0.7 * s2, d / 2 + 8, 0.06, 0.9, y, 0.8, '#5f6368')
+      B(s2 * (w / 2 - 12), d / 2 + 7.5, 1.8, 0.5, y + 0.25, 0.45, '#7a5a3a')
+      for (const lz of [d / 2 + 9.5]) {
+        B(s2 * (w / 2 - 2), lz, 0.3, 0.3, y, 5.5, '#2f3a45')
+        L.lamps.push({ ...T.W(s2 * (w / 2 - 2), lz), y: y + 5.6 - 5.85, bare: true })
+      }
+    }
+    L.signs.push({ ...T.W(w / 2 - 4, d / 2 + 10.5), y: y + 2.4, ry: p.ry, w: 1.6, h: 0.7, text: 'TAXI', bg: '#f2c400', fg: '#111111' })
+    for (let k = 0; k < 2; k++) L.cars.push({ ...T.W(w / 2 - 6 - k * 5.5, d / 2 + 12), y: y + 0.2, ry: p.ry + Math.PI / 2, color: '#f2c400', kind: 'sedan' })
+    // La gente entra: por cada puerta, de la vereda al hall; el hall de punta a punta; del hall a cada andén y a lo
+    // largo del andén (con escalón para subir)
+    {
+      const W = (lx, lz, yy) => ({ ...T.W(lx, lz), y: y + yy })
+      const links = (L.walkLinks ||= [])
+      for (let k = 0; k < nDoor; k++) {
+        links.push([W(doorX(k), d / 2 + 6, 0.05), W(doorX(k), d / 2 - 1.5, 0.2)])
+        links.push([W(doorX(k), d / 2 - 1.5, 0.2), W(doorX(k), zc - 2, 0.2)])
+      }
+      links.push([W(-w / 2 + 4, zc - 2, 0.2), W(w / 2 - 4, zc - 2, 0.2)])
+      for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
+        B(lx, z0 + 0.7, 3, 1.2, y, 0.55, '#bdbdbd')
+        links.push([W(lx, zc - 2, 0.2), W(lx, z0 - 1, 0.9)])
+        links.push([W(lx, z0 - 1, 0.9), W(lx, z0 - back + 4, 0.9)])
+      }
     }
     // Costados, techo (con lucernario) y frente de los andenes abierto (columnas + viga alta)
     for (const s2 of [-1, 1]) B(s2 * (w / 2 - 0.3), zc, 0.6, fd, y, h, STONE_H)
