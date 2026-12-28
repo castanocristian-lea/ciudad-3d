@@ -4547,8 +4547,87 @@ function cinema(rnd, p, L, id) {
     B(0, F + 0.4, w + 0.6, 2.4, h * 0.45, 0.35, '#a87b50')
     sign(L, T, p, F + 0.5, y + h * 0.45 - 1.1, Math.min(w * 0.5, 9), 0.75, 'CINE', '#0b0d12', '#ffffff')
     for (let k = 0; k < 5; k++) glow(-w / 2 + 1.5 + k * ((w - 3) / 4), F + 1.2, h * 0.45 - 0.2)
+    // Costados: franjas de luz verticales y el nombre (si no, de costado era un cubo negro liso)
+    for (const sd of [-1, 1]) {
+      for (let lz = F - 0.9; lz > -d / 2 + 1; lz -= 3.2) B(sd * (w / 2 + 0.03), lz, 0.06, 0.12, 0.6, h - 1.2, '#7fe3ff') // entre las vitrinas
+      L.signs.push({ ...T.W(sd * (w / 2 + 0.08), -d / 2 + 4), y: y + h - 2, ry: p.ry + sd * Math.PI / 2, w: 5, h: 1.1, text: (p.name || 'CINE').toUpperCase(), bg: '#0b0d12', fg: '#7fe3ff' })
+    }
   }
+  cinemaBoards(rnd, p, L, T, w, d, h, era)
   addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// Carteleras (28/12): películas inventadas con su horario del día. Vitrinas iluminadas en los dos costados (afiche
+// con título + calificación + funciones), cartelera grande junto a la entrada con todas las funciones y dos tótems
+// de dos caras adelante. El estilo del marco cambia con la época del cine.
+const MOVIES = [
+  ['NOCHE EN PRAGA', '#2b3a67', 'ATP'], ['EL ÚLTIMO TRANVÍA', '#7a1f1f', '+13'], ['GOVINDA 2077', '#0f4c5c', '+13'],
+  ['TANGO DE MEDIANOCHE', '#5a1846', '+16'], ['LA EMPANADA DE ORO', '#b5651d', 'ATP'], ['EL PUENTE DE PIEDRA', '#3d5a40', 'ATP'],
+  ['CAPITÁN MOLDAVA', '#1e4f9a', 'ATP'], ['SOMBRAS DEL CASTILLO', '#2e2e38', '+16'], ['RÍO ABAJO', '#00695c', '+13'],
+  ['AMOR EN MALÁ STRANA', '#c2185b', 'ATP'], ['LA FUGA DEL AEROPUERTO', '#37474f', '+13'], ['PAMPA', '#8d6e00', 'ATP'],
+]
+const SHOW_TIMES = ['11:00', '13:15', '14:30', '16:00', '17:45', '19:00', '20:30', '21:45', '23:00']
+function cinemaBoards(rnd, p, L, T, w, d, h, era) {
+  const y = p.y
+  const F = d / 2
+  const old = era === 'medieval' || era === 'austro' || era === 'paris'
+  const FRAME = old ? '#7a5a2e' : era === 'ochenta' || era === 'noventa' ? '#c0c4c8' : '#1d1f22'
+  const B = (lx, lz, bw, bd, by, bh, c, ry0 = 0) => L.boxes.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), ry: p.ry + ry0 })
+  const S = (lx, lz, by, sw, sh, text, bg, fg, ry0 = 0) => L.signs.push({ ...T.W(lx, lz), y: y + by, ry: p.ry + ry0, w: sw, h: sh, text, bg, fg })
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  // Programa del día: 4–6 películas con 3 funciones cada una (salen siempre iguales para ese cine)
+  const r = mulberry32((p.seed || 1) * 7 + 13)
+  const n = Math.min(6, Math.max(4, Math.round(w / 4)))
+  const start = Math.floor(r() * MOVIES.length)
+  const prog = []
+  for (let k = 0; k < n; k++) {
+    const m = MOVIES[(start + k * 5) % MOVIES.length]
+    const t0 = Math.floor(r() * 4)
+    prog.push({ title: m[0], color: m[1], rate: m[2], times: [SHOW_TIMES[t0], SHOW_TIMES[t0 + 2 + (k % 2)], SHOW_TIMES[Math.min(8, t0 + 5)]], sala: k + 1 })
+  }
+  // Vitrina con afiche: marco, afiche (título arriba, calificación, funciones abajo) y luz
+  const vitrine = (lx, lz, ry0, m) => {
+    B(lx, lz, 1.5, 0.14, 0.9, 2.3, FRAME, ry0)
+    const fx = Math.sin(ry0) * 0.09
+    const fz = Math.cos(ry0) * 0.09
+    S(lx + fx, lz + fz, 2.45, 1.25, 0.95, m.title, m.color, '#ffffff', ry0)
+    S(lx + fx, lz + fz, 1.75, 1.25, 0.32, 'SALA ' + m.sala + ' · ' + m.rate, '#111111', '#f6d36b', ry0)
+    S(lx + fx, lz + fz, 1.32, 1.25, 0.42, m.times.join('  '), '#f4f1ea', '#111111', ry0)
+    glow(lx + fx * 4, lz + fz * 4, 3.75)
+  }
+  // Costados: vitrinas a lo largo de las dos paredes (desde el frente)
+  let k = 0
+  for (const sd of [-1, 1]) {
+    for (let lz = F - 2.5; lz > -d / 2 + 2 && k < prog.length * 2; lz -= 3.2) {
+      vitrine(sd * (w / 2 + 0.12), lz, sd * Math.PI / 2, prog[k % prog.length])
+      k++
+    }
+  }
+  // Cartelera grande junto a la entrada (todas las funciones de hoy)
+  const bx = w / 2 - 1.6
+  const bz = F + 2.6
+  const rows = prog.length
+  const bh = 0.95 + rows * 0.42
+  for (const sx of [-1.05, 1.05]) B(bx + sx, bz, 0.12, 0.12, 0, 0.5 + bh, FRAME)
+  B(bx, bz - 0.05, 2.3, 0.1, 0.5, bh + 0.1, FRAME)
+  S(bx, bz + 0.02, 0.5 + bh - 0.35, 2.1, 0.5, 'CARTELERA · HOY', '#b71c1c', '#ffffff')
+  prog.forEach((m, i) => {
+    const yy = 0.5 + bh - 0.85 - i * 0.42
+    S(bx - 0.45, bz + 0.02, yy, 1.15, 0.36, m.title, m.color, '#ffffff')
+    S(bx + 0.62, bz + 0.02, yy, 0.82, 0.36, m.times.join(' '), '#111111', '#f6d36b')
+  })
+  glow(bx, bz + 0.6, 0.5 + bh + 0.3)
+  // Tótems de dos caras adelante (afiche + funciones), a los costados de la entrada
+  ;[[-w / 2 + 2, prog[0]], [-w / 2 + 4.6, prog[1 % rows]]].forEach(([tx, m]) => {
+    const tz = F + 3.2
+    B(tx, tz, 1.3, 0.3, 0, 2.9, FRAME)
+    for (const face of [0, Math.PI]) {
+      const fz = face ? -0.16 : 0.16
+      S(tx, tz + fz, 2.1, 1.1, 0.95, m.title, m.color, '#ffffff', face)
+      S(tx, tz + fz, 1.3, 1.1, 0.5, m.times.join(' '), '#f4f1ea', '#111111', face)
+    }
+    glow(tx, tz, 3.2)
+  })
 }
 
 function bank(rnd, p, L, id) {
