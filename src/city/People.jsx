@@ -101,6 +101,48 @@ export function buildWalkNet(doc, layout) {
   }
   // Sendas que salen de las paradas en el medio de la calle (andén ↔ vereda)
   for (const pts of layout.walkLinks || []) lines.push({ pts, kind: 'senda' })
+  // Sobre el hueco de un bajo nivel no se camina (28/12 "uno caminando flotando por el bajo nivel del tram"): las
+  // veredas de la calle que cruza por arriba seguían por afuera de la baranda, en el aire. Se cortan ahí.
+  {
+    const cuts = layout.cuts || []
+    if (cuts.length) {
+      const inCut = (q) =>
+        q.y > gy(q.x, q.z) - 1.5 &&
+        cuts.some((c) => {
+          const dx = q.x - c.x
+          const dz = q.z - c.z
+          if (Math.abs(dx) > c.w + c.d || Math.abs(dz) > c.w + c.d) return false
+          const co = Math.cos(c.ry || 0)
+          const si = Math.sin(c.ry || 0)
+          return Math.abs(dx * co - dz * si) < c.w / 2 - 0.3 && Math.abs(dx * si + dz * co) < c.d / 2 - 0.3
+        })
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const l = lines[i]
+        if (l.kind === 'puente') continue
+        // Densificado a 2 m para no saltar el hueco entre dos puntos
+        const P = []
+        l.pts.forEach((q, k) => {
+          if (k) {
+            const o = l.pts[k - 1]
+            const n = Math.ceil(Math.hypot(q.x - o.x, q.z - o.z) / 2)
+            for (let j = 1; j < n; j++) P.push({ x: o.x + ((q.x - o.x) * j) / n, y: o.y + ((q.y - o.y) * j) / n, z: o.z + ((q.z - o.z) * j) / n })
+          }
+          P.push(q)
+        })
+        const bad = P.map(inCut)
+        if (!bad.some(Boolean)) continue
+        lines.splice(i, 1)
+        let run = []
+        P.forEach((q, k) => {
+          if (bad[k]) {
+            if (run.length > 1) lines.push({ ...l, pts: run })
+            run = []
+          } else run.push(q)
+        })
+        if (run.length > 1) lines.push({ ...l, pts: run })
+      }
+    }
+  }
   for (const q of Object.values(doc.places || {})) {
     if (q.type === 'sendero') {
       let pts = q.pts?.length > 1 ? q.pts : null
@@ -133,7 +175,7 @@ export function buildWalkNet(doc, layout) {
   // Zonas con gente propia (cárcel: presos y guardias con uniforme): cantidad y ropa fijas
   for (const a of layout.crowdAreas || []) areas.push({ ...a, ry: a.ry || 0 })
   // Pisos empedrados (plazas Praga, patios): se camina por arriba
-  const floors = (layout.paved || []).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
+  const floors = (layout.paved || []).filter((b) => !b.tunnel).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
   // Pisos de adentro de locales (layout.walkFloors: salón de Malá Argenta…)
   for (const f of layout.walkFloors || []) floors.push({ ...f, ry: f.ry || 0 })
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m

@@ -298,7 +298,9 @@ function sections(tr) {
     const s0 = k * (SEC + GAP)
     const F = trailAt(tr, s0)
     const B = trailAt(tr, s0 + SEC)
-    out.push({ x: (F.x + B.x) / 2, y: Math.min(F.y, B.y), z: (F.z + B.z) / 2, ry: Math.atan2(F.x - B.x, F.z - B.z) })
+    // Inclinado con la vía (rampa de un bajo nivel/elevada): altura al medio y cabeceo, como los trenes (28/12 captura
+    // 23:46: plano y apoyado en el punto más bajo, en la bajada al bajo nivel quedaba medio afuera)
+    out.push({ x: (F.x + B.x) / 2, y: (F.y + B.y) / 2, z: (F.z + B.z) / 2, ry: Math.atan2(F.x - B.x, F.z - B.z), rx: -Math.atan2(F.y - B.y, Math.hypot(F.x - B.x, F.z - B.z) || 1) })
   }
   return out
 }
@@ -462,7 +464,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         if (Math.abs(dx * fz - dz * fx) < (wide ? 2.4 : 1.8)) gap = Math.min(gap, Math.max(0, ahead) - extra)
       }
       for (const o2 of trams) if (o2 !== tr && o2.secs) for (const s of o2.secs) look(s.x, s.z, SEC / 2, false, s.y)
-      for (const c of live.cars) look(c.x, c.z, 2.5, true, c.y)
+      // Autos de la calle: el tranvía tiene prioridad, no frena por ellos (ellos lo esperan o despejan; Traffic)
       if (live.player) look(live.player.x, live.player.z, 2.5, true, live.player.y)
       // Parada: frena con el tranvía centrado en la parada (la cabeza medio tranvía más allá) y espera unos segundos
       let toStop = Infinity

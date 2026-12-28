@@ -1379,7 +1379,7 @@ export function buildLayout(doc) {
   if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L, blockedAt)
   clearPolesFromRoads(L, doc)
   piersOffRoads(L, doc.terrain)
-  tramBedRuns(L)
+  tramBedRuns(L, doc.terrain)
   clearStationPlatforms(L, doc)
   looseSidewalks(L, doc)
   addForecourts(L, doc)
@@ -1454,7 +1454,8 @@ export function buildLayout(doc) {
     // Luces de túnel en las paredes de la trinchera (cada 14 m, los dos lados, a 4,5 m sobre la calzada): el bajo nivel
     // de autopista quedaba oscuro (los mástiles del medio no entran bajo los cruces)
     for (const r of L.roads) {
-      if (r.rail || r.hidden || r.bridge || r.kind === 'peatonal' || r.pts.length < 2) continue
+      // (también vías de tranvía en bajo nivel)
+      if ((r.rail && r.rail !== 'tranvia') || r.hidden || r.bridge || r.kind === 'peatonal' || r.pts.length < 2) continue
       let acc = 7
       for (let i = 1; i < r.pts.length; i++) {
         const A = r.pts[i - 1]
@@ -2316,7 +2317,9 @@ function followTerrain(pts, terrain, lvA = 0, lvB = 0, hump = 0, liftA = false, 
 // ¿(x, z) cae sobre la calzada de alguna calle (a nivel parecido)? Devuelve la clave o null. skip = clave propia
 // Vía de tranvía suelta: el lecho de pasto (tramBed) solo donde NO pasa por encima de una calle (pedido 28/12: las
 // vías trazadas sobre calles o que las cruzan se veían verdes). r.bed = tramos de pts fuera del asfalto (null = toda).
-function tramBedRuns(L) {
+// En bajo nivel (28/12 "que el bajo nivel del tram sea de piedra, no verde"): donde la vía va > 0,8 m bajo el suelo
+// no lleva lecho de pasto sino piso de piedra (L.paved, de muro a muro)
+function tramBedRuns(L, terrain) {
   const inRoad = makeInRoad(L)
   for (const r of L.roads) {
     if (r.rail !== 'tranvia' || r.hidden || r.bridge) continue
@@ -2330,7 +2333,17 @@ function tramBedRuns(L) {
       }
       P.push(a)
     }
-    const on = P.map((p) => !!inRoad(p.x, p.z, p.y, r.key, -0.6))
+    const low = P.map((p) => !!terrain && p.y < heightAt(terrain, p.x, p.z) - 0.8)
+    for (let i = 1; i < P.length; i++) {
+      if (!low[i] && !low[i - 1]) continue
+      const A = P[i - 1]
+      const B = P[i]
+      const l = Math.hypot(B.x - A.x, B.z - A.z)
+      if (l < 0.05) continue
+      const dy = B.y - A.y
+      L.paved.push({ x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 - 0.12, z: (A.z + B.z) / 2, w: (r.half || 3.5) * 2, d: Math.hypot(l, dy) + 0.15, h: 0.12, ry: Math.atan2(B.x - A.x, B.z - A.z), rx: -Math.atan2(dy, l), keep: true, tunnel: true, color: '#8a8378' })
+    }
+    const on = P.map((p, i) => low[i] || !!inRoad(p.x, p.z, p.y, r.key, -0.6))
     if (!on.some(Boolean)) continue
     const runs = []
     let cur = null

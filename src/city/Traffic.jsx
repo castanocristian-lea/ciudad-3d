@@ -207,7 +207,9 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     return { R, at, nodeR, nodePos }
   }, [roads, signs])
 
-  const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok), [cars, net, hide])
+  // En una calle con "prohibido el paso" no aparecen autos (28/12 "no respetan la señal de prohibido ingreso": los que
+  // arrancaban adentro quedaban yendo y viniendo entre las dos puntas cerradas y parecía que la cruzaban)
+  const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok && !(net.R[c.ri].signs || []).some((sg) => sg.kind === 'prohibido' || (sg.kind === 'contramano' && sg.dir === (net.R[c.ri].r.oneway || c.side)))), [cars, net, hide])
   const st = useMemo(
     () =>
       moving.map((c, i) => ({
@@ -412,19 +414,25 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
                 if (s.pushT > 0 && hd < 0.5 && along > 1.5) continue
                 if (along > 0 && along < look && lat < 2.2) block = Math.min(block, along - myL - (CAR_KINDS[o2.c.kind]?.L || 4.5) / 2)
               }
-          // Tranvía (o por donde está por pasar): siempre se lo espera, nunca se lo atraviesa.
-          let inTram = false
+          // Tranvía (o por donde está por pasar): prioridad SIEMPRE (28/12 "que el tram tenga prioridad siempre"): se lo
+          // espera antes de meterse en su camino. Si el auto ya está encima de la vía o el tranvía viene detrás (a < 16 m),
+          // no se queda quieto: termina de pasar y despeja (antes auto y tranvía se esperaban mutuamente y se trababa
+          // todo, captura 23:55)
+          let clearOut = false
           for (const m of live.tramSecs || []) {
-            const dx = s.x - m.x
-            const dz = s.z - m.z
-            if (dx * dx + dz * dz > 64 || (s.py !== undefined && Math.abs(m.y - s.py) > 3)) continue
+            const dx = m.x - s.x
+            const dz = m.z - s.z
+            if (dx * dx + dz * dz > 400 || (s.py !== undefined && Math.abs(m.y - s.py) > 3)) continue
             const c = Math.cos(m.ry)
             const sn = Math.sin(m.ry)
-            if (Math.abs(dx * c - dz * sn) < 2.2 && Math.abs(dx * sn + dz * c) < 5.5) inTram = true
+            // Encima del módulo
+            if (Math.abs(-dx * c + dz * sn) < 2.2 && Math.abs(-dx * sn - dz * c) < 5.5) clearOut = true
+            // Módulo detrás mío (me viene siguiendo)
+            const along = dx * fx + dz * fz
+            if (along < 1 && along > -16 && Math.abs(dx * fz - dz * fx) < 3.5) clearOut = true
           }
           const lookT = look + 12
-          // Encimado (apareció ahí o se le metió): se queda quieto y el tranvía pasa
-          if (inTram) want = 0
+          if (clearOut) (want = Math.max(want, 4)), (s.pushT = Math.max(s.pushT || 0, 1.5))
           else
             for (let cx = Math.floor((s.x - lookT) / TG), cx1 = Math.floor((s.x + lookT) / TG); cx <= cx1; cx++)
               for (let cz = Math.floor((s.z - lookT) / TG), cz1 = Math.floor((s.z + lookT) / TG); cz <= cz1; cz++)
