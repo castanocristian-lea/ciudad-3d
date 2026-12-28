@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './railcar.js'
+const box = GEO.box
+import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR } from './cabin.js'
 import { advance, announce, buildTramNet, headOf, limit, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
@@ -18,7 +20,7 @@ const LEN = NSEC * SEC + (NSEC - 1) * GAP
 const VMAX = { rapido: 36, regional: 28, local: 22 }
 const ACC = 0.7
 // Tren que maneja o en el que viaja el usuario (como tramLive)
-export const trainLive = { trains: [], net: null, driven: null, ridden: null, inside: false, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
+export const trainLive = { trains: [], net: null, driven: null, ridden: null, inside: false, cabIn: false, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
 const DEC = 0.9
 
 function pushTrail(tr, p) {
@@ -298,6 +300,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
         tr.secs.forEach((s, si) => {
           // Coche donde va sentado el usuario: por fuera no se dibuja (se ve el interior)
           if (si === 1 && (per === 'all' || per === 'panto') && tr === trainLive.ridden && trainLive.inside) return
+          // Manejando desde la cabina: el coche de adelante por fuera no se dibuja (se ve la cabina por dentro)
+          if (si === 0 && per !== 'link' && tr === trainLive.driven && trainLive.cabIn) return
           const mir = partOn(per, si, NSEC, 2)
           if (mir === null) return
           partMatrix(o, s, p, SEC, mir === 1)
@@ -328,13 +332,15 @@ export function Trains({ trainNet, lines, stations = [] }) {
       // Cartel de línea arriba del parabrisas, sobre la trompa inclinada
       put(front, tr.secs[0], 0, 3.96, SEC / 2 + 0.76, 0)
       front.rotateX(-0.507)
+      const cabIn = trainLive.cabIn && tr === trainLive.driven
+      front.visible = !cabIn
       put(back, tr.secs[NSEC - 1], 0, 3.96, -SEC / 2 - 0.76, Math.PI)
       back.rotateX(-0.507)
       put(l1, tr.secs[2], 1.455, 1.95, 2.0, Math.PI / 2)
       put(l2, tr.secs[2], -1.455, 1.95, 2.0, -Math.PI / 2)
       // Avión a los dos costados de los coches 1, 3 y 5 (mirando hacia adelante del tren)
       planes.forEach((m, j) => {
-        m.visible = air
+        m.visible = air && !(cabIn && j < 2)
         if (!air) return
         const si = [0, 2, 4][j >> 1]
         const sd = j & 1 ? -1 : 1
@@ -439,6 +445,9 @@ export function TrainDrive({ train, onExit }) {
   const ann = useRef({ next: null, here: null, endSaid: false, exitAt: 0 })
   const yaw = useRef(0)
   const inner = useRef(null)
+  const cabRef = useRef(null)
+  const roomParts = useMemo(() => trainInteriorParts(SEC), [])
+  const cabParts = useMemo(() => trainCabParts(SEC), [])
   const sound = useMemo(() => makeTramSound(), [train])
   useEffect(() => () => sound.stop(), [sound])
 
@@ -458,6 +467,7 @@ export function TrainDrive({ train, onExit }) {
       trainLive.driven = null
       trainLive.ridden = null
       trainLive.inside = false
+      trainLive.cabIn = false
       window.speechSynthesis?.cancel()
       live.player = null
       camera.fov = saved.fov
@@ -593,20 +603,21 @@ export function TrainDrive({ train, onExit }) {
     const fz = Math.cos(s0.ry)
     let px, py, pz, lx, ly, lz
     if (view.current === 'adentro' && !rider) {
-      px = s0.x + fx * (SEC / 2 + 1.6)
-      py = s0.y + 3.4
-      pz = s0.z + fz * (SEC / 2 + 1.6)
+      // Butaca del maquinista, mirando por el parabrisas
+      px = s0.x + fz * TRAIN_CAB_EYE.x + fx * TRAIN_CAB_EYE.z
+      py = s0.y + TRAIN_CAB_EYE.y
+      pz = s0.z - fx * TRAIN_CAB_EYE.x + fz * TRAIN_CAB_EYE.z
       lx = px + fx * 30
-      ly = py - 1.4
+      ly = py - 1.3
       lz = pz + fz * 30
     } else if (view.current === 'adentro') {
       // Sentado en el asiento de la ventana (adentro del coche, ojos a la altura de la ventana): mira adelante o al
       // costado con ← →
       const a = s0.ry + yaw.current
       // Asiento libre: ventana, x local +1,15, mirando adelante (z local 0,55)
-      px = s0.x + fz * 1.15 + fx * 0.55
-      py = s0.y + FLOOR + 1.22
-      pz = s0.z - fx * 1.15 + fz * 0.55
+      px = s0.x + fz * TRAIN_EYE.x + fx * TRAIN_EYE.z
+      py = s0.y + TRAIN_EYE.y
+      pz = s0.z - fx * TRAIN_EYE.x + fz * TRAIN_EYE.z
       lx = px + Math.sin(a) * 20
       ly = py - 0.35
       lz = pz + Math.cos(a) * 20
@@ -633,83 +644,30 @@ export function TrainDrive({ train, onExit }) {
         g.updateMatrixWorld()
       }
     }
+    trainLive.cabIn = !rider && view.current === 'adentro'
+    const cg = cabRef.current
+    if (cg) {
+      cg.visible = trainLive.cabIn
+      const c0 = train.secs?.[0]
+      if (c0) {
+        cg.position.set(c0.x, c0.y, c0.z)
+        cg.rotation.set(0, c0.ry, 0)
+        cg.updateMatrixWorld()
+      }
+    }
   })
-  return <TrainInterior ref={inner} />
-}
-
-// Interior de un coche de pasajeros: piso alto, asientos de a dos enfrentados, ventanas, portaequipajes y luces
-const FLOOR = 1.6
-const TIN = {
-  floor: new THREE.MeshStandardMaterial({ color: '#4a4f55', roughness: 0.9 }),
-  wall: new THREE.MeshStandardMaterial({ color: '#e7e4dc', roughness: 0.6 }),
-  seat: new THREE.MeshStandardMaterial({ color: '#1f3f73', roughness: 0.85 }),
-  head: new THREE.MeshStandardMaterial({ color: '#e9e6df', roughness: 0.8 }),
-  metal: new THREE.MeshStandardMaterial({ color: '#b9bec4', roughness: 0.35, metalness: 0.6 }),
-  ceil: new THREE.MeshStandardMaterial({ color: '#f1f1ee', roughness: 0.7 }),
-  lamp: new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff6e6', emissiveIntensity: 1.3 }),
-  glass: new THREE.MeshStandardMaterial({ color: '#cfe6f0', transparent: true, opacity: 0.07, roughness: 0.05, depthWrite: false }),
-  table: new THREE.MeshStandardMaterial({ color: '#6b6f74', roughness: 0.5 }),
-}
-const TPAX = ['#2e4a7d', '#6b3e26', '#3d6b45', '#8a2d3b', '#444', '#a3873c', '#c9c2b2']
-function TrainInterior({ ref }) {
-  const pieces = useMemo(() => {
-    const L = []
-    const b = (m, x, y, z, w, h, d) => L.push([m, x, y, z, w, h, d])
-    const H = SEC - 0.4
-    const F = FLOOR
-    b('floor', 0, F - 0.05, 0, 2.9, 0.1, H)
-    for (const sx of [-1, 1]) {
-      b('wall', sx * 1.47, F + 0.6, 0, 0.06, 1.2, H) // bajo las ventanas
-      b('wall', sx * 1.47, F + 2.2, 0, 0.06, 0.4, H) // sobre las ventanas
-      b('glass', sx * 1.49, F + 1.6, 0, 0.02, 0.85, H)
-      for (let z = -H / 2; z <= H / 2 + 0.01; z += 2.0) b('wall', sx * 1.46, F + 1.6, z, 0.08, 0.86, 0.16) // parantes
-      b('metal', sx * 1.2, F + 2.05, 0, 0.5, 0.04, H) // portaequipajes
-      // Asientos de a dos, enfrentados de a pares (con mesita junto a la ventana)
-      for (let z = -H / 2 + 1.0; z < H / 2 - 1.0; z += 2.0)
-        for (const fz of [-1, 1]) {
-          const zz = z + fz * 0.55
-          b('seat', sx * 0.98, F + 0.45, zz, 1.0, 0.12, 0.5)
-          b('seat', sx * 0.98, F + 0.8, zz + fz * 0.27, 1.0, 0.7, 0.1)
-          b('head', sx * 0.98, F + 1.2, zz + fz * 0.27, 0.9, 0.12, 0.11)
-          b('metal', sx * 0.98, F + 0.2, zz, 0.06, 0.4, 0.06)
-        }
-      for (let z = -H / 2 + 1.0; z < H / 2 - 1.0; z += 2.0) b('table', sx * 1.25, F + 0.72, z, 0.4, 0.04, 0.5)
-    }
-    b('ceil', 0, F + 2.45, 0, 2.95, 0.08, H)
-    for (let z = -H / 2 + 0.8; z < H / 2; z += 1.4) b('lamp', 0, F + 2.4, z, 1.2, 0.03, 0.9)
-    // Paredes de las puntas con puerta al medio
-    for (const sz of [-1, 1]) {
-      for (const sx of [-1, 1]) b('wall', sx * 1.0, F + 1.2, (sz * H) / 2, 1.0, 2.4, 0.06)
-      b('wall', 0, F + 2.25, (sz * H) / 2, 1.0, 0.4, 0.06)
-    }
-    // Pasajeros sentados (el asiento del usuario —ventana izquierda del medio— queda libre)
-    let i = 0
-    for (const sx of [-1, 1])
-      for (let z = -H / 2 + 1.0; z < H / 2 - 1.0; z += 2.0)
-        for (const fz of [-1, 1])
-          for (const ix of [0.75, 1.2]) {
-            i++
-            const zz = z + fz * 0.55
-            if ((i * 7) % 5 < 2) continue
-            if (sx === 1 && Math.abs(zz - 0.65) < 0.3) continue
-            const c = TPAX[i % TPAX.length]
-            const x = sx * (ix === 1.2 ? 1.2 : 0.75)
-            L.push([c, x, F + 0.85, zz + fz * 0.05, 0.42, 0.6, 0.3])
-            L.push(['#d9a77e', x, F + 1.32, zz + fz * 0.05, 0.2, 0.24, 0.22])
-          }
-    return L
-  }, [])
-  const mats = useMemo(() => ({}), [])
-  const matOf = (k) => TIN[k] || (mats[k] ||= new THREE.MeshStandardMaterial({ color: k, roughness: 0.8 }))
   return (
-    <group ref={ref} visible={false}>
-      {pieces.map(([m, x, y, z, w, h, d], i) => (
-        <mesh key={i} geometry={box} material={matOf(m)} position={[x, y, z]} scale={[w, h, d]} raycast={() => null} />
-      ))}
-      <pointLight position={[0, FLOOR + 2.1, 0]} intensity={5} distance={14} decay={1.6} color="#fff4e2" />
-    </group>
+    <>
+      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} />
+      <RailRoom ref={cabRef} parts={cabParts} light={[0, 3.8, SEC / 2 - 0.8]} />
+    </>
   )
 }
+const trainScreens = [
+  { position: [0, TRAIN_FLOOR + 2.2, SEC / 2 - 0.27], rotation: [0, Math.PI, 0], width: 0.95 },
+  { position: [0, TRAIN_FLOOR + 2.2, -SEC / 2 + 0.27], rotation: [0, 0, 0], width: 0.95 },
+]
+const trainNext = () => trainLive.ctl.nextName
 
 export function TrainHud({ onExit }) {
   const [, setTick] = useState(0)

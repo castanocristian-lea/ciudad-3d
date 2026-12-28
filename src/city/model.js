@@ -3218,6 +3218,7 @@ const randSeed = () => Math.floor(Math.random() * 2 ** 31)
 
 // ---------- Terreno ----------
 export function heightAt(t, x, z) {
+  if (!t) return 0
   const fx = (x + WORLD / 2) / CELL
   const fz = (z + WORLD / 2) / CELL
   const c = clamp(Math.floor(fx), 0, SEG - 1)

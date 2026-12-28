@@ -167,6 +167,7 @@ export default function App() {
   }, [lineShow])
   const [walking, setWalking] = useState(false)
   const [driving, setDriving] = useState(null)
+  if (import.meta.env.DEV) window.__setDriving = setDriving
   // Persona elegida: el usuario es esa persona (camina, maneja y al bajarse sigue con ella)
   const [avatar, setAvatar] = useState(null)
   const [walkStart, setWalkStart] = useState(null)

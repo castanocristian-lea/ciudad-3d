@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
+import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE } from './cabin.js'
 import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
@@ -11,7 +12,7 @@ import { makeTramSound, stationChime, tramBell } from './sound'
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
 // tramLive.ridden = el tranvía donde el usuario va sentado de pasajero (lo maneja la simulación)
-export const tramLive = { trams: [], net: null, driven: null, ridden: null, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '' } }
+export const tramLive = { trams: [], net: null, driven: null, ridden: null, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '' }, cabIn: false }
 // Para probar en desarrollo (consola): window.__tramLive
 if (import.meta.env.DEV) window.__tramLive = tramLive
 
@@ -557,8 +558,11 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
       let c = 0
       for (const tr of trams) {
         const inside = tr === tramLive.ridden
+        // Manejando desde la cabina: la caja de afuera del módulo de adelante no se dibuja (se ve la cabina por dentro)
+        const cab = tramLive.cabIn && tr === tramLive.driven
         tr.secs.forEach((s, si) => {
           if (inside && si === 1 && (per === 'all' || per === 'mid')) return
+          if (cab && si === 0 && per !== 'link') return
           const mir = partOn(per, si, NSEC, 1)
           if (mir === null) return
           partMatrix(o, s, p, SEC, mir === 1)
@@ -622,6 +626,7 @@ function TramDecals({ trams, net }) {
       // Cartel de destino detrás del parabrisas (arriba), sobre la trompa
       put(front, tr.secs[0], 0, 2.62, SEC / 2 + 0.78, 0)
       front.rotateX(-0.083)
+      front.visible = !(tramLive.cabIn && tr === tramLive.driven)
       put(back, tr.secs[NSEC - 1], 0, 2.62, -SEC / 2 - 0.78, Math.PI)
       back.rotateX(-0.083)
       const mid = tr.secs[1]
@@ -694,6 +699,9 @@ export function TramDrive({ tram, onExit }) {
   const ann = useRef({ next: null, here: null, endSaid: false, exitAt: 0 })
   const yaw = useRef(0)
   const inner = useRef(null)
+  const cabRef = useRef(null)
+  const roomParts = useMemo(() => tramInteriorParts(SEC), [])
+  const cabParts = useMemo(() => tramCabParts(SEC), [])
   const sound = useMemo(() => makeTramSound(), [tram])
   useEffect(() => () => sound.stop(), [sound])
 
@@ -714,6 +722,7 @@ export function TramDrive({ tram, onExit }) {
     return () => {
       tramLive.driven = null
       tramLive.ridden = null
+      tramLive.cabIn = false
       window.speechSynthesis?.cancel()
       live.player = null
       camera.fov = saved.fov
@@ -825,9 +834,9 @@ export function TramDrive({ tram, onExit }) {
       const fz = Math.cos(m.ry)
       if (view.current === 'adentro') {
         // Sentado del lado izquierdo, mirando hacia adelante (o por la ventana con ← →)
-        const px = m.x + fz * 0.6 - fx * 0.55
-        const pz = m.z - fx * 0.6 - fz * 0.55
-        const py = m.y + 1.85
+        const px = m.x + fz * TRAM_EYE.x + fx * TRAM_EYE.z
+        const pz = m.z - fx * TRAM_EYE.x + fz * TRAM_EYE.z
+        const py = m.y + TRAM_EYE.y
         const a = m.ry + yaw.current
         camera.position.set(px, py, pz)
         camera.lookAt(px + Math.sin(a) * 10, py - 0.25, pz + Math.cos(a) * 10)
@@ -835,6 +844,8 @@ export function TramDrive({ tram, onExit }) {
         camera.position.set(m.x - fx * 30, m.y + 12, m.z - fz * 30)
         camera.lookAt(m.x + fx * 8, m.y + 2, m.z + fz * 8)
       }
+      tramLive.cabIn = false
+      if (cabRef.current) cabRef.current.visible = false
       return
     }
     if (inner.current) inner.current.visible = false
@@ -876,12 +887,12 @@ export function TramDrive({ tram, onExit }) {
     const fz = Math.cos(s0.ry)
     let px, py, pz, lx, ly, lz
     if (view.current === 'adentro') {
-      // Justo delante del parabrisas (el vidrio del tranvía es opaco: desde adentro taparía todo)
-      px = s0.x + fx * (SEC / 2 + 0.12)
-      py = s0.y + 2.45
-      pz = s0.z + fz * (SEC / 2 + 0.12)
+      // Sentado en la cabina, mirando por el parabrisas
+      px = s0.x + fz * TRAM_CAB_EYE.x + fx * TRAM_CAB_EYE.z
+      py = s0.y + TRAM_CAB_EYE.y
+      pz = s0.z - fx * TRAM_CAB_EYE.x + fz * TRAM_CAB_EYE.z
       lx = px + fx * 20
-      ly = py - 1.2
+      ly = py - 1.5
       lz = pz + fz * 20
     } else {
       px = s0.x - fx * 26
@@ -895,76 +906,27 @@ export function TramDrive({ tram, onExit }) {
     cam.current.lerp(new THREE.Vector3(px, py, pz), view.current === 'adentro' ? 1 : Math.min(1, k * 4))
     camera.position.copy(cam.current)
     camera.lookAt(lx, ly, lz)
+    tramLive.cabIn = view.current === 'adentro'
+    const cg = cabRef.current
+    if (cg) {
+      cg.visible = tramLive.cabIn
+      cg.position.set(s0.x, s0.y, s0.z)
+      cg.rotation.set(0, s0.ry, 0)
+      cg.updateMatrixWorld()
+    }
   })
-  return <TramInterior ref={inner} />
-}
-
-// Interior del módulo del medio (se dibuja en lugar de ese módulo cuando vas de pasajero):
-// piso, asientos de a dos, caños amarillos, ventanas abiertas a la calle, luces del techo y algunos pasajeros
-const IN = {
-  floor: new THREE.MeshStandardMaterial({ color: '#3a3d40', roughness: 0.9 }),
-  wall: new THREE.MeshStandardMaterial({ color: '#e9e1cc', roughness: 0.6 }),
-  red: M.red,
-  seat: new THREE.MeshStandardMaterial({ color: '#7a1f2b', roughness: 0.85 }),
-  pole: new THREE.MeshStandardMaterial({ color: '#f2c230', roughness: 0.35, metalness: 0.4 }),
-  ceil: new THREE.MeshStandardMaterial({ color: '#d9dadb', roughness: 0.7 }),
-  lamp: new THREE.MeshStandardMaterial({ color: '#fff6e0', emissive: '#fff1cf', emissiveIntensity: 1.2 }),
-  glass: new THREE.MeshStandardMaterial({ color: '#cfe6f0', transparent: true, opacity: 0.08, roughness: 0.05, depthWrite: false }),
-}
-const PAX = ['#2e4a7d', '#6b3e26', '#3d6b45', '#8a2d3b', '#444', '#a3873c']
-function TramInterior({ ref }) {
-  const pieces = useMemo(() => {
-    const L = []
-    const b = (m, x, y, z, w, h, d) => L.push([m, x, y, z, w, h, d])
-    const H = SEC
-    b('floor', 0, 0.7, 0, 2.36, 0.08, H)
-    for (const sx of [-1, 1]) {
-      b('wall', sx * 1.22, 1.22, 0, 0.06, 1.05, H) // pared bajo las ventanas
-      b('red', sx * 1.2, 1.76, 0, 0.04, 0.05, H) // moldura
-      b('wall', sx * 1.22, 2.95, 0, 0.06, 0.4, H) // sobre las ventanas
-      b('glass', sx * 1.235, 2.25, 0, 0.02, 0.95, H)
-      for (let z = -H / 2; z <= H / 2 + 0.01; z += 1.56) b('red', sx * 1.22, 2.25, z, 0.07, 0.98, 0.1) // parantes de las ventanas
-      // Asientos de a dos mirando adelante
-      for (let z = -H / 2 + 1.1; z < H / 2 - 0.6; z += 1.5) {
-        b('seat', sx * 0.68, 1.1, z, 0.95, 0.12, 0.48)
-        b('seat', sx * 0.68, 1.4, z - 0.26, 0.95, 0.5, 0.08)
-        b('pole', sx * 0.68, 0.9, z, 0.6, 0.3, 0.06)
-      }
-    }
-    // Pasillo: caños verticales y pasamanos
-    for (let z = -H / 2 + 1; z < H / 2; z += 2.2) for (const sx of [-1, 1]) b('pole', sx * 0.2, 1.9, z, 0.04, 2.4, 0.04)
-    for (const sx of [-1, 1]) b('pole', sx * 0.38, 2.85, 0, 0.035, 0.035, H)
-    b('ceil', 0, 3.17, 0, 2.5, 0.06, H)
-    for (let z = -H / 2 + 0.8; z < H / 2; z += 1.6) b('lamp', 0, 3.12, z, 0.9, 0.03, 0.5)
-    // Fuelle hacia los otros módulos (con el paso en el medio)
-    for (const sz of [-1, 1]) {
-      for (const sx of [-1, 1]) b('wall', sx * 0.95, 1.95, (sz * H) / 2, 0.55, 2.5, 0.06)
-      b('wall', 0, 2.95, (sz * H) / 2, 1.4, 0.45, 0.06)
-    }
-    // Algunos pasajeros sentados (del lado de enfrente y adelante)
-    let i = 0
-    for (let z = -H / 2 + 1.1; z < H / 2 - 0.6; z += 1.5)
-      for (const sx of [-1, 1]) {
-        // El asiento del usuario (derecha, fila del medio) queda libre
-        if ((i++ * 7) % 3 === 0 || (sx === 1 && Math.abs(z + 0.6) < 0.1)) continue
-        const c = PAX[i % PAX.length]
-        const xs = sx * (i % 2 ? 0.45 : 0.9)
-        L.push([c, xs, 1.55, z + 0.02, 0.4, 0.62, 0.3])
-        L.push(['#d9a77e', xs, 2.03, z + 0.02, 0.2, 0.24, 0.22])
-      }
-    return L
-  }, [])
-  const mats = useMemo(() => ({}), [])
-  const matOf = (k) => IN[k] || (mats[k] ||= new THREE.MeshStandardMaterial({ color: k, roughness: 0.8 }))
   return (
-    <group ref={ref} visible={false}>
-      {pieces.map(([m, x, y, z, w, h, d], i) => (
-        <mesh key={i} geometry={box} material={matOf(m)} position={[x, y, z]} scale={[w, h, d]} raycast={() => null} />
-      ))}
-      <pointLight position={[0, 2.9, 0]} intensity={4} distance={9} decay={1.6} color="#fff1d6" />
-    </group>
+    <>
+      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} />
+      <RailRoom ref={cabRef} parts={cabParts} light={[0, 2.7, SEC / 2 - 0.6]} />
+    </>
   )
 }
+const roomScreens = [
+  { position: [0, 2.78, SEC / 2 - 0.05], rotation: [0, Math.PI, 0], width: 1.1 },
+  { position: [0, 2.78, -SEC / 2 + 0.05], rotation: [0, 0, 0], width: 1.1 },
+]
+const nextText = () => tramLive.ctl.nextName
 
 export function TramHud({ onExit }) {
   const [, setTick] = useState(0)
