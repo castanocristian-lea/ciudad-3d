@@ -92,6 +92,7 @@ import { live } from './city/Traffic'
 import { People, buildWalkNet, crowd } from './city/People'
 import { TramDrive, TramHud, Trams, tramLive } from './city/Trams'
 import { TrainDrive, TrainHud, Trains, trainLive } from './city/Trains'
+import { XingSignals } from './city/railXing'
 import { DriveDirections, RouteLine, RoutePanel, routeOrigin } from './RouteView'
 import { findRoute } from './city/route'
 import {
@@ -462,6 +463,7 @@ export default function App() {
             {slowTerrain.terrain && layout && <MountainTrees terrain={slowTerrain.terrain} rev={slowTerrain.rev} slabs={layout.slabs} roads={layout.roads} />}
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             {layout && <Trains trainNet={layout.trainNet} lines={doc.lines} stations={trainStations} />}
+            {layout && <XingSignals data={layout.railX} trainLive={trainLive} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
             {net && <NetOverlay layout={layout} places={doc.places} net={net} />}

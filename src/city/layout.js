@@ -1513,6 +1513,7 @@ export function buildLayout(doc) {
   railsOverPaved(L)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
+  L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
   for (const t of L.tramNet.tracks) {
     const m = t.pts[Math.floor(t.pts.length / 2)]
@@ -3141,6 +3142,91 @@ function makeDensity(L) {
 // estaciones centrales de tren y manzanas con nombre (hospital, universidad…).
 // Red de trenes (como tramNet): cada vía de tren (suelta o carril) con su separación entre las dos vías (off) y, en
 // cada esquina con 2+ vías, curvas de empalme hacia las que siguen (sin medias vueltas cerradas)
+// Cruces a nivel tranvía × tren (28/12): punto de cruce de los ejes (misma altura ± 3 m), y en cada acceso una
+// señal: tranvía a 14 m antes (a la derecha, poste con 2 luces + cartel amarillo "TREN"), tren a 45 m (mástil con
+// 2 luces + cartel de cruz). Las luces las prende railXing.XingSignals según quién ocupa el cruce.
+function findRailCrossings(L, doc) {
+  const list = []
+  const signals = []
+  const segs = (t) => {
+    const out = []
+    for (let i = 1; i < t.pts.length; i++) out.push([t.pts[i - 1], t.pts[i]])
+    return out
+  }
+  const trains = L.trainNet.tracks.map((t) => ({ t, s: segs(t) }))
+  for (const tt of L.tramNet.tracks) {
+    for (const [A, B] of segs(tt)) {
+      for (const { t: rt, s: rs } of trains) {
+        for (const [C, D] of rs) {
+          const r1x = B.x - A.x
+          const r1z = B.z - A.z
+          const r2x = D.x - C.x
+          const r2z = D.z - C.z
+          const den = r1x * r2z - r1z * r2x
+          if (Math.abs(den) < 1e-6) continue
+          const u = ((C.x - A.x) * r2z - (C.z - A.z) * r2x) / den
+          const v = ((C.x - A.x) * r1z - (C.z - A.z) * r1x) / den
+          if (u < 0 || u > 1 || v < 0 || v > 1) continue
+          const y1 = (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * u
+          const y2 = (C.y ?? 0) + ((D.y ?? 0) - (C.y ?? 0)) * v
+          if (Math.abs(y1 - y2) > 3) continue
+          const x = A.x + r1x * u
+          const z = A.z + r1z * u
+          if (list.some((c) => Math.hypot(c.x - x, c.z - z) < 6)) continue
+          const l1 = Math.hypot(r1x, r1z) || 1
+          const l2 = Math.hypot(r2x, r2z) || 1
+          list.push({ x, y: Math.max(y1, y2), z, tram: { x: r1x / l1, z: r1z / l1, off: tt.off || 1.6 }, train: { x: r2x / l2, z: r2z / l2, off: rt.off || 2.2 } })
+        }
+      }
+    }
+  }
+  // Postes de catenaria (cualquiera) que caen sobre el balasto de la vía de tren, cerca del cruce: se sacan
+  if (list.length) {
+    const bad = new Set()
+    for (const b of L.boxes) {
+      if (!b.catPole) continue
+      for (const c of list) {
+        const dx = b.x - c.x
+        const dz = b.z - c.z
+        if (dx * dx + dz * dz > 900) continue
+        if (Math.abs(dx * c.train.z - dz * c.train.x) < c.train.off + 2.6 && Math.abs(dx * c.tram.z - dz * c.tram.x) > 0.6) bad.add(b.cat)
+      }
+    }
+    if (bad.size) L.boxes = L.boxes.filter((b) => !b.cat || !bad.has(b.cat))
+  }
+  const inRoad = (L.__inRoad ||= makeInRoad(L))
+  list.forEach((c, i) => {
+    for (const who of ['tram', 'train']) {
+      const dv = c[who]
+      const back = who === 'tram' ? 14 : 45
+      const lat = dv.off + (who === 'tram' ? 1.5 : 2.2)
+      for (const sd of [-1, 1]) {
+        // Sentido de marcha (sd·dir), poste a su derecha (−dz, dx)
+        const fx = dv.x * sd
+        const fz = dv.z * sd
+        let px = c.x - fx * back - fz * lat
+        let pz = c.z - fz * back + fx * lat
+        // Si cae en la calzada, del otro lado de la vía (o más afuera)
+        if (inRoad(px, pz, c.y)) {
+          px = c.x - fx * back - fz * (lat + 3.5)
+          pz = c.z - fz * back + fx * (lat + 3.5)
+        }
+        const y = Math.max(c.y, heightAt(doc.terrain, px, pz))
+        const ry = Math.atan2(-fx, -fz)
+        const H = who === 'tram' ? 3.2 : 4.6
+        L.boxes.push({ x: px, y, z: pz, w: 0.13, d: 0.13, h: H, ry, color: '#3b3f44', keep: true })
+        L.boxes.push({ x: px - fx * 0.12, y: y + H - 0.62, z: pz - fz * 0.12, w: 0.42, d: 0.16, h: 0.92, ry, color: '#141618', keep: true })
+        signals.push({ x: px - fx * 0.22, y: y + H - 0.08 - 0.12, z: pz - fz * 0.22, ry, i, who })
+        if (who === 'tram') L.signs.push({ x: px - fx * 0.1, y: y + 1.9, z: pz - fz * 0.1, ry, w: 0.9, h: 0.5, text: 'TREN', bg: '#f2c230', fg: '#111111' })
+        else {
+          L.signs.push({ x: px - fx * 0.1, y: y + 2.3, z: pz - fz * 0.1, ry, w: 1.3, h: 0.6, text: 'CRUCE TRANVÍA', bg: '#f4f1ea', fg: '#c62828' })
+        }
+      }
+    }
+  })
+  return { list, signals }
+}
+
 function buildTrainNet(L) {
   const tracks = []
   for (const r of L.roads) {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
+import { xing, xingsOn } from './railXing.js'
 import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE } from './cabin.js'
 import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
@@ -467,6 +468,12 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         const node = tr.dir > 0 ? t.b : t.a
         if (lightNodes[node]) red((tr.dir > 0 ? t.total - t.cuts[1] - tr.d : tr.d - t.cuts[0]) - 3, ax)
         for (const lt of t.lights || []) red((lt.d - tr.d) * tr.dir - 3, ax)
+        // Cruce con vía de tren: si viene un tren, espera 10 m antes (si ya está entrando, sigue)
+        for (const x of xingsOn(t, xing.list)) {
+          if (!xing.trainNear[x.i]) continue
+          const rem = (x.d - tr.d) * tr.dir - 10
+          if (rem > -1 && rem < 80) toRed = Math.min(toRed, Math.max(0, rem))
+        }
       }
       if (tr.pause > 0) {
         tr.pause -= k

@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './railcar.js'
 const box = GEO.box
+import { xing, xingsOn } from './railXing.js'
 import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR } from './cabin.js'
 import { advance, announce, buildTramNet, headOf, limit, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
@@ -251,6 +252,13 @@ export function Trains({ trainNet, lines, stations = [] }) {
         const sa = stopAhead(tr, net, type, rnd)
         if (sa < Infinity) target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, sa - 1)) + 0.4)
       }
+      // Cruce con tranvía: si hay un tranvía encima, frena 25 m antes
+      if (!onLink)
+        for (const x of xingsOn(t, xing.list)) {
+          if (!xing.tramOn[x.i]) continue
+          const ahead = (x.d - tr.d) * tr.dir - 25
+          if (ahead > -2 && ahead < 600) target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, ahead)))
+        }
       // Otro tren adelante
       const h = headOf(tr, net)
       const fx = Math.sin(h.ry)
