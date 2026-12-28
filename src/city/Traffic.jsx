@@ -103,7 +103,11 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     const R = roads.map((r) => {
       const acc = [0]
       for (let i = 1; i < r.pts.length; i++) acc.push(acc[i - 1] + Math.hypot(r.pts[i].x - r.pts[i - 1].x, r.pts[i].z - r.pts[i - 1].z))
-      const [a, b] = r.key.split('|')
+      // Puntas: las que guarda la calle (rampas de estaciones de servicio, playas, aeropuerto y tramos partidos 'a|b~nodo'
+      // no tienen 'a|b' en la clave; antes se leía de la clave y esas rampas quedaban sueltas → los autos volvían marcha atrás)
+      const [ka, kb] = r.key.split('|')
+      const a = r.a ?? ka
+      const b = r.b ?? kb
       return { r, acc, total: acc[acc.length - 1], a, b, ok: !r.rail && !r.closed && !r.noTraffic && r.kind !== 'peatonal' && acc[acc.length - 1] > 1 }
     })
     // Calles superpuestas (dos manzanas que dibujan la misma calle): queda una sola para el tránsito
