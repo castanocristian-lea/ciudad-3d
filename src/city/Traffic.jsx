@@ -209,7 +209,38 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
 
   // En una calle con "prohibido el paso" no aparecen autos (28/12 "no respetan la señal de prohibido ingreso": los que
   // arrancaban adentro quedaban yendo y viniendo entre las dos puntas cerradas y parecía que la cruzaban)
-  const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok && !(net.R[c.ri].signs || []).some((sg) => sg.kind === 'prohibido' || (sg.kind === 'contramano' && sg.dir === (net.R[c.ri].r.oneway || c.side)))), [cars, net, hide])
+  // 29/12 "hay 3 o 4 que vuelven": quedaban autos en cuadras encerradas DETRÁS de la señal (la calle cerrada sigue
+  // varias cuadras y solo una lleva la chapa): iban y venían adentro. Ahora solo arrancan autos en las cuadras unidas a
+  // la red principal sin pasar por una calle con prohibido (componente más grande; el resto = bolsón cerrado).
+  const open = useMemo(() => {
+    const shut = (x) => (x.signs || []).some((sg) => sg.kind === 'prohibido')
+    const adj = {}
+    net.R.forEach((x, i) => {
+      if (!x.ok || shut(x)) return
+      ;(adj[x.a] ||= []).push(i)
+      ;(adj[x.b] ||= []).push(i)
+    })
+    const comp = new Array(net.R.length).fill(-1)
+    const size = []
+    net.R.forEach((x, i) => {
+      if (comp[i] >= 0 || !x.ok || shut(x)) return
+      const c = size.length
+      let n = 0
+      const st = [i]
+      comp[i] = c
+      while (st.length) {
+        const j = st.pop()
+        n += net.R[j].total || 1
+        for (const nd of [net.R[j].a, net.R[j].b])
+          for (const k of adj[nd] || []) if (comp[k] < 0) (comp[k] = c), st.push(k)
+      }
+      size.push(n)
+    })
+    // Componentes grandes (≥ 25 % del mayor) valen: ciudades con barrios separados por agua siguen con autos
+    const big = Math.max(0, ...size)
+    return comp.map((c) => c >= 0 && size[c] >= big * 0.25)
+  }, [net])
+  const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok && open[c.ri] && !(net.R[c.ri].signs || []).some((sg) => sg.kind === 'contramano' && sg.dir === (net.R[c.ri].r.oneway || c.side))), [cars, net, hide, open])
   const st = useMemo(
     () =>
       moving.map((c, i) => ({
