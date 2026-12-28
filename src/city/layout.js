@@ -208,6 +208,38 @@ function blockRing(doc, block) {
   return { ring, corners }
 }
 
+// Rieles que pasan por una plaza/explanada empedrada (L.paved): el empedrado quedaba encima y los tapaba. Los rieles
+// (cajas finas del color de riel) se suben hasta asomar 2 cm sobre el piso empedrado que tienen debajo
+const RAIL_COLORS = new Set(['#c9ced3', '#6f7276'])
+function railsOverPaved(L) {
+  if (!L.paved?.length) return
+  const G = 32
+  const grid = new Map()
+  for (const p of L.paved) {
+    const r = Math.hypot(p.w || 0, p.d || 0) / 2
+    for (let i = Math.floor((p.x - r) / G); i <= Math.floor((p.x + r) / G); i++)
+      for (let j = Math.floor((p.z - r) / G); j <= Math.floor((p.z + r) / G); j++) {
+        const k = i + ',' + j
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(p)
+      }
+  }
+  for (const b of L.boxes) {
+    if (!RAIL_COLORS.has(b.color) || b.w > 0.2 || b.h > 0.1) continue
+    let top = -Infinity
+    for (const p of grid.get(Math.floor(b.x / G) + ',' + Math.floor(b.z / G)) || []) {
+      const c = Math.cos(p.ry || 0)
+      const sn = Math.sin(p.ry || 0)
+      const dx = b.x - p.x
+      const dz = b.z - p.z
+      if (Math.abs(dx * c - dz * sn) > p.w / 2 || Math.abs(dx * sn + dz * c) > p.d / 2) continue
+      const t = p.y + p.h
+      if (t > b.y + b.h - 0.01 && t < b.y + 2.5) top = Math.max(top, t)
+    }
+    if (top > -Infinity) b.y = top - b.h + 0.02
+  }
+}
+
 export function buildLayout(doc) {
   const L = {
     trafficSigns: [],
@@ -1456,6 +1488,7 @@ export function buildLayout(doc) {
     }
     L.boxes = L.boxes.filter((b) => !b.fence || !(grid.get(Math.floor(b.x / G) + ',' + Math.floor(b.z / G)) || []).some((q) => segDist(b.x, b.z, q.seg) < q.h + 2))
   }
+  railsOverPaved(L)
   addDirectionSigns(L, doc)
   L.trainNet = buildTrainNet(L)
   L.densAt = makeDensity(L)
