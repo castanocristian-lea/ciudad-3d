@@ -8093,55 +8093,103 @@ function plazaFurniture(rnd, G, L) {
     up(cx, cz, 1.4, 17, 2.4)
     for (const [lx, lz, r] of [[6, 0, 0], [-6, 0, 0], [0, 6, 1], [0, -6, 1]]) if (free(cx + lx, cz + lz, 1)) L.boxes.push({ ...T.box(cx + lx, cz + lz, r ? 1.8 : 0.6, r ? 0.6 : 1.8, y, 0.45, '#5a4030') })
   }
-  // Fuentes octogonales (una en plazas chicas, dos en las grandes)
-  const spots = W * D > 4000 ? [[-W / 4, D / 5], [W / 4, -D / 5]] : W > 30 && D > 30 ? [[W * 0.25, D * 0.22]] : []
-  for (const [fx0, fz0] of spots) {
-    const f0 = near(fx0, fz0, 4, 14)
-    if (!f0 || (col && Math.hypot(f0[0] - col[0], f0[1] - col[1]) < 12)) continue
+  // Diseño según el tamaño: eje largo = a (lx si W ≥ D), corto = b. P(a, b) → coordenadas locales
+  const longX = W >= D
+  const LA = longX ? W : D
+  const LB = longX ? D : W
+  const P = (a, b) => (longX ? [a, b] : [b, a])
+  const used = []
+  const take = (lx, lz, r) => used.push([lx, lz, r])
+  const clearOf = (lx, lz, r) => used.every(([x, z, rr]) => Math.hypot(lx - x, lz - z) > r + rr)
+  const ok = (lx, lz, r) => free(lx, lz, r) && clearOf(lx, lz, r)
+  if (col) take(col[0], col[1], 7)
+  // Fuentes a lo largo del eje largo, cada ~80 m (sin la del centro, que es la columna)
+  const nF = Math.max(spotsFor(LA), W > 30 && D > 30 ? 1 : 0)
+  for (let k = 0; k < nF; k++) {
+    const a = nF === 1 ? LA * 0.25 : -LA / 2 + ((k + 0.5) * LA) / nF
+    if (Math.abs(a) < 20 && col) continue
+    const f0 = near(...P(a, nF === 1 ? LB * 0.2 : 0), 4, 14)
+    if (!f0 || !clearOf(f0[0], f0[1], 5)) continue
+    take(f0[0], f0[1], 6)
     const f = T.W(f0[0], f0[1])
     L.cyls.push({ x: f.x, y, z: f.z, r: 3.4, h: 0.7, color: '#a8a296' })
     L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 3.0, h: 0.25, color: '#4f7f9a' })
     L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 0.5, h: 2.4, color: '#a8a296' })
     L.cyls.push({ x: f.x, y: y + 2.9, z: f.z, r: 1.1, h: 0.25, color: '#a8a296' })
     up(f0[0], f0[1], 3.5, 3.6, 4.5)
+    // Bancos alrededor de la fuente
+    for (const [bx, bz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) if (free(f0[0] + bx, f0[1] + bz, 1)) L.boxes.push({ ...T.box(f0[0] + bx, f0[1] + bz, bz ? 1.8 : 0.6, bz ? 0.6 : 1.8, y, 0.45, '#5a4030') })
   }
-  // Faroles solo por el borde de afuera (cada 16 m)
-  const per = []
-  for (let lx = -W / 2 + 2; lx <= W / 2 - 2; lx += 16) per.push([lx, -D / 2 + 2], [lx, D / 2 - 2])
-  for (let lz = -D / 2 + 18; lz <= D / 2 - 18; lz += 16) per.push([-W / 2 + 2, lz], [W / 2 - 2, lz])
-  for (const [lx, lz] of per) if (free(lx, lz, 0.8)) L.lamps.push({ ...T.W(lx, lz), y, plaza: true })
-  // Anillo de 4 faroles alrededor de la columna
-  if (col) for (const [ax, az] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (free(col[0] + ax * 8, col[1] + az * 8, 0.8)) L.lamps.push({ ...T.W(col[0] + ax * 8, col[1] + az * 8), y, plaza: true })
-  // Tilos en las esquinas
-  if (W >= 24 && D >= 24) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (free(sx * (W / 2 - 5), sz * (D / 2 - 5), 3)) tree(rnd, L, T.W(sx * (W / 2 - 5), sz * (D / 2 - 5)), y, range(rnd, 1, 1.3))
-  // Mercado: fila de puestitos sobre el borde largo de abajo (y arriba si la plaza es honda), con luz cada uno
-  const rows = D > 70 ? [-D / 2 + 7, D / 2 - 7] : [-D / 2 + 7]
+  // Mercado: si la plaza es grande, un sector entero (un extremo del eje largo) con puestos en grilla; si no, una fila
   let nSt = 0
-  for (const lz of rows)
-    for (let lx = -W / 2 + 8; lx <= W / 2 - 8 && nSt < 40; lx += 5) {
-      if (!free(lx, lz, 2.4)) continue
-      nSt++
-      L.boxes.push(T.box(lx, lz, 3.2, 2.2, y, 1.1, '#8a5a34'))
-      L.boxes.push(T.box(lx, lz - Math.sign(lz) * 0.9, 3.2, 0.12, y + 1.1, 1.3, '#6b4528'))
-      L.roofs.push(T.box(lx, lz, 3.8, 2.8, y + 2.4, 1.0, pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22'])))
-      const q = T.W(lx, lz - Math.sign(lz) * 1.3)
-      L.lamps.push({ x: q.x, y: y + 2.2 - 5.85, z: q.z, bare: true, plaza: true })
-      for (let k = 0; k < 5; k++) {
-        const b = T.W(lx - 1.6 + k * 0.8, lz - Math.sign(lz) * 1.45)
-        L.cyls.push({ x: b.x, y: y + 2.3, z: b.z, r: 0.06, h: 0.1, color: k % 2 ? '#ffd76a' : '#ff9c4a' })
-      }
+  const stallAt = (lx, lz, face) => {
+    if (nSt >= 120 || !ok(lx, lz, 2.4)) return
+    nSt++
+    take(lx, lz, 2.4)
+    L.boxes.push(T.box(lx, lz, 3.2, 2.2, y, 1.1, '#8a5a34'))
+    L.boxes.push(T.box(lx, lz - face * 0.9, 3.2, 0.12, y + 1.1, 1.3, '#6b4528'))
+    L.roofs.push(T.box(lx, lz, 3.8, 2.8, y + 2.4, 1.0, pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22'])))
+    const q = T.W(lx, lz + face * 1.3)
+    L.lamps.push({ x: q.x, y: y + 2.2 - 5.85, z: q.z, bare: true, plaza: true })
+    for (let k = 0; k < 5; k++) {
+      const b = T.W(lx - 1.6 + k * 0.8, lz + face * 1.45)
+      L.cyls.push({ x: b.x, y: y + 2.3, z: b.z, r: 0.06, h: 0.1, color: k % 2 ? '#ffd76a' : '#ff9c4a' })
     }
-  // Café con sombrillas sobre el borde de arriba (si no hay mercado ahí)
-  if (D > 36 && rows.length === 1)
-    for (let i = 0; i < Math.min(10, Math.floor(W / 8)); i++) {
-      const lx = -W * 0.3 + i * 4
-      if (!free(lx, D / 2 - 6, 1.6)) continue
-      const q = T.W(lx, D / 2 - 6)
-      L.cyls.push({ x: q.x, y, z: q.z, r: 0.45, h: 0.75, color: '#e8e2d6' })
-      L.cyls.push({ x: q.x, y, z: q.z, r: 0.05, h: 2.4, color: '#5a5a5a' })
-      L.cyls.push({ x: q.x, y: y + 2.3, z: q.z, r: 1.4, h: 0.12, color: pick(rnd, ['#f2efe6', '#8a2a22', '#2f4f3a']) })
+  }
+  if (LA >= 120 && LB >= 50) {
+    // Sector de mercado: el último cuarto del eje largo, calles de mercado cada 9 m (puestos enfrentados)
+    const a0 = LA / 2 - Math.min(70, LA * 0.25)
+    for (let b = -LB / 2 + 14; b <= LB / 2 - 14; b += 9)
+      for (let a = a0; a <= LA / 2 - 8; a += 4.6) {
+        const face = Math.floor((b + LB / 2) / 9) % 2 ? 1 : -1
+        stallAt(...P(a, b), longX ? face : face)
+      }
+  } else for (let lx = -W / 2 + 8; lx <= W / 2 - 8; lx += 5) stallAt(lx, -D / 2 + 7, 1)
+  // Avenidas de tilos con bancos: dos hileras a lo largo del eje largo (a ±(LB/2 − 12)), un árbol cada 10 m
+  if (LB >= 40)
+    for (const sb of [-1, 1])
+      for (let a = -LA / 2 + 10; a <= LA / 2 - 10; a += 10) {
+        const [tx, tz] = P(a, sb * (LB / 2 - 12))
+        if (!ok(tx, tz, 3)) continue
+        take(tx, tz, 2)
+        tree(rnd, L, T.W(tx, tz), y, range(rnd, 1, 1.25))
+        const [bx, bz] = P(a + 5, sb * (LB / 2 - 12))
+        if (ok(bx, bz, 1)) L.boxes.push({ ...T.box(bx, bz, longX ? 1.8 : 0.6, longX ? 0.6 : 1.8, y, 0.45, '#5a4030') })
+      }
+  else if (W >= 24 && D >= 24) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (ok(sx * (W / 2 - 5), sz * (D / 2 - 5), 3)) tree(rnd, L, T.W(sx * (W / 2 - 5), sz * (D / 2 - 5)), y, range(rnd, 1, 1.3))
+  // Terrazas de café sobre los bordes largos (tramos de 5 mesas, alternando), fuera del mercado
+  if (LB > 36)
+    for (const sb of [-1, 1])
+      for (let a = -LA / 2 + 14; a <= LA / 2 - 14; a += 34)
+        for (let i = 0; i < 5; i++) {
+          const [cx, cz] = P(a + i * 4, sb * (LB / 2 - 5))
+          if (!ok(cx, cz, 1.6)) continue
+          take(cx, cz, 1.6)
+          const q = T.W(cx, cz)
+          L.cyls.push({ x: q.x, y, z: q.z, r: 0.45, h: 0.75, color: '#e8e2d6' })
+          L.cyls.push({ x: q.x, y, z: q.z, r: 0.05, h: 2.4, color: '#5a5a5a' })
+          L.cyls.push({ x: q.x, y: y + 2.3, z: q.z, r: 1.4, h: 0.12, color: pick(rnd, ['#f2efe6', '#8a2a22', '#2f4f3a']) })
+        }
+  // Faroles: grilla pareja de 20 m por toda la plaza (más el borde), donde no hay otra cosa
+  for (let lx = -W / 2 + 2; lx <= W / 2 - 2 + 0.01; lx += (W - 4) / Math.max(1, Math.round((W - 4) / 20)))
+    for (let lz = -D / 2 + 2; lz <= D / 2 - 2 + 0.01; lz += (D - 4) / Math.max(1, Math.round((D - 4) / 20))) {
+      if (!ok(lx, lz, 1.2)) continue
+      take(lx, lz, 1)
+      L.lamps.push({ ...T.W(lx, lz), y, plaza: true })
+    }
+  // Estatuas en los extremos del eje largo (plazas grandes), iluminadas
+  if (LA >= 150)
+    for (const sa of [-1, 1]) {
+      const p0 = near(...P(sa * (LA / 2 - 22), 0), 2.5, 14)
+      if (!p0 || !clearOf(p0[0], p0[1], 3)) continue
+      take(p0[0], p0[1], 3)
+      L.boxes.push(T.box(p0[0], p0[1], 2.4, 2.4, y, 2.2, '#b3ada2'))
+      L.boxes.push(T.box(p0[0], p0[1], 1.0, 0.8, y + 2.2, 2.4, '#6f7a5e'))
+      L.cyls.push({ ...T.W(p0[0], p0[1]), y: y + 4.6, r: 0.32, h: 0.5, color: '#6f7a5e' })
+      up(p0[0], p0[1], 1.3, 5.5, 2.4)
     }
 }
+const spotsFor = (LA) => (LA >= 160 ? Math.round(LA / 80) : LA >= 80 ? 2 : LA > 30 ? 1 : 0)
 // Calles que cruzan la plaza: marcadas (franja de granito oscuro + bordes claros sobre el empedrado), bolardos y
 // "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
 function plazaStreets(G, L, blocked) {
