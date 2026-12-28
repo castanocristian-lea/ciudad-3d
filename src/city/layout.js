@@ -1139,7 +1139,12 @@ export function buildLayout(doc) {
   for (const b of Object.values(doc.blocks)) if (!b.loose && TL[eraBase(b.era)]) for (const n of b.n) nodeEra[n] ||= eraBase(b.era)
   // Semáforos puestos a mano: su esquina lleva sendas en todas las calles (y si están en el medio de una cuadra, senda ahí)
   const userLights = Object.values(doc.places || {}).filter((q) => q.type === 'semaforo')
-  addCrossings(L, ends, half, nodeEra, nodeR, userLights)
+  {
+    // Todo lo que pone addCrossings (sendas, semáforos, postes, carteles) queda marcado xg: las plazas cerradas lo sacan
+    const n0 = { boxes: L.boxes.length, cyls: L.cyls.length, signals: L.signals.length, pedSigns: (L.pedSigns || []).length, dashes: L.dashes.length }
+    addCrossings(L, ends, half, nodeEra, nodeR, userLights)
+    for (const k of Object.keys(n0)) for (let i = n0[k]; i < (L[k] || []).length; i++) if (L[k][i]) L[k][i].xg = true
+  }
 
   // Manzanas
   for (const [id, block] of Object.entries(doc.blocks)) {
@@ -1302,7 +1307,13 @@ export function buildLayout(doc) {
       ROADWORKS.baranda(rnd, p, L, id)
       GATE_RECTS = []
     }
-    else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
+    else if (p.type === 'semaforo') {
+      // Piezas marcadas con su id: si queda dentro de una plaza cerrada se saca entero (poste, brazo y cabezas)
+      const n0 = { boxes: L.boxes.length, cyls: L.cyls.length, signals: L.signals.length, signs: L.signs.length }
+      ROADWORKS.semaforo(rnd, p, L, id)
+      for (const k of Object.keys(n0)) for (let i = n0[k]; i < L[k].length; i++) if (L[k][i]) L[k][i].xg = 'sem:' + id
+      ;(L.__sems ||= []).push({ id: 'sem:' + id, x: p.x, z: p.z })
+    } else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
     else if (MONUMENTS[p.type]) {
       MONUMENTS[p.type](rnd, p, L, id)
       if (LIT_MONUMENTS.has(p.type)) monumentLight(p, L)
@@ -9037,6 +9048,27 @@ const spotsFor = (LA) => (LA >= 160 ? Math.round(LA / 80) : LA >= 80 ? 2 : LA > 
 // "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
 function plazaStreets(G, L, blocked) {
   const inG = (x, z) => G.rects.some((r) => inRect(r, x, z))
+  // Plaza cerrada al tránsito: sin sendas, semáforos ni sus postes/carteles (quedaban cabezas de semáforo flotando),
+  // sin autos andando por adentro (Traffic no entra a calles con closed)
+  const semIn = new Set((L.__sems || []).filter((q) => inG(q.x, q.z)).map((q) => q.id))
+  for (const k of ['boxes', 'cyls', 'signals', 'signs', 'pedSigns', 'dashes']) if (L[k]) L[k] = L[k].filter((b) => !b.xg || (b.xg === true ? !inG(b.x, b.z) : !semIn.has(b.xg)))
+  L.trafficSigns = (L.trafficSigns || []).filter((t) => t.kind !== 'semaforo' || !inG(t.x, t.z))
+  L.lightSpots = (L.lightSpots || []).filter((t) => !inG(t.x, t.z))
+  // Líneas pintadas de las calles (eje, carriles, bordes) no van sobre el empedrado de la plaza
+  L.dashes = L.dashes.filter((b) => b.keep || !inG(b.x, b.z))
+  const PAINT = new Set(['#e6e3da', '#f1d25a', '#ffffff'])
+  L.boxes = L.boxes.filter((b) => !(b.h <= 0.02 && PAINT.has(b.color) && inG(b.x, b.z)))
+  for (const r of L.roads) {
+    if (!r.a || r.pts.length < 2) continue
+    if (inG(r.pts[0].x, r.pts[0].z)) delete L.lightNodes?.[r.a]
+    if (inG(r.pts[r.pts.length - 1].x, r.pts[r.pts.length - 1].z)) delete L.lightNodes?.[r.b]
+  }
+  L.cars = L.cars.filter((c) => !inG(c.x, c.z))
+  for (const r of L.roads) {
+    if (r.rail || r.kind === 'peatonal' || r.pts.length < 2) continue
+    const mid = r.pts[Math.floor(r.pts.length / 2)]
+    if (inG(mid.x, mid.z) && inG(r.pts[0].x, r.pts[0].z) && inG(r.pts[r.pts.length - 1].x, r.pts[r.pts.length - 1].z)) r.closed = true
+  }
   // Faroles: adentro de la plaza quedan solo los de la plaza (borde, columna, puestos) y las luces bare (reflectores,
   // luminarias puestas a mano); los de las calles que la cruzan (cada calle con los suyos, desparejos) se sacan y se
   // ponen parejos a los dos lados de cada calle marcada (c/20 m)
