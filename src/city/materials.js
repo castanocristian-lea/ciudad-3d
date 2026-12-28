@@ -357,12 +357,13 @@ function canvasTex(size, draw) {
   return t
 }
 // Racimo de hojas en grises (el color de cada árbol lo tiñe); más tupido en el centro
-const leafTex = canvasTex(256, (g, S) => {
+const leafTex = canvasTex(512, (g, S) => {
   let s = 7
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647)
-  for (let i = 0; i < 260; i++) {
+  // Hojas de ~25 cm (antes el doble: de cerca parecían óvalos gigantes); 4 veces más para que la copa quede igual de tupida
+  for (let i = 0; i < 1040; i++) {
     const a = r() * Math.PI * 2
-    const d = Math.sqrt(r()) * S * 0.46
+    const d = Math.sqrt(r()) * S * 0.47
     const x = S / 2 + Math.cos(a) * d
     const y = S / 2 + Math.sin(a) * d
     const v = 205 + Math.floor(r() * 50)
@@ -371,10 +372,10 @@ const leafTex = canvasTex(256, (g, S) => {
     g.translate(x, y)
     g.rotate(r() * Math.PI * 2)
     g.beginPath()
-    g.ellipse(0, 0, S * 0.045, S * 0.02, 0, 0, Math.PI * 2)
+    g.ellipse(0, 0, S * 0.024, S * 0.0105, 0, 0, Math.PI * 2)
     g.fill()
     g.fillStyle = `rgb(${v * 0.7},${v * 0.7},${v * 0.7})`
-    g.fillRect(-S * 0.04, -0.6, S * 0.08, 1.2)
+    g.fillRect(-S * 0.021, -0.6, S * 0.042, 1.2)
     g.restore()
   }
 })
