@@ -7307,9 +7307,18 @@ function pointOn(pts, s) {
 const SMALL_PLAT = 112
 function longPlatform(B, glow, L, T, p, w, d, y) {
   if (!p.railFit || w >= SMALL_PLAT) return
-  const ext = (SMALL_PLAT - w) / 2
+  const ext0 = (SMALL_PLAT - w) / 2
   const pz = -d / 2 + 3
+  // El andén termina donde empieza una calle (no se mete en el asfalto)
+  const inRoad = (L.__inRoad ||= makeInRoad(L))
   for (const sd of [-1, 1]) {
+    let ext = 0
+    while (ext < ext0) {
+      const q = T.W(sd * (w / 2 + ext + 1), pz)
+      if (inRoad(q.x, q.z, y, null, 1)) break
+      ext += 1
+    }
+    if (ext < 2) continue
     const cx = sd * (w / 2 + ext / 2)
     B(cx, pz, ext, 4, y, 0.8, '#bdbdbd')
     B(cx, pz - 1.9, ext, 0.16, y + 0.8, 0.02, '#f2d43a')

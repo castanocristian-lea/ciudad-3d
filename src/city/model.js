@@ -1881,6 +1881,72 @@ export function joinEndsOnRoads(doc) {
 // cada una a un lado de la misma vía: es UNA sola estación de ida y vuelta (pedido 28/12). Queda la más vieja con
 // p.twin = su reflejo del otro lado de la vía (layout dibuja ahí el segundo andén/refugio, sin otro edificio) y la otra
 // se borra (su nombre a mano, si la vieja no tenía, pasa a la que queda).
+// Estación chica terminal (la vía de tren termina junto a ella): la punta de la vía se estira por el andén hasta el
+// final del andén (56 m del centro) o hasta 1,5 m antes de una calle (pedido 28/12: "que las vías lleguen hasta el final
+// del andén"). Idempotente: si ya está en el final, no se mueve.
+export function extendTerminalTracks(doc) {
+  const st = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') !== 'central' && p.railFit)
+  if (!st.length) return doc
+  const all = [...deriveEdges(doc).values()]
+  const rails = all.filter((e) => e.rail === 'tren' && !e.station && !e.hidden)
+  const deg = {}
+  for (const e of rails) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+  const anyDeg = {}
+  for (const e of all) for (const n of [e.a, e.b]) anyDeg[n] = (anyDeg[n] || 0) + 1
+  const segs = []
+  for (const e of all) {
+    if (e.rail || e.bridge || e.kind === 'peatonal') continue
+    const hw = (e.hw || KIND_HW[e.kind] || (doc.road || 10) / 2) + 1.5
+    const sp = sampleEdge(doc, e.a, e.b)
+    for (let i = 1; i < sp.length; i++) segs.push([sp[i - 1], sp[i], hw])
+  }
+  const onStreet = (x, z) =>
+    segs.some(([A, B, hw]) => {
+      const ex = B.x - A.x
+      const ez = B.z - A.z
+      const u = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / (ex * ex + ez * ez || 1)))
+      return Math.hypot(x - A.x - ex * u, z - A.z - ez * u) < hw
+    })
+  let nodes = null
+  for (const [, p] of st) {
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    const loc = (q) => ({ lx: (q.x - p.x) * c - (q.z - p.z) * sn, lz: (q.x - p.x) * sn + (q.z - p.z) * c })
+    for (const e of rails) {
+      for (const [E, O] of [[e.a, e.b], [e.b, e.a]]) {
+        if (deg[E] !== 1 || anyDeg[E] !== 1) continue
+        const N = (nodes || doc.nodes)[E]
+        const L0 = loc(N)
+        if (Math.abs(L0.lx) > 56 || Math.abs(L0.lz) > (p.d || 14) / 2 + 12) continue
+        // Rumbo de salida de la punta (último tramo de la curva)
+        const sp = sampleEdge(doc, O, E)
+        const P1 = sp[sp.length - 2]
+        const P2 = sp[sp.length - 1]
+        const l = Math.hypot(P2.x - P1.x, P2.z - P1.z) || 1
+        const ux = (P2.x - P1.x) / l
+        const uz = (P2.z - P1.z) / l
+        let t = 0
+        let hit = false
+        while (t < 80) {
+          const x = N.x + ux * (t + 1)
+          const z = N.z + uz * (t + 1)
+          if (Math.abs(loc({ x, z }).lx) > 56) break
+          if (onStreet(x, z)) {
+            hit = true
+            break
+          }
+          t += 1
+        }
+        if (t < 2) continue
+        nodes ||= { ...doc.nodes }
+        nodes[E] = { ...N, x: N.x + ux * t, z: N.z + uz * t }
+        void hit
+      }
+    }
+  }
+  return nodes ? { ...doc, nodes } : doc
+}
+
 export function mergeFacingStops(doc) {
   const kindOf = (p) => (p.type === 'tren' || p.type === 'tranvia') && (p.variant || 'central') !== 'central' && p.variant !== 'centro' ? p.type : null
   const list = Object.entries(doc.places || {}).filter(([, p]) => kindOf(p))
@@ -2364,7 +2430,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(mergeFacingStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))), null, true)
+  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
