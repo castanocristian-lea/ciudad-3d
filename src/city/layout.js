@@ -10942,7 +10942,7 @@ function prisonLife(rnd, F, L, t, gU, adm, nPab) {
   // Gente: presos (naranja) y guardias (azul oscuro con gorra)
   const PRESO = { coat: '#e8772e', pants: '#e8772e', cap: null }
   const GUARD = { coat: '#1f2f4a', pants: '#1b2430', cap: '#141c2a' }
-  const area = (b, n, guards) => (L.crowdAreas ||= []).push({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry, y: null, n, looks: [{ ...GUARD, p: guards }, { ...PRESO, p: 1 - guards }] })
+  const area = (b, n, guards) => (L.crowdAreas ||= []).push({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry, n, looks: [{ ...GUARD, p: guards }, { ...PRESO, p: 1 - guards }] })
   const yard = F.box(0.16, 0.84, 0.745, 0.935)
   area(yard, Math.max(8, Math.min(28, Math.round((yard.w * yard.d) / 60))), 0.12)
   area(F.box(0.1, 0.9, 0.215, 0.285), Math.max(4, Math.min(14, Math.round(F.lenU / 8))), 0.45)
