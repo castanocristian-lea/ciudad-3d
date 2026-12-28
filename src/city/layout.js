@@ -1142,7 +1142,20 @@ export function buildLayout(doc) {
       })
     }
   }
+  // Plazas Praga pegadas (≤ 6 m) = UNA plaza: un solo amoblamiento coherente para el grupo, calles que la cruzan
+  // marcadas y peatonales, y nada encima de calles ni vías (pedido 28/12)
+  const PLAZA = plazaGroups(places)
+  L.plazaGroups = PLAZA.groups
+  const blockedAt = PLAZA.groups.length ? makeBlockedAt(L) : null
   for (const [id, p0] of places) {
+    // Objetos sueltos dentro de una plaza que caen sobre una calle o vía: no se dibujan (queda el hit para elegirlos)
+    if (blockedAt && PLAZA_STUFF.has(p0.type) && PLAZA.at(p0.x, p0.z)) {
+      const sz = PLACES[p0.type] ? sizeOf(p0) : { w: 2, d: 2 }
+      if (blockedAt(p0.x, p0.z, Math.min(4, Math.max(sz.w || 1, sz.d || 1) / 2), p0.y)) {
+        L.hits.push({ id, x: p0.x, y: p0.y || 0, z: p0.z, w: 2, d: 2, h: 3, ry: p0.ry || 0 })
+        continue
+      }
+    }
     // Épocas nuevas: el local se arma con la arquitectura de su familia (los colores salen de la época real)
     const p = p0.era || MONUMENTS[p0.type] ? { ...p0, era: eraBase(p0.era), era0: p0.era, variant: MONUMENTS[p0.type] ? eraBase(p0.variant) : p0.variant } : p0
     const rnd = mulberry32(p.seed)
@@ -1157,7 +1170,12 @@ export function buildLayout(doc) {
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
-    else if (p.type === 'puesto') stall(rnd, p, L, id)
+    else if (p.type === 'puesto') {
+      stall(rnd, p, L, id)
+      // Luz del puesto bajo el alero (de noche)
+      const q = placeFrame(p).W(0, 0.9)
+      L.lamps.push({ x: q.x, y: p.y + 2.15 - 5.85, z: q.z, bare: true })
+    }
     else if (p.type === 'barco') boat(rnd, { ...p, y: Math.max(p.y, WATER_Y) }, L, id)
     else if (p.type === 'arbol') {
       // Árbol suelto: tamaño y tono un poco distintos cada vez
@@ -1192,7 +1210,10 @@ export function buildLayout(doc) {
       GATE_RECTS = []
     }
     else if (ROADWORKS[p.type]) ROADWORKS[p.type](rnd, p, L, id)
-    else if (MONUMENTS[p.type]) MONUMENTS[p.type](rnd, p, L, id)
+    else if (MONUMENTS[p.type]) {
+      MONUMENTS[p.type](rnd, p, L, id)
+      if (LIT_MONUMENTS.has(p.type)) monumentLight(p, L)
+    }
     else if (p.type === 'castillo') {
       const mark = { towers: L.towers.length, houses: L.houses.length, shops: L.shops.length, boxes: L.boxes.length }
       castle(rnd, p, L, id)
@@ -1213,6 +1234,7 @@ export function buildLayout(doc) {
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
   removeInsideBuildings(L)
+  if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L)
   clearPolesFromRoads(L, doc)
   tramBedRuns(L)
   clearStationPlatforms(L, doc)
@@ -1497,6 +1519,8 @@ export function buildLayout(doc) {
     t.dens = m ? L.densAt(m.x, m.z) : 0
   }
   addCars(L, doc, prints)
+  // Plazas peatonales: sin autos adentro (estacionados ni andando)
+  if (PLAZA.groups.length) L.cars = L.cars.filter((c) => !PLAZA.at(c.x, c.z, 1))
   return L
 }
 
@@ -7904,6 +7928,260 @@ const GARDENS = {
   },
 }
 
+// ---------- Plazas Praga agrupadas ----------
+const PLAZA_STUFF = new Set(['puesto', 'fuente', 'estatua', 'obelisco', 'torre', 'mastil', 'luminaria', 'arbol', 'carruaje'])
+const LIT_MONUMENTS = new Set(['estatua', 'fuente', 'obelisco', 'torre', 'mastil'])
+// Reflectores al pie de un monumento suelto: uno por cara del rectángulo del monumento
+function monumentLight(p, L) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const H = Math.min(Math.max(3, h || 6), 30)
+  const hw = Math.max(1, (w || 2) / 2)
+  const hd = Math.max(1, (d || 2) / 2)
+  for (const [lx, lz, half, len, face] of [[1, 0, hw, d, Math.PI / 2], [-1, 0, hw, d, -Math.PI / 2], [0, 1, hd, w, 0], [0, -1, hd, w, Math.PI]]) {
+    const q = T.W(lx * (half + 0.1), lz * (half + 0.1))
+    const f = T.W(lx * (half + 1.4), lz * (half + 1.4))
+    L.uplights.push({ ...q, y: p.y || 0, ry: (p.ry || 0) + face, w: Math.max(1.5, Math.min(len || 2, 14)), h: H, fx: f })
+  }
+}
+function plazaGroups(places) {
+  const list = places.filter(([, p]) => p.type === 'parque' && (p.variant === 'praga' || p.variant === 'pragaAmueblada') && p.w && p.d)
+  const rects = list.map(([id, p]) => ({ id, p, x: p.x, z: p.z, w: p.w, d: p.d, ry: p.ry || 0 }))
+  const corners = (r, pad = 0) => {
+    const c = Math.cos(r.ry)
+    const s = Math.sin(r.ry)
+    const out = []
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const lx = (a * (r.w + pad)) / 2
+      const lz = (b * (r.d + pad)) / 2
+      out.push({ x: r.x + lx * c + lz * s, z: r.z - lx * s + lz * c })
+    }
+    return out
+  }
+  const touch = (A, B) => {
+    const Ae = { ...A, w: A.w + 12, d: A.d + 12 }
+    const Be = { ...B, w: B.w + 12, d: B.d + 12 }
+    return corners(B).some((q) => inRect(Ae, q.x, q.z)) || corners(A).some((q) => inRect(Be, q.x, q.z))
+  }
+  const par = rects.map((_, i) => i)
+  const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])))
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) if (Math.hypot(rects[i].x - rects[j].x, rects[i].z - rects[j].z) < (Math.hypot(rects[i].w, rects[i].d) + Math.hypot(rects[j].w, rects[j].d)) / 2 + 8 && touch(rects[i], rects[j])) par[find(i)] = find(j)
+  const by = new Map()
+  rects.forEach((r, i) => {
+    const k = find(i)
+    if (!by.has(k)) by.set(k, [])
+    by.get(k).push(r)
+  })
+  const num = (id) => parseInt(String(id).replace(/\D/g, ''), 10) || 0
+  const groups = []
+  for (const mem of by.values()) {
+    mem.sort((a, b) => num(a.id) - num(b.id))
+    const furnishedM = mem.filter((r) => r.p.variant === 'pragaAmueblada')
+    const lead = furnishedM[0] || mem[0]
+    const ry = lead.ry
+    const c = Math.cos(ry)
+    const s = Math.sin(ry)
+    let x0 = Infinity
+    let x1 = -Infinity
+    let z0 = Infinity
+    let z1 = -Infinity
+    for (const r of mem)
+      for (const q of corners(r).slice(0, 4)) {
+        const dx = q.x - lead.x
+        const dz = q.z - lead.z
+        const lx = dx * c - dz * s
+        const lz = dx * s + dz * c
+        x0 = Math.min(x0, lx)
+        x1 = Math.max(x1, lx)
+        z0 = Math.min(z0, lz)
+        z1 = Math.max(z1, lz)
+      }
+    const mx = (x0 + x1) / 2
+    const mz = (z0 + z1) / 2
+    groups.push({
+      ids: new Set(mem.map((r) => r.id)),
+      rects: mem,
+      leader: lead.id,
+      furnished: furnishedM.length > 0,
+      seed: lead.p.seed || 1,
+      y: Math.max(...mem.map((r) => r.p.y || 0)) + 0.3,
+      rect: { x: lead.x + mx * c + mz * s, z: lead.z - mx * s + mz * c, ry, w: x1 - x0, d: z1 - z0 },
+    })
+  }
+  const at = (x, z, pad = 0) => groups.some((G) => G.rects.some((r) => inRect({ ...r, w: r.w + pad, d: r.d + pad }, x, z)))
+  return { groups, at }
+}
+// ¿(x, z) con radio r pisa una calle (calzada + 0,6) o una vía (lecho)? Grilla de 24 m sobre L.roads (con vías)
+function makeBlockedAt(L) {
+  const G = new Map()
+  const C = 24
+  const half = (r) => (r.rail === 'tren' ? 5.3 : r.rail === 'tranvia' ? 3.6 : (r.half || 4) + 0.6)
+  L.roads.forEach((r, ri) => {
+    if (r.kind === 'peatonal' || r.air || r.lot || r.gas) return
+    const h = half(r) + 4
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i]
+      const b = r.pts[i + 1]
+      for (let gx = Math.floor((Math.min(a.x, b.x) - h) / C); gx <= Math.floor((Math.max(a.x, b.x) + h) / C); gx++)
+        for (let gz = Math.floor((Math.min(a.z, b.z) - h) / C); gz <= Math.floor((Math.max(a.z, b.z) + h) / C); gz++) {
+          const k = gx + ',' + gz
+          if (!G.has(k)) G.set(k, [])
+          G.get(k).push([ri, i])
+        }
+    }
+  })
+  return (x, z, rad = 0, y = null) => {
+    for (const [ri, i] of G.get(Math.floor(x / C) + ',' + Math.floor(z / C)) || []) {
+      const r = L.roads[ri]
+      const a = r.pts[i]
+      const b = r.pts[i + 1]
+      const dx = b.x - a.x
+      const dz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)))
+      if (y != null && Math.abs((a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * t - y) > 3) continue
+      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < half(r) + rad) return true
+    }
+    return false
+  }
+}
+// Amoblamiento de la plaza (o grupo de plazas) entero: columna en el centro, fuentes, faroles por el borde, mercado en
+// fila, café, tilos y bancos — corriendo/salteando lo que caería sobre una calle o una vía; todo iluminado de noche
+function plazaFurniture(rnd, G, L) {
+  const blocked = makeBlockedAt(L)
+  const R = G.rect
+  const T = placeFrame(R)
+  const y = G.y
+  const W = R.w
+  const D = R.d
+  const inPlaza = (lx, lz, pad = 0) => {
+    const q = T.W(lx, lz)
+    return G.rects.some((r) => inRect({ ...r, w: r.w - pad * 2, d: r.d - pad * 2 }, q.x, q.z))
+  }
+  const free = (lx, lz, rad) => {
+    const q = T.W(lx, lz)
+    return inPlaza(lx, lz, rad) && !blocked(q.x, q.z, rad, y)
+  }
+  // Lugar libre más cercano a (lx, lz) (espiral de 4 m)
+  const near = (lx, lz, rad, maxR = Math.max(W, D) / 3) => {
+    if (free(lx, lz, rad)) return [lx, lz]
+    for (let rr = 4; rr <= maxR; rr += 4)
+      for (let a = 0; a < 16; a++) {
+        const x = lx + Math.cos((a / 16) * Math.PI * 2) * rr
+        const z = lz + Math.sin((a / 16) * Math.PI * 2) * rr
+        if (free(x, z, rad)) return [x, z]
+      }
+    return null
+  }
+  const up = (lx, lz, half, H, w) => {
+    for (const [ax, az, face] of [[1, 0, Math.PI / 2], [-1, 0, -Math.PI / 2], [0, 1, 0], [0, -1, Math.PI]]) {
+      const q = T.W(lx + ax * half, lz + az * half)
+      L.uplights.push({ ...q, y, ry: R.ry + face, w, h: H, fx: T.W(lx + ax * (half + 1.3), lz + az * (half + 1.3)) })
+    }
+  }
+  // Columna (tipo Mariánský sloup)
+  const col = near(0, 0, 4)
+  if (col) {
+    const [cx, cz] = col
+    const c = T.W(cx, cz)
+    L.boxes.push(T.box(cx, cz, 6, 6, y, 0.5, '#8d8a84'))
+    L.boxes.push(T.box(cx, cz, 4.6, 4.6, y + 0.5, 0.5, '#9a978f'))
+    L.boxes.push(T.box(cx, cz, 2.6, 2.6, y + 1, 2.2, '#b3ada2'))
+    L.cyls.push({ x: c.x, y: y + 3.2, z: c.z, r: 0.45, h: 11, color: '#c9c2b4' })
+    L.boxes.push(T.box(cx, cz, 1.3, 1.3, y + 14.2, 0.5, '#b3ada2'))
+    L.cyls.push({ x: c.x, y: y + 14.7, z: c.z, r: 0.32, h: 1.9, color: '#d4af37' })
+    L.cyls.push({ x: c.x, y: y + 16.6, z: c.z, r: 0.18, h: 0.4, color: '#e0bd4a' })
+    up(cx, cz, 1.4, 17, 2.4)
+    for (const [lx, lz, r] of [[6, 0, 0], [-6, 0, 0], [0, 6, 1], [0, -6, 1]]) if (free(cx + lx, cz + lz, 1)) L.boxes.push({ ...T.box(cx + lx, cz + lz, r ? 1.8 : 0.6, r ? 0.6 : 1.8, y, 0.45, '#5a4030') })
+  }
+  // Fuentes octogonales (una en plazas chicas, dos en las grandes)
+  const spots = W * D > 4000 ? [[-W / 4, D / 5], [W / 4, -D / 5]] : W > 30 && D > 30 ? [[W * 0.25, D * 0.22]] : []
+  for (const [fx0, fz0] of spots) {
+    const f0 = near(fx0, fz0, 4, 14)
+    if (!f0 || (col && Math.hypot(f0[0] - col[0], f0[1] - col[1]) < 12)) continue
+    const f = T.W(f0[0], f0[1])
+    L.cyls.push({ x: f.x, y, z: f.z, r: 3.4, h: 0.7, color: '#a8a296' })
+    L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 3.0, h: 0.25, color: '#4f7f9a' })
+    L.cyls.push({ x: f.x, y: y + 0.5, z: f.z, r: 0.5, h: 2.4, color: '#a8a296' })
+    L.cyls.push({ x: f.x, y: y + 2.9, z: f.z, r: 1.1, h: 0.25, color: '#a8a296' })
+    up(f0[0], f0[1], 3.5, 3.6, 4.5)
+  }
+  // Faroles solo por el borde de afuera (cada 16 m)
+  const per = []
+  for (let lx = -W / 2 + 2; lx <= W / 2 - 2; lx += 16) per.push([lx, -D / 2 + 2], [lx, D / 2 - 2])
+  for (let lz = -D / 2 + 18; lz <= D / 2 - 18; lz += 16) per.push([-W / 2 + 2, lz], [W / 2 - 2, lz])
+  for (const [lx, lz] of per) if (free(lx, lz, 0.8)) L.lamps.push({ ...T.W(lx, lz), y })
+  // Tilos en las esquinas
+  if (W >= 24 && D >= 24) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (free(sx * (W / 2 - 5), sz * (D / 2 - 5), 3)) tree(rnd, L, T.W(sx * (W / 2 - 5), sz * (D / 2 - 5)), y, range(rnd, 1, 1.3))
+  // Mercado: fila de puestitos sobre el borde largo de abajo (y arriba si la plaza es honda), con luz cada uno
+  const rows = D > 70 ? [-D / 2 + 7, D / 2 - 7] : [-D / 2 + 7]
+  let nSt = 0
+  for (const lz of rows)
+    for (let lx = -W / 2 + 8; lx <= W / 2 - 8 && nSt < 40; lx += 5) {
+      if (!free(lx, lz, 2.4)) continue
+      nSt++
+      L.boxes.push(T.box(lx, lz, 3.2, 2.2, y, 1.1, '#8a5a34'))
+      L.boxes.push(T.box(lx, lz - Math.sign(lz) * 0.9, 3.2, 0.12, y + 1.1, 1.3, '#6b4528'))
+      L.roofs.push(T.box(lx, lz, 3.8, 2.8, y + 2.4, 1.0, pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22'])))
+      const q = T.W(lx, lz - Math.sign(lz) * 1.3)
+      L.lamps.push({ x: q.x, y: y + 2.2 - 5.85, z: q.z, bare: true })
+      for (let k = 0; k < 5; k++) {
+        const b = T.W(lx - 1.6 + k * 0.8, lz - Math.sign(lz) * 1.45)
+        L.cyls.push({ x: b.x, y: y + 2.3, z: b.z, r: 0.06, h: 0.1, color: k % 2 ? '#ffd76a' : '#ff9c4a' })
+      }
+    }
+  // Café con sombrillas sobre el borde de arriba (si no hay mercado ahí)
+  if (D > 36 && rows.length === 1)
+    for (let i = 0; i < Math.min(10, Math.floor(W / 8)); i++) {
+      const lx = -W * 0.3 + i * 4
+      if (!free(lx, D / 2 - 6, 1.6)) continue
+      const q = T.W(lx, D / 2 - 6)
+      L.cyls.push({ x: q.x, y, z: q.z, r: 0.45, h: 0.75, color: '#e8e2d6' })
+      L.cyls.push({ x: q.x, y, z: q.z, r: 0.05, h: 2.4, color: '#5a5a5a' })
+      L.cyls.push({ x: q.x, y: y + 2.3, z: q.z, r: 1.4, h: 0.12, color: pick(rnd, ['#f2efe6', '#8a2a22', '#2f4f3a']) })
+    }
+}
+// Calles que cruzan la plaza: marcadas (franja de granito oscuro + bordes claros sobre el empedrado), bolardos y
+// "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
+function plazaStreets(G, L) {
+  const inG = (x, z) => G.rects.some((r) => inRect(r, x, z))
+  for (const r of L.roads) {
+    if (r.rail || r.hidden || r.kind === 'peatonal' || r.pts.length < 2) continue
+    const P = densify(r.pts, 2)
+    const ins = P.map((q) => inG(q.x, q.z))
+    if (!ins.some(Boolean)) continue
+    const half = r.half || 4
+    for (let i = 1; i < P.length; i++) {
+      const A = P[i - 1]
+      const B = P[i]
+      const l = Math.hypot(B.x - A.x, B.z - A.z)
+      if (l < 0.01) continue
+      const ry = Math.atan2(B.x - A.x, B.z - A.z)
+      const mx = (A.x + B.x) / 2
+      const mz = (A.z + B.z) / 2
+      if (ins[i] && ins[i - 1]) {
+        L.boxes.push({ x: mx, y: G.y - 0.005, z: mz, w: half * 2, d: l + 0.04, h: 0.025, ry, color: '#57544f', keep: true })
+        for (const sd of [-1, 1]) {
+          const nx = Math.cos(ry) * (half - 0.2) * sd
+          const nz = -Math.sin(ry) * (half - 0.2) * sd
+          L.boxes.push({ x: mx + nx, y: G.y, z: mz + nz, w: 0.3, d: l + 0.04, h: 0.03, ry, color: '#ddd6c6', keep: true })
+        }
+      }
+      // Entrada a la plaza: bolardos de lado a lado (salvo sobre los rieles) y prohibido el paso
+      if (ins[i] !== ins[i - 1]) {
+        const tram = r.lane === 'tranvia' || r.lane === 'tren'
+        for (let o = -half + 0.6; o <= half - 0.6; o += 1.6) {
+          if (tram && Math.abs(o) < 3.6 + (r.kind === 'avenida' || r.kind === 'bulevar' ? 0 : 0)) continue
+          const x = mx + Math.cos(ry) * o
+          const z = mz - Math.sin(ry) * o
+          L.cyls.push({ x, y: G.y - 0.3, z, r: 0.13, h: 1.2, color: '#2f3336' })
+          L.cyls.push({ x, y: G.y + 0.6, z, r: 0.14, h: 0.1, color: '#e8e4da' })
+        }
+        ;(L.trafficSigns ||= []).push({ x: mx, z: mz, fy: ry + Math.PI / 2, kind: 'prohibido', limit: 0, barrier: true })
+      }
+    }
+  }
+}
+
 function pragueSquare(rnd, p, L) {
   const T = placeFrame(p)
   const y = p.y + 0.3
@@ -7964,7 +8242,12 @@ function freePark(rnd, p, L, id) {
   const T = placeFrame(p)
   const y = p.y + 0.3
   if (p.variant === 'praga' || p.variant === 'pragaAmueblada' || GARDENS[p.variant]) {
-    ;(GARDENS[p.variant] || pragueSquare)(rnd, p, L)
+    const G = (L.plazaGroups || []).find((g) => g.ids.has(id))
+    if (G && !GARDENS[p.variant]) {
+      // Plaza Praga (sola o en grupo): empedrado propio; el amoblamiento lo pone una vez el líder del grupo
+      pragueSquare(rnd, { ...p, variant: 'praga' }, L)
+      if (G.leader === id && G.furnished) plazaFurniture(mulberry32(G.seed), G, L)
+    } else (GARDENS[p.variant] || pragueSquare)(rnd, p, L)
     L.hits.push({ id, ...T.W(0, 0), y: p.y, w: p.w, d: p.d, h: 1, ry: p.ry })
     if (p.name) L.labels.push({ id, text: p.name, ...T.W(0, 0), y: y + 20 })
     return
