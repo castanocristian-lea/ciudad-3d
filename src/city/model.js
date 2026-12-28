@@ -282,12 +282,16 @@ export function snapSignals(doc) {
 // - desvío (3 vías, dos casi en línea ≥ 150° y la tercera saliendo a ≤ 75° de una): el cambio se corre hacia atrás por
 //   la principal (t) y el ramal sale en curva tangente (control = la esquina vieja); las líneas que iban por el ramal
 //   pasan por la curva nueva. Idempotente: lo ya redondeado tiene curva y se saltea.
-export function roundTrainCorners(doc) {
+export const roundTrainCorners = (doc) => roundRailCorners(doc, 'tren', 160)
+// Tranvía (28/12, captura 22:26 "intersecciones con curvas con sentido"): mismo redondeo con radio de tranvía (25 m)
+export const roundTramCorners = (doc) => roundRailCorners(doc, 'tranvia', 25)
+
+function roundRailCorners(doc, kind, RAD) {
   let d = doc
-  const RAD = 160
+  const nearRing = (P) => Object.values(d.roundabouts || {}).some((r) => Math.hypot(P.x - r.x, P.z - r.z) < (r.R || 20) + 12)
   const okSt = (k) => {
     const st = d.streets?.[k]
-    return st && st.rail === 'tren' && !st.bridge && !st.station && !st.depot && !st.lv && !d.curves?.[k] && !d.lanes?.[k]
+    return st && st.rail === kind && !st.bridge && !st.station && !st.depot && !st.lv && !d.curves?.[k] && !d.lanes?.[k]
   }
   const unit = (n, o) => {
     const P = d.nodes[n]
@@ -314,7 +318,8 @@ export function roundTrainCorners(doc) {
     for (const k of Object.keys(d.streets || {})) for (const n of k.split('|')) (at[n] ||= []).push(k)
     let done = false
     for (const [n, ks] of Object.entries(at)) {
-      if (skip.has(n) || inBlock.has(n) || ring.has(n) || String(n).startsWith('dep') || d.nodes[n]?.lv || !d.nodes[n]) continue
+      const fixed = inBlock.has(n)
+      if (skip.has(n) || (fixed && kind !== 'tranvia') || ring.has(n) || String(n).startsWith('dep') || d.nodes[n]?.lv || !d.nodes[n] || (kind === 'tranvia' && nearRing(d.nodes[n]))) continue
       if ((ks.length !== 2 && ks.length !== 3) || !ks.every(okSt)) continue
       const other = (k) => k.split('|').find((x) => x !== n)
       const U = ks.map((k) => unit(n, other(k)))
@@ -325,8 +330,11 @@ export function roundTrainCorners(doc) {
           skip.add(n)
           continue
         }
-        const t = Math.min(RAD * Math.tan(th / 2), U[0].l * 0.45, U[1].l * 0.45)
-        if (t < 3) {
+        const K = kind === 'tranvia' ? 0.7 : 0.45
+        // Tranvía: lo que queda de cada tramo ≥ 15 m (repairTramNet funde los < 14 m y no sería estable)
+        const keep = kind === 'tranvia' ? 15 : 0
+        const t = Math.min(RAD * Math.tan(th / 2), U[0].l * K, U[1].l * K, U[0].l - keep, U[1].l - keep)
+        if (t < 3 || (fixed && ks.length !== 2)) {
           skip.add(n)
           continue
         }
@@ -343,6 +351,34 @@ export function roundTrainCorners(doc) {
         if (!ib) {
           skip.add(n)
           continue
+        }
+        if (fixed) {
+          // Esquina de manzana (no se mueve): la vía deja de pasar por ella y va de A a B en curva (control en la esquina)
+          const k1 = edgeKey(ia, n)
+          const k2 = edgeKey(n, ib)
+          const kN = edgeKey(ia, ib)
+          const [na, nb] = kN.split('|')
+          const streets = { ...d.streets, [kN]: { ...d.streets[k1], a: na, b: nb } }
+          delete streets[k1]
+          delete streets[k2]
+          const next = { ...d, streets, curves: { ...(d.curves || {}), [kN]: { x: O.x, z: O.z } } }
+          if (d.lines) {
+            const lines = {}
+            for (const [lid, l] of Object.entries(d.lines)) {
+              const Ks = l.keys || []
+              const out = []
+              for (let i = 0; i < Ks.length; i++) {
+                if ((Ks[i] === k1 && Ks[i + 1] === k2) || (Ks[i] === k2 && Ks[i + 1] === k1)) (out.push(kN), i++)
+                else if (Ks[i] !== k1 && Ks[i] !== k2) out.push(Ks[i])
+              }
+              lines[lid] = out.length === Ks.length && out.every((k, i) => k === Ks[i]) ? l : { ...l, keys: out }
+            }
+            next.lines = lines
+          }
+          d = next
+          skip.add(n)
+          done = true
+          break
         }
         d = { ...d, nodes: { ...d.nodes, [n]: { ...d.nodes[n], x: 0.25 * A.x + 0.5 * O.x + 0.25 * B.x, z: 0.25 * A.z + 0.5 * O.z + 0.25 * B.z } }, curves: { ...(d.curves || {}), [edgeKey(ia, n)]: { x: (A.x + O.x) / 2, z: (A.z + O.z) / 2 }, [edgeKey(n, ib)]: { x: (O.x + B.x) / 2, z: (O.z + B.z) / 2 } } }
         skip.add(n)
@@ -364,8 +400,13 @@ export function roundTrainCorners(doc) {
         skip.add(n)
         continue
       }
-      const t = Math.min(RAD * Math.tan(phi / 2), U[m2].l * 0.45, U[bi].l * 0.45)
-      if (t < 4) {
+      if (fixed) {
+        skip.add(n)
+        continue
+      }
+      const keepD = kind === 'tranvia' ? 15 : 0
+      const t = Math.min(RAD * Math.tan(phi / 2), U[m2].l * 0.45, U[bi].l * 0.45, U[m2].l - keepD, U[bi].l - keepD)
+      if (t < Math.max(4, keepD)) {
         skip.add(n)
         continue
       }
@@ -3267,7 +3308,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario

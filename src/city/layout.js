@@ -212,10 +212,11 @@ function blockRing(doc, block) {
 // (cajas finas del color de riel) se suben hasta asomar 2 cm sobre el piso empedrado que tienen debajo
 const RAIL_COLORS = new Set(['#c9ced3', '#6f7276'])
 function railsOverPaved(L) {
-  if (!L.paved?.length) return
+  const covers = [...(L.paved || []), ...(L.__railCover || [])]
+  if (!covers.length) return
   const G = 32
   const grid = new Map()
-  for (const p of L.paved) {
+  for (const p of covers) {
     const r = Math.hypot(p.w || 0, p.d || 0) / 2
     for (let i = Math.floor((p.x - r) / G); i <= Math.floor((p.x + r) / G); i++)
       for (let j = Math.floor((p.z - r) / G); j <= Math.floor((p.z + r) / G); j++) {
@@ -10149,7 +10150,10 @@ function plazaStreets(G, L, blocked) {
       const mx = (A.x + B.x) / 2
       const mz = (A.z + B.z) / 2
       if (ins[i] && ins[i - 1]) {
-        L.boxes.push({ x: mx, y: G.y - 0.005, z: mz, w: half * 2, d: l + 0.04, h: 0.025, ry, color: '#57544f', keep: true })
+        const strip = { x: mx, y: G.y - 0.005, z: mz, w: half * 2, d: l + 0.04, h: 0.025, ry, color: '#57544f', keep: true }
+        L.boxes.push(strip)
+        // Los rieles de la calle tienen que asomar sobre la franja (railsOverPaved)
+        ;(L.__railCover ||= []).push(strip)
         r.__plazaRun = (r.__plazaRun || 0) + l
         if (r.__plazaRun >= 20) {
           r.__plazaRun = 0
