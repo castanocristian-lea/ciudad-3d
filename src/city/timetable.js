@@ -61,18 +61,18 @@ export function lineTimetable(doc, id) {
   }
   // Estaciones junto al recorrido
   let stops = []
-  for (const p of Object.values(doc.places || {})) {
+  for (const [pid, p] of Object.entries(doc.places || {})) {
     if (p.type !== kind) continue
     const central = (p.variant || 'central') === 'central'
     if (kind === 'tranvia' && central) continue // cochera
     const q = project(p.x, p.z)
     const lim = kind === 'tren' ? (central ? S.near : 32) : S.near
     if (!q || q.d > lim) continue
-    stops.push({ name: p.name || (central ? 'Estación Central' : kind === 'tren' ? 'Estación' : 'Parada'), s: q.s, central })
+    stops.push({ id: pid, name: p.name || (central ? 'Estación Central' : kind === 'tren' ? 'Estación' : 'Parada'), s: q.s, central })
   }
   stops.sort((a, b) => a.s - b.s)
   stops = stops.filter((st, i) => !i || st.s - stops[i - 1].s > 25)
-  if (type === 'rapido') stops = stops.filter((st, i) => st.central || i === 0 || i === stops.length - 1)
+  if (type === 'rapido') stops = stops.filter((st, i) => st.central || (l.stops || []).includes(st.id) || i === 0 || i === stops.length - 1)
   // Cabeceras sin estación: punta de la línea
   const lineName = (l.name || '').split(/\s+[–-]\s+/)
   if (!stops.length || stops[0].s > 80) stops.unshift({ name: lineName[0] && lineName.length > 1 ? lineName[0] : 'Cabecera', s: 0 })

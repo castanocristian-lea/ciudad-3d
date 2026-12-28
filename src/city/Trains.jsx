@@ -66,7 +66,7 @@ function stopAhead(tr, net, type, rnd) {
     const t = net.T[ti]
     let best = null
     for (const st of t.stops) {
-      if (type === 'rapido' && !st.central) continue
+      if (type === 'rapido' && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
       if (lvl === 0 && ti === tr.ti && tr.ti * 1000 + Math.round(st.d) === tr.lastStop) continue
       const a = (st.d - d) * dir + (st.central ? 0 : LEN / 2)
       if (a < (lvl === 0 && ti === tr.ti && (tr.li === undefined || tr.li === null) ? -1 : 0)) continue
@@ -192,7 +192,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
           if (dd < 26 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
         }
-        if (best) t.stops.push({ d: best.d, central: s.central, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
+        if (best) t.stops.push({ d: best.d, central: s.central, id: s.id, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
       }
     }
     // Línea al aeropuerto: por nombre o porque para en una estación "Aeropuerto"
@@ -238,7 +238,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
       // Próxima parada adelante en esta vía
       if (!onLink) {
         for (const st of t.stops) {
-          if (type === 'rapido' && !st.central) continue
+          if (type === 'rapido' && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
           const key = tr.ti * 1000 + Math.round(st.d)
           // Estación chica: para con el MEDIO del tren en la estación (el andén lo cubre entero); central: la trompa
           // llega a la punta del andén

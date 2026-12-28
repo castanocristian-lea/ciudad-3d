@@ -1651,7 +1651,8 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         commit(r.doc)
       }
-      if (n && D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n] })
+      // Estación elegida = la línea para ahí aunque sea rápida (l.stops)
+      if (n && D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n], ...(r.station ? { stations: [...new Set([...(D.stations || []), r.station])] } : {}) })
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return

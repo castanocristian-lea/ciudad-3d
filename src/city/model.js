@@ -1136,14 +1136,16 @@ const trackOn = (kind, e) => LINE_KINDS[kind].on(e)
 // una estación de esa clase (≤ 80 m) = la estación; esquina de vía a ≤ 25 m de ese punto → esa; si no, la vía recta
 // más cercana (≤ 60 m) se parte ahí (splitStreetAt: las líneas que la usaban siguen enteras). Devuelve { doc, id } o null.
 export function trackPointNode(doc, kind, x, z) {
-  const st = Object.values(doc.places || {}).filter((p) => p.type === (kind === 'tren' ? 'tren' : kind) && Math.hypot(p.x - x, p.z - z) < 80)
+  const st = Object.entries(doc.places || {}).filter(([, p]) => p.type === (kind === 'tren' ? 'tren' : kind) && Math.hypot(p.x - x, p.z - z) < 80)
+  let station = null
   if (st.length) {
-    const s0 = st.reduce((b, p) => (Math.hypot(p.x - x, p.z - z) < Math.hypot(b.x - x, b.z - z) ? p : b))
-    x = s0.x
-    z = s0.z
+    const s0 = st.reduce((b, q) => (Math.hypot(q[1].x - x, q[1].z - z) < Math.hypot(b[1].x - x, b[1].z - z) ? q : b))
+    station = s0[0]
+    x = s0[1].x
+    z = s0[1].z
   }
   const near = nearestTrackNode(doc, kind, x, z, 25)
-  if (near) return { doc, id: near }
+  if (near) return { doc, id: near, station }
   let best = null
   for (const e of deriveEdges(doc).values()) {
     if (!trackOn(kind, e) || doc.curves?.[e.key] || !doc.streets?.[e.key]) continue
@@ -1161,10 +1163,10 @@ export function trackPointNode(doc, kind, x, z) {
   }
   if (best) {
     const r = splitStreetAt(doc, { key: best.e.key, a: best.e.a, b: best.e.b, x: best.px, z: best.pz, straight: true })
-    if (r) return r
+    if (r) return { ...r, station }
   }
   const far = nearestTrackNode(doc, kind, x, z, 120)
-  return far ? { doc, id: far } : null
+  return far ? { doc, id: far, station } : null
 }
 export function nearestTrackNode(doc, kind, x, z, maxD = 80) {
   let best = null
@@ -2913,6 +2915,29 @@ export function upgradeDoc(d) {
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
   // Arreglo único: los barrios existentes reparten los huecos entre ellos
   if (!fin.fix?.barrios27) fin = { ...layoutDistricts(fin), fix: { ...(fin.fix || {}), barrios27: true } }
+  // Arreglo único (28/12 "sumá la estación Parque Industrial a esa línea"): la línea rápida que pasa a ≤ 45 m de la
+  // estación "Parque Industrial" (Línea Industrial) para ahí (l.stops)
+  if (!fin.fix?.parqueInd28) {
+    const lines = { ...(fin.lines || {}) }
+    for (const [pid, p] of Object.entries(fin.places || {})) {
+      if (p.type !== 'tren' || !/parque industrial/i.test(p.name || '')) continue
+      for (const [lid, l] of Object.entries(lines)) {
+        if (l.kind !== 'tren') continue
+        const near = (l.keys || []).some((k) => {
+          const [a, b] = k.split('|')
+          const A = fin.nodes[a]
+          const B = fin.nodes[b]
+          if (!A || !B) return false
+          const dx = B.x - A.x
+          const dz = B.z - A.z
+          const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+          return Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z) < 45
+        })
+        if (near && !(l.stops || []).includes(pid)) lines[lid] = { ...l, stops: [...(l.stops || []), pid] }
+      }
+    }
+    fin = { ...fin, lines, fix: { ...(fin.fix || {}), parqueInd28: true } }
+  }
   if (!fin.fix?.lines27) {
     const st = Object.entries(fin.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') === 'central')
     const aero = Object.values(fin.places || {}).find((p) => p.type === 'aeropuerto')

@@ -46,23 +46,25 @@ export default function LinesPanel({ doc, apply }) {
   const start = (id) => {
     const l = id ? doc.lines[id] : null
     setForm({ id, name: l?.name || '', type: l?.type || (D.kind === 'tren' ? 'local' : undefined), color: l?.color || '' })
-    lineDraft.set({ stops: [], editing: id || 'nueva', show: id || null })
+    lineDraft.set({ stops: [], stations: [], editing: id || 'nueva', show: id || null })
   }
   const cancel = () => {
     setForm(null)
-    lineDraft.set({ stops: [], editing: null })
+    lineDraft.set({ stops: [], stations: [], editing: null })
   }
   const save = () => {
     const keys = D.stops.length >= 2 ? draft.keys : form.id ? doc.lines[form.id].keys : []
     if (!keys.length) return
     let newId = null
     apply((d) => {
-      const r = saveLine(d, { id: form.id, kind: D.kind, keys, name: form.name.trim() || undefined, type: form.type, color: form.color || undefined })
+      const prev = (form.id && d.lines?.[form.id]?.stops) || []
+      const stops = [...new Set([...prev, ...(D.stations || [])])]
+      const r = saveLine(d, { id: form.id, kind: D.kind, keys, name: form.name.trim() || undefined, type: form.type, color: form.color || undefined, ...(stops.length ? { stops } : {}) })
       newId = r.id
       return r.doc
     })
     setForm(null)
-    lineDraft.set({ stops: [], editing: null, show: newId })
+    lineDraft.set({ stops: [], stations: [], editing: null, show: newId })
   }
   return (
     <div className="mt-2 w-[22rem] max-w-full space-y-2 text-[12px] text-white/85">

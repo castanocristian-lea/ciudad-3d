@@ -60,7 +60,7 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
     const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
     if (!set.size) continue
     for (const i of set) (T[i].lines ||= []).push(lines.length)
-    lines.push({ id: lid, num: l.num, set, type: l.type || 'local', color: l.color, name: l.name })
+    lines.push({ id: lid, num: l.num, set, type: l.type || 'local', color: l.color, name: l.name, extra: l.stops || [] })
   }
   return { T, links, lines }
 }
