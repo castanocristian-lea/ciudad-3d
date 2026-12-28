@@ -216,9 +216,19 @@ export function Boards({ boards, doc }) {
       for (const v of veh.current.list) {
         if (v.id !== sv.id) continue
         const e = etaOf(sv.tt, v.s, v.dir, sv.s)
-        const dest = destOf(sv.tt, e.dir)
+        // En la cabecera el que llega termina acá y sale para el otro lado: el cartel muestra ese destino (antes la
+        // estación Aeropuerto anunciaba salidas a "Estación Aeropuerto")
+        const norm = (t) => (t || '').toLowerCase().replace(/^(estación|estacion|parada)\s+/, '').trim()
+        const here = norm(doc?.places?.[b.id]?.name)
+        let dir = e.dir
+        let dest = destOf(sv.tt, dir)
+        if (here && norm(dest) === here) {
+          dir = -dir
+          dest = destOf(sv.tt, dir)
+          if (norm(dest) === here) continue
+        }
         const label = (sv.tt.kind === 'tren' ? 'T' : 'L') + sv.tt.num
-        const anden = andenOf(sv.tt.num, e.dir, b.nAnd || 1)
+        const anden = andenOf(sv.tt.num, dir, b.nAnd || 1)
         if (b.kind === 'anden' && anden !== b.num) continue
         rows.push({ t: e.t, dest, label, color: sv.tt.color || lineColor(sv.tt.num), anden })
       }
