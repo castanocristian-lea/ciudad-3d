@@ -4880,14 +4880,49 @@ function supermarket(rnd, p, L, id) {
   const sw = Math.min(w * 0.8, big ? 30 : 14)
   L.signs.push({ ...T.W(0, bz + bd / 2 + 0.08), y: y + h - Math.min(1.3, h * 0.25), ry: p.ry, w: sw, h: sw / 8.5, text, bg: '#2e7d32', fg: '#ffffff' })
   if (park) {
+    // Playa de verdad (28/12): asfalto oscuro con cordón, filas de cocheras de 2,6 m con líneas, pasillos de 6,5 m,
+    // autos reales (L.cars, como cualquier auto: se pueden manejar), faroles, carros del súper, cartel P y entrada /
+    // salida que cruzan la vereda hasta la calle (L.driveAreas = se entra manejando)
     const pz = d / 2 - park / 2
-    L.boxes.push(T.box(0, pz, w, park, y, 0.06, '#4a4d52'))
-    for (let lz = -park / 2 + 4; lz < park / 2 - 2; lz += 8) {
-      for (let lx = -w / 2 + 2; lx < w / 2 - 1; lx += 3) {
-        L.boxes.push(T.box(lx - 1.5, pz + lz, 0.12, 5, y + 0.06, 0.02, '#ffffff'))
-        if (rnd() < 0.6) L.boxes.push(T.box(lx, pz + lz, 1.9, 4.3, y + 0.06, 1.4, pick(rnd, CAR_COLORS)))
+    L.boxes.push(T.box(0, pz, w, park, y - 0.1, 0.18, '#26272a'))
+    for (const sx of [-1, 1]) L.boxes.push(T.box(sx * (w / 2 - 0.08), pz, 0.16, park, y, 0.16, '#bdb6a8'))
+    const ROW = 5
+    const AISLE = 6.5
+    const lane = (lz) => {
+      for (let lx = -w / 2 + 1.2; lx + 2.6 <= w / 2 - 1.2 + 0.01; lx += 2.6) {
+        L.boxes.push(T.box(lx, pz + lz, 0.1, ROW, y + 0.08, 0.01, '#ffffff'))
+        if (rnd() < 0.62) {
+          const k = rnd()
+          L.cars.push({ ...T.W(lx + 1.3, pz + lz), y: y + 0.2, ry: p.ry + (rnd() < 0.5 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv', parked: true, lotCar: true })
+        }
       }
+      L.boxes.push(T.box(w / 2 - 1.2, pz + lz, 0.1, ROW, y + 0.08, 0.01, '#ffffff'))
     }
+    // Módulos: cocheras + pasillo + cocheras, desde el edificio hacia la calle; el pasillo de adelante da a la vereda
+    let lz = -park / 2 + 0.5 + ROW / 2
+    while (lz + ROW / 2 + AISLE <= park / 2 + 0.01) {
+      lane(lz)
+      if (lz + ROW + AISLE + ROW / 2 <= park / 2 - AISLE + 0.01) lane(lz + ROW / 2 + AISLE + ROW / 2)
+      lz += ROW * 2 + AISLE + 1.2
+    }
+    // Flechas en el pasillo de adelante y faroles modernos
+    for (const lx of [-w / 4, w / 4]) L.boxes.push(T.box(lx, d / 2 - AISLE / 2, 0.35, 2.2, y + 0.08, 0.01, '#ffffff'))
+    for (let lx = -w / 2 + 6; lx < w / 2 - 3; lx += 16) L.lamps.push({ ...T.W(lx, pz), y, modern: true, ry: p.ry })
+    // Carros del súper junto a la puerta
+    for (let k = 0; k < 5; k++) L.boxes.push(T.box(w / 2 - 3 - k * 0.35, -d / 2 + bd + 1.2, 0.55, 0.9, y, 0.95, '#9ea3a8'))
+    // Entrada y salida cruzando la vereda (con flecha) y cartel P
+    const ex = Math.min(w / 2 - 4, Math.max(4, w * 0.3))
+    for (const sx of [-1, 1]) {
+      // Hasta el cordón de la calle de adelante (medido; si no hay calle cerca, 2,5 m)
+      const F0 = T.W(sx * ex, d / 2)
+      const rn = roadNear(L, F0.x, F0.z, true, 20)
+      const dep = rn ? Math.max(0.5, Math.min(8, rn.dist - rn.half + 0.3)) : 2.5
+      L.boxes.push(T.box(sx * ex, d / 2 + dep / 2, 5, dep, y - 0.1, 0.27, '#26272a'))
+      L.signs.push({ ...T.W(sx * ex + 3, d / 2 + 0.6), y: y + 2.2, ry: p.ry, w: 1.3, h: 0.45, text: sx < 0 ? 'ENTRADA' : 'SALIDA', bg: '#2e7d32', fg: '#ffffff' })
+      L.boxes.push(T.box(sx * ex + 3, d / 2 + 0.6, 0.1, 0.1, y, 2.0, '#5f6368'))
+    }
+    L.signs.push({ ...T.W(-ex - 3, d / 2 + 0.6), y: y + 3.0, ry: p.ry, w: 0.9, h: 0.9, text: 'P', bg: '#1e4f9a', fg: '#ffffff' })
+    ;(L.driveAreas ||= []).push({ ...T.W(0, pz + 2.5), ry: p.ry || 0, w: w - 1, d: park + 5, y: y + 0.08 })
   }
   addPlaceMeta(L, id, p, T, w, d, h)
 }
@@ -7499,17 +7534,13 @@ function fireStation(rnd, p, L, id) {
     for (let r = 0.6; r < 3.9; r += 0.55) B(lx, fz + 0.12, gw, 0.03, y + r, 0.05, '#a8a296')
     // Autobomba saliendo del portón (sobre el playón, sin pasar la línea del terreno)
     if (rnd() < 0.75 && ap >= 8) {
+      // Autobomba de verdad (L.cars kind bomberos: ruedas, luces, balizas; se puede manejar)
       const tz = fz + Math.min(4.2, ap - 4.6)
-      B(lx, tz, 2.5, 7.5, y + 0.4, 2.6, '#d32f2f')
-      B(lx, tz + 2.9, 2.5, 1.8, y + 0.4, 3.1, '#d32f2f')
-      B(lx, tz + 3.75, 2.3, 0.08, y + 2.2, 1, '#263238')
-      B(lx, tz - 0.8, 1.2, 5.5, y + 3, 0.25, '#cfd8dc')
-      B(lx, tz + 2.9, 1.4, 0.4, y + 3.5, 0.2, rnd() < 0.5 ? '#e53935' : '#1e88e5')
-      B(lx, tz, 2.6, 7.6, y + 1.3, 0.25, '#ffffff')
-      for (const s of [-1, 1]) for (const z of [-2.2, 2.4]) B(lx + s * 1.25, tz + z, 0.3, 1, y, 0.9, '#212121')
+      L.cars.push({ ...T.W(lx, tz), y: y + 0.2, ry: p.ry, color: '#d32f2f', kind: 'bomberos', parked: true, lotCar: true })
     }
   }
-  B(0, fz + ap / 2, w, ap, y, 0.05, '#55585e')
+  B(0, fz + ap / 2, w, ap, y - 0.1, 0.16, '#3a3c40')
+  ;(L.driveAreas ||= []).push({ ...T.W(0, fz + ap / 2 + 2), ry: p.ry || 0, w: w - 1, d: ap + 4, y: y + 0.06 })
   sign(L, T, p, fz + 0.15, y + h - 1.4, Math.min(w * 0.7, 16), 1.2, 'BOMBEROS', '#b23a2e')
   // Torre de práctica y sirena
   const tx = w / 2 - 2.2
@@ -8132,16 +8163,16 @@ function police(rnd, p, L, id) {
   B(w / 2 - 1 + 0.9, d / 2 + 1.5, 1.6, 0.05, y + 7.8, 1, '#1f4e9c')
   // Estacionamiento con patrulleros
   const pz = -d / 2 + (d - bd) / 2
-  B(0, pz, w, d - bd - 0.5, y, 0.06, '#4a4d52')
-  const n = Math.max(2, Math.floor(w / 4))
+  // Patrulleros de verdad (L.cars kind policia, estacionados y manejables) en cocheras pintadas
+  B(0, pz, w, d - bd - 0.5, y - 0.1, 0.17, '#26272a')
+  const n = Math.max(2, Math.floor((w - 2) / 2.8))
+  for (let k = 0; k <= n; k++) B(-w / 2 + 1 + k * ((w - 2) / n), pz, 0.1, Math.min(5, d - bd - 1), y + 0.07, 0.01, '#ffffff')
   for (let k = 0; k < n; k++) {
     if (rnd() < 0.3) continue
-    const lx = -w / 2 + 2 + k * ((w - 4) / Math.max(1, n - 1))
-    B(lx, pz, 1.9, 4.4, y + 0.06, 0.9, '#f5f5f5')
-    B(lx, pz, 1.95, 4.45, y + 0.5, 0.25, '#1f4e9c')
-    B(lx, pz - 0.2, 1.7, 2.2, y + 0.96, 0.6, '#263238')
-    B(lx, pz - 0.2, 1.2, 0.35, y + 1.56, 0.18, rnd() < 0.5 ? '#e53935' : '#1e88e5')
+    const lx = -w / 2 + 1 + (k + 0.5) * ((w - 2) / n)
+    L.cars.push({ ...T.W(lx, pz), y: y + 0.2, ry: p.ry + Math.PI, color: '#f5f5f5', kind: 'policia', parked: true, lotCar: true })
   }
+  ;(L.driveAreas ||= []).push({ ...T.W(0, pz), ry: p.ry || 0, w: w - 1, d: Math.max(2, d - bd - 1), y: y + 0.07 })
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 
