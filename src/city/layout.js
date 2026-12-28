@@ -4131,6 +4131,9 @@ function sizeOf(p) {
 
 function footprint(p) {
   if (p.type === 'barrio' || p.type === 'arbol' || p.type === 'carruaje' || p.type === 'barco' || p.type === 'puesto' || p.type === 'bosque' || p.type === 'selva' || p.type === 'baranda' || p.type === 'muralla' || p.type === 'sendero' || p.type === 'costanera') return null
+  // Plaza verde / vacía / de Praga (28/12 "dejame poner una plaza sobre cosas ya construidas y no las borres"): sin
+  // huella, lo de abajo queda; el amoblamiento esquiva los edificios (plazaFurniture bldAt)
+  if (p.type === 'parque' && (!p.variant || p.variant === 'verde' || p.variant === 'praga' || p.variant === 'pragaAmueblada')) return null
   if (p.type === 'parque' || p.type === 'estacionamiento') return { x: p.x, z: p.z, ry: p.ry, w: p.w + 2, d: p.d + 2 }
   const { w, d } = sizeOf(p)
   if (p.type === 'puerta') return { x: p.x, z: p.z, ry: p.ry, w: w + 2, d: d + 2, soft: true }
@@ -9722,9 +9725,22 @@ function plazaFurniture(rnd, G, L) {
     return G.rects.some((r) => inRect({ ...r, w: r.w - pad * 2, d: r.d - pad * 2 }, q.x, q.z))
   }
   const solids = G.solids || []
+  // Edificios que ya estaban debajo (la plaza no los borra): grilla de 32 m de towers/shops/houses
+  const BG = new Map()
+  for (const k of ['towers', 'shops', 'houses'])
+    for (const b of L[k] || []) {
+      const r = Math.hypot(b.w, b.d) / 2
+      for (let gx = Math.floor((b.x - r) / 32); gx <= Math.floor((b.x + r) / 32); gx++)
+        for (let gz = Math.floor((b.z - r) / 32); gz <= Math.floor((b.z + r) / 32); gz++) {
+          const c = gx * 100003 + gz
+          if (!BG.has(c)) BG.set(c, [])
+          BG.get(c).push(b)
+        }
+    }
+  const bldAt = (x, z, rad) => (BG.get(Math.floor(x / 32) * 100003 + Math.floor(z / 32)) || []).some((b) => inRect({ x: b.x, z: b.z, ry: b.ry || 0, w: b.w + rad * 2 + 1, d: b.d + rad * 2 + 1 }, x, z))
   const free = (lx, lz, rad) => {
     const q = T.W(lx, lz)
-    return inPlaza(lx, lz, rad) && !blocked(q.x, q.z, rad, y) && !solids.some((f) => inRect({ ...f, w: f.w + rad * 2 + 1, d: f.d + rad * 2 + 1 }, q.x, q.z))
+    return inPlaza(lx, lz, rad) && !blocked(q.x, q.z, rad, y) && !bldAt(q.x, q.z, rad) && !solids.some((f) => inRect({ ...f, w: f.w + rad * 2 + 1, d: f.d + rad * 2 + 1 }, q.x, q.z))
   }
   // Lugar libre más cercano a (lx, lz) (espiral de 4 m)
   const near = (lx, lz, rad, maxR = Math.max(W, D) / 3) => {
