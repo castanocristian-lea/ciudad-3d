@@ -476,8 +476,31 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const opts = (at[node] || []).filter((i) => i !== s.ri && (!R[i].r.oneway || R[i].r.oneway === (R[i].a === node ? 1 : -1)) && (s.em || !(R[i].signs || []).some((sg) => closedFor(sg, R[i].a === node ? 1 : -1))))
           s.seed = (s.seed * 1103515245 + 12345) >>> 0
           // Entrada de estación de servicio: entra 1 de cada ~6 que pasan (si no, la mitad de la calle cargaba nafta)
-          const opts2 = opts.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
-          const pool = opts2.length ? opts2 : opts
+          // Rampas de autopista (flow = sentido de la mano): entra solo quien viene en esa mano; al salir sigue en ese sentido
+          // Rumbo en la esquina: llegando (del punto anterior a la punta) o saliendo (de la punta al siguiente)
+          const hd = (rr, nodeK, leaving) => {
+            const P = rr.r.pts
+            const atA = rr.a === nodeK
+            const E = atA ? P[0] : P[P.length - 1]
+            const O = atA ? P[1] : P[P.length - 2]
+            const l = Math.hypot(O.x - E.x, O.z - E.z) || 1
+            return leaving ? { x: (O.x - E.x) / l, z: (O.z - E.z) / l } : { x: (E.x - O.x) / l, z: (E.z - O.z) / l }
+          }
+          const fl = x.r.flow
+          const opts1 = opts.filter((i) => {
+            const nr = R[i]
+            if (nr.r.flow && nr.r.gas && !nr.r.gasPass && nr.a === node) {
+              const h = hd(x, node, false)
+              return h.x * nr.r.flow.x + h.z * nr.r.flow.z > 0.3
+            }
+            if (fl && x.r.gas && !nr.r.gas) {
+              const h = hd(nr, node, true)
+              return h.x * fl.x + h.z * fl.z > 0.3
+            }
+            return true
+          })
+          const opts2 = opts1.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
+          const pool = opts2.length ? opts2 : opts1.length ? opts1 : opts
           const ni = pool.length ? pool[s.seed % pool.length] : s.ri
           const nx = R[ni]
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))

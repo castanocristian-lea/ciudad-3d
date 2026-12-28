@@ -3733,15 +3733,15 @@ function addFuelSigns(L, doc) {
       if (dd < bd) {
         bd = dd
         s0 = acc[i - 1] + t * Math.sqrt(l2)
-        lat0 = (dx * (p.z - A.z) - dz * (p.x - A.x)) / Math.sqrt(l2) // > 0: izquierda yendo de A a B
+        lat0 = (dx * (p.z - A.z) - dz * (p.x - A.x)) / Math.sqrt(l2) // > 0: derecha yendo de A a B
       }
     }
     const hw = best.r.half || 8
     const hwy = best.r.kind === 'autopista' || best.r.kind === 'autovia'
     const label = (p.variant || '').startsWith('electrica') ? '⚡ ' + (p.name || 'CARGA ELÉCTRICA').toUpperCase() : '⛽ ' + (p.name || 'YPF').toUpperCase()
     for (const dir of [1, -1]) {
-      // Yendo en dir, la estación queda a la derecha si (dir = 1 y lat0 < 0) o (dir = −1 y lat0 > 0)
-      const right = dir > 0 ? lat0 < 0 : lat0 > 0
+      // Yendo en dir, la estación queda a la derecha si (dir = 1 y lat0 > 0) o (dir = −1 y lat0 < 0) (derecha = (−uz, ux))
+      const right = dir > 0 ? lat0 > 0 : lat0 < 0
       if (hwy && !right) continue
       // Calle corta: el cartel de aviso va lo más lejos que se pueda (de a 50 m, mínimo 100 m)
       const room = dir > 0 ? s0 - 5 : acc[acc.length - 1] - s0 - 5
@@ -3757,8 +3757,8 @@ function addFuelSigns(L, doc) {
         const rz = ux
         const side = (hwy ? hw : hw) + 2.2
         // A la derecha de la mano (rx, rz = derecha yendo en dir)
-        const cx = q.x - rx * side
-        const cz = q.z - rz * side
+        const cx = q.x + rx * side
+        const cz = q.z + rz * side
         if (blocked(cx, cz, 0.6)) continue
         const y0 = heightAt(doc.terrain, cx, cz)
         const ry = Math.atan2(-ux, -uz)
@@ -8057,6 +8057,60 @@ function fuelStation(rnd, p, L, id) {
     // La calle tiene que estar hacia afuera de ese lado
     const N = { x: T.W(S.n[0], S.n[1]).x - T.W(0, 0).x, z: T.W(S.n[0], S.n[1]).z - T.W(0, 0).z }
     if ((dx * N.x + dz * N.z) / dd < 0.15) continue
+    // Autopista / autovía (28/12, captura 13:19 "los autos salen para cualquier lado"): rampa en diagonal por la mano del
+    // lado de la estación; la entrada sale 40 m antes y la salida se incorpora 40 m después; flow = sentido de esa mano
+    if (rn.kind === 'autopista' || rn.kind === 'autovia') {
+      const P0 = rn.pts
+      let tg = null
+      let bd2 = Infinity
+      for (let i = 0; i < P0.length - 1; i++) {
+        const sx = P0[i + 1].x - P0[i].x
+        const sz = P0[i + 1].z - P0[i].z
+        const l2 = sx * sx + sz * sz || 1
+        const t = Math.max(0, Math.min(1, ((R.x - P0[i].x) * sx + (R.z - P0[i].z) * sz) / l2))
+        const d2 = Math.hypot(P0[i].x + sx * t - R.x, P0[i].z + sz * t - R.z)
+        if (d2 < bd2) (bd2 = d2), (tg = { x: sx / Math.sqrt(l2), z: sz / Math.sqrt(l2) })
+      }
+      // Derecha de (ux, uz) = (−uz, ux): la estación tiene que quedar a la derecha de la mano
+      const sgn = -tg.z * (F.x - R.x) + tg.x * (F.z - R.z) > 0 ? 1 : -1
+      const u = { x: tg.x * sgn, z: tg.z * sgn }
+      const rt = { x: -u.z, z: u.x }
+      const along = k === 'in' ? -40 : 40
+      const rq = roadNear(L, R.x + u.x * along, R.z + u.z * along, true, 8)
+      if (!rq || rq.key !== rn.key) continue
+      const Q = rq.closest
+      const qy = rq.yAt(Q.x, Q.z)
+      const top = Math.max(y + 0.15, qy + 0.24)
+      // Borde de la calzada en Q y un punto de quiebre junto a la estación: carril de desaceleración / aceleración
+      // Carril paralelo pegado al borde (sin pisar la calzada) y después la curva hacia la estación
+      const E0 = { x: Q.x + rt.x * (rn.half + 3), z: Q.z + rt.z * (rn.half + 3) }
+      const E1 = { x: R.x + rt.x * (rn.half + 3) - u.x * (k === 'in' ? 4 : -4), z: R.z + rt.z * (rn.half + 3) - u.z * (k === 'in' ? 4 : -4) }
+      const J = { x: Q.x + rt.x * rn.half * 0.75 + u.x * (k === 'in' ? 8 : -8), z: Q.z + rt.z * rn.half * 0.75 + u.z * (k === 'in' ? 8 : -8) }
+      const path = k === 'in' ? [E0, E1, F] : [F, E1, E0]
+      for (let j = 0; j < path.length - 1; j++) {
+        const A2 = path[j]
+        const B2 = path[j + 1]
+        const l = Math.hypot(B2.x - A2.x, B2.z - A2.z)
+        const ry0 = Math.atan2(B2.x - A2.x, B2.z - A2.z)
+        const nn = Math.max(1, Math.ceil(l / 3))
+        for (let i = 0; i < nn; i++) {
+          const t = (i + 0.5) / nn
+          L.boxes.push({ x: A2.x + (B2.x - A2.x) * t, y: top - 0.9, z: A2.z + (B2.z - A2.z) * t, w: 6, d: l / nn + 0.3, h: 0.9, ry: ry0, color: '#3d3f43', keep: true })
+        }
+        L.trees = L.trees.filter((t2) => t2.keep || segDist(t2.x, t2.z, [A2, B2]) > 4.5)
+        L.lamps = L.lamps.filter((l2) => l2.bare || segDist(l2.x, l2.z, [A2, B2]) > 4.2)
+        // Barandas de la autopista que corta la rampa
+        L.boxes = L.boxes.filter((b) => b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || segDist(b.x, b.z, [A2, B2]) > 3.4)
+      }
+      // Flecha en la rampa
+      {
+        const M = { x: (E1.x + F.x) / 2, z: (E1.z + F.z) / 2 }
+        const ryA = Math.atan2(F.x - E1.x, F.z - E1.z)
+        L.boxes.push({ x: M.x, y: top + 0.005, z: M.z, w: 0.3, d: 2.4, h: 0.012, ry: ryA, color: '#f2f2ee', keep: true })
+      }
+      ends.push({ F, Q: { x: Q.x, y: qy, z: Q.z }, key: rn.key, k, via: k === 'in' ? [J, E1] : [E1, J], flow: u })
+      continue
+    }
     const reach = Math.max(0, dd - (rn.half - 0.3))
     const E = { x: F.x + (dx / dd) * reach, z: F.z + (dz / dd) * reach }
     const ry = Math.atan2(dx, dz)
@@ -8103,9 +8157,9 @@ function fuelStation(rnd, p, L, id) {
       A = { x: I.F.x - N.x * 6, z: I.F.z - N.z * 6 }
       Bq = { x: O.F.x - N.x * 6, z: O.F.z - N.z * 6 }
     }
-    L.roads.push({ key: g('in'), pts: [I.Q, { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true })
+    L.roads.push({ key: g('in'), pts: [I.Q, ...(I.via || []).map((q) => ({ ...q, y: yy })), { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true, flow: I.flow })
     L.roads.push({ key: g('pass'), pts: [{ ...I.F, y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...O.F, y: yy }], half: 3.5, hidden: true, a: g('fi'), b: g('fo'), oneway: 1, gas: true, gasPass: true })
-    L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true })
+    L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, ...(O.via || []).map((q) => ({ ...q, y: yy })), O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true, flow: O.flow })
     ;(L.gasLinks ||= []).push({ at: [[I.Q, I.key, g('nin')], [O.Q, O.key, g('nout')]] })
   } else
     for (const E of ends) L.roads.push({ key: 'gas:' + id + ':' + E.k, pts: [E.Q, { ...E.F, y: y + 0.15 }], half: 3.5, hidden: true, a: 'gas:' + id + ':' + E.k + 'a', b: 'gas:' + id + ':' + E.k + 'b', gas: true })
@@ -8443,7 +8497,7 @@ function roadNear(L, x, z, visible = false, maxD = 40) {
     }
     return by
   }
-  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key, closest: bpt, lane: best.lane }
+  return { half: best.half || 6, yAt, dist: bd, pts: P, key: best.key, closest: bpt, lane: best.lane, kind: best.kind }
 }
 
 // Punto más cercano de una línea: distancia a lo largo (s), lateral con signo (izquierda +) y el punto
