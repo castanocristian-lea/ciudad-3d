@@ -1715,7 +1715,7 @@ export function buildLayout(doc) {
           }
       return false
     }
-    L.lamps = L.lamps.filter((l) => l.bare || l.plaza || !under(l.x, l.z, l.y))
+    L.lamps = L.lamps.filter((l) => l.placed || l.bare || l.plaza || !under(l.x, l.z, l.y))
   }
   unhideSigns(L)
   L.trainNet = buildTrainNet(L)
@@ -1771,7 +1771,7 @@ function removeInsideBuildings(L) {
     return false
   }
   L.trees = L.trees.filter((t) => !inside(t))
-  L.lamps = L.lamps.filter((l) => !inside(l))
+  L.lamps = L.lamps.filter((l) => l.placed || !inside(l))
 }
 
 const LISTS = ['towers', 'shops', 'houses', 'roofs', 'boxes', 'cyls', 'paved']
@@ -2708,7 +2708,7 @@ function clearStationPlatforms(L, doc) {
       const lz = dx * r.s + dz * r.c
       return Math.abs(lx) < r.hw && Math.abs(lz) < r.hd && Math.abs((o.y ?? r.y) - r.y) < 8
     })
-  L.lamps = L.lamps.filter((l) => l.bare || !inside(l))
+  L.lamps = L.lamps.filter((l) => l.placed || l.bare || !inside(l))
   const bad = new Set()
   for (const b of L.boxes) if (b.catPole && inside(b)) bad.add(b.cat)
   if (bad.size) L.boxes = L.boxes.filter((b) => !b.cat || !bad.has(b.cat))
@@ -7711,7 +7711,8 @@ const ROADWORKS = {
     // Mancha de luz en el piso (como los faroles de las calles): apoyada en el suelo real, no en p.y
     if (p.variant !== 'doble') (L.lampPools ||= []).push({ x: p.x, y: Math.max(p.y || 0, heightAt(L.__terrain, p.x, p.z)), z: p.z, ry: p.ry || 0, off: p.variant === 'moderna' || !p.variant ? 2.1 : 0, cool: p.variant === 'moderna' || !p.variant, s: p.variant === 'imperial' ? 1.6 : p.variant === 'imperial3' ? 1.3 : 1 })
     const T = placeFrame(p)
-    const y = p.y
+    // Apoyada en el suelo real (p.y a veces quedaba bajo el terreno: poste enterrado)
+    const y = Math.max(p.y || 0, heightAt(L.__terrain, p.x, p.z))
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
     const q = T.W(0, 0)
     if (p.variant === 'imperial' || p.variant === 'imperial3') {
@@ -8371,7 +8372,7 @@ function fuelStation(rnd, p, L, id) {
         const far = (o) => o.x < x0 - 6 || o.x > x1 + 6 || o.z < z0 - 6 || o.z > z1 + 6
         const dP = (o) => segDist(o.x, o.z, path)
         L.trees = L.trees.filter((t2) => t2.keep || far(t2) || dP(t2) > 4.5)
-        L.lamps = L.lamps.filter((l2) => l2.bare || far(l2) || dP(l2) > 4.2)
+        L.lamps = L.lamps.filter((l2) => l2.placed || l2.bare || far(l2) || dP(l2) > 4.2)
         L.boxes = L.boxes.filter((b) => far(b) || (b.grd ? dP(b) > 4.5 : b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || dP(b) > 3.4))
       }
       // Flecha en la rampa
@@ -8398,7 +8399,7 @@ function fuelStation(rnd, p, L, id) {
     const tip = k === 'in' ? -1 : 1
     for (const s2 of [-1, 1]) L.boxes.push({ x: M.x + (dx / dd) * 1.2 * tip, y: top + 0.005, z: M.z + (dz / dd) * 1.2 * tip, w: 0.3, d: 1.1, h: 0.012, ry: ry + s2 * 0.6, color: '#f2f2ee', keep: true })
     L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [F, E]) > 4.5)
-    L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
+    L.lamps = L.lamps.filter((l) => l.placed || l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
     // Columna de luz al costado de la bajada (del lado de afuera), con el brazo sobre ella
     {
       let ox = -(dz / dd)
@@ -10077,7 +10078,7 @@ function plazaStreets(G, L, blocked) {
   // Faroles: adentro de la plaza quedan solo los de la plaza (borde, columna, puestos) y las luces bare (reflectores,
   // luminarias puestas a mano); los de las calles que la cruzan (cada calle con los suyos, desparejos) se sacan y se
   // ponen parejos a los dos lados de cada calle marcada (c/20 m)
-  L.lamps = L.lamps.filter((l) => l.plaza || l.bare || !inG(l.x, l.z))
+  L.lamps = L.lamps.filter((l) => l.placed || l.plaza || l.bare || !inG(l.x, l.z))
   const kept = L.lamps.filter((l) => inG(l.x, l.z))
   for (const r of L.roads) {
     if (r.rail || r.hidden || r.kind === 'peatonal' || r.pts.length < 2) continue
