@@ -1662,6 +1662,7 @@ export function buildLayout(doc) {
   }
   railsOverPaved(L)
   addDirectionSigns(L, doc)
+  addFuelSigns(L, doc)
   // Faroles de calle/sendero debajo o al costado de un techo de pasarela/sendero: se sacan (la luz va colgada adentro)
   if (L.coverSegs?.length) {
     const G = 32
@@ -3648,6 +3649,128 @@ function makeOverhead(L, terrain) {
       if (y > y0 && y - 1.5 < y1) return true
     }
     return false
+  }
+}
+
+// Carteles de estación de servicio (28/12): en avenidas, bulevares, autovías y autopistas que pasan a ≤ 60 m de una
+// estación, cartel azul a 1 km y a 400 m antes ("⛽ YPF" / distancia) y "ENTRADA →" a 60 m; en autopista/autovía solo en
+// la mano del lado de la estación, en avenidas en las dos. Siguen toda la línea de la calle (streetLines).
+function addFuelSigns(L, doc) {
+  const st = Object.values(doc.places || {}).filter((p) => p.type === 'servicio')
+  if (!st.length) return
+  const BIG = new Set(['autopista', 'autovia', 'avenida', 'bulevar'])
+  const N = doc.nodes
+  const E = deriveEdges(doc)
+  const lineOf = new Map()
+  const lines = streetLines(doc).lines
+  lines.forEach((ln, i) => ln.keys.forEach((k) => lineOf.set(k, i)))
+  const blocked = makeBlockedAt(L)
+  const orderCache = new Map()
+  const orderOf = (li) => {
+    if (orderCache.has(li)) return orderCache.get(li)
+    const ed = lines[li].keys.map((k) => E.get(k)).filter(Boolean)
+    const cnt = {}
+    for (const e of ed) for (const n of [e.a, e.b]) cnt[n] = (cnt[n] || 0) + 1
+    const start = Object.keys(cnt).find((n) => cnt[n] === 1) || ed[0]?.a
+    const order = [start]
+    const left = new Set(ed)
+    while (left.size) {
+      const cur = order[order.length - 1]
+      const e = [...left].find((x) => x.a === cur || x.b === cur)
+      if (!e) break
+      left.delete(e)
+      order.push(e.a === cur ? e.b : e.a)
+    }
+    const pts = order.map((k) => N[k]).filter(Boolean)
+    orderCache.set(li, pts)
+    return pts
+  }
+  const at = (pts, acc, sv) => {
+    let i = 1
+    while (i < pts.length - 1 && acc[i] < sv) i++
+    const A = pts[i - 1]
+    const B2 = pts[i]
+    const l = acc[i] - acc[i - 1] || 1
+    const t = Math.max(0, Math.min(1, (sv - acc[i - 1]) / l))
+    return { x: A.x + (B2.x - A.x) * t, z: A.z + (B2.z - A.z) * t, ux: (B2.x - A.x) / l, uz: (B2.z - A.z) / l }
+  }
+  for (const p of st) {
+    // Calle grande más cercana
+    let best = null
+    for (const r of L.roads) {
+      if (r.hidden || r.rail || !BIG.has(r.kind) || r.pts.length < 2 || r.bridge) continue
+      if (Math.abs(r.pts[0].x - p.x) > 3000 && Math.abs(r.pts[r.pts.length - 1].x - p.x) > 3000) continue
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const A = r.pts[i]
+        const B2 = r.pts[i + 1]
+        const dx = B2.x - A.x
+        const dz = B2.z - A.z
+        const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+        const dd = Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z)
+        if (dd < 60 && (!best || dd < best.dd)) best = { r, dd }
+      }
+    }
+    if (!best) continue
+    const key = String(best.r.key || '').split('~')[0]
+    const li = lineOf.get(key)
+    if (li === undefined) continue
+    const pts = orderOf(li)
+    if (pts.length < 2) continue
+    const acc = [0]
+    for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+    // Proyección de la estación sobre la línea
+    let s0 = 0
+    let lat0 = 0
+    let bd = Infinity
+    for (let i = 1; i < pts.length; i++) {
+      const A = pts[i - 1]
+      const B2 = pts[i]
+      const dx = B2.x - A.x
+      const dz = B2.z - A.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.z - A.z) * dz) / l2))
+      const dd = Math.hypot(A.x + dx * t - p.x, A.z + dz * t - p.z)
+      if (dd < bd) {
+        bd = dd
+        s0 = acc[i - 1] + t * Math.sqrt(l2)
+        lat0 = (dx * (p.z - A.z) - dz * (p.x - A.x)) / Math.sqrt(l2) // > 0: izquierda yendo de A a B
+      }
+    }
+    const hw = best.r.half || 8
+    const hwy = best.r.kind === 'autopista' || best.r.kind === 'autovia'
+    const label = (p.variant || '').startsWith('electrica') ? '⚡ ' + (p.name || 'CARGA ELÉCTRICA').toUpperCase() : '⛽ ' + (p.name || 'YPF').toUpperCase()
+    for (const dir of [1, -1]) {
+      // Yendo en dir, la estación queda a la derecha si (dir = 1 y lat0 < 0) o (dir = −1 y lat0 > 0)
+      const right = dir > 0 ? lat0 < 0 : lat0 > 0
+      if (hwy && !right) continue
+      // Calle corta: el cartel de aviso va lo más lejos que se pueda (de a 50 m, mínimo 100 m)
+      const room = dir > 0 ? s0 - 5 : acc[acc.length - 1] - s0 - 5
+      const marks = [[1000, '1 km'], [400, '400 m']].filter(([b]) => b <= room)
+      if (!marks.length && room >= 100) marks.push([Math.floor(room / 50) * 50, Math.floor(room / 50) * 50 + ' m'])
+      for (const [back, txt] of [...marks, [60, 'ENTRADA →']]) {
+        const sv = s0 - dir * back
+        if (sv < 5 || sv > acc[acc.length - 1] - 5) continue
+        const q = at(pts, acc, sv)
+        const ux = q.ux * dir
+        const uz = q.uz * dir
+        const rx = -uz
+        const rz = ux
+        const side = (hwy ? hw : hw) + 2.2
+        // A la derecha de la mano (rx, rz = derecha yendo en dir)
+        const cx = q.x - rx * side
+        const cz = q.z - rz * side
+        if (blocked(cx, cz, 0.6)) continue
+        const y0 = heightAt(doc.terrain, cx, cz)
+        const ry = Math.atan2(-ux, -uz)
+        const rows = txt === 'ENTRADA →' ? [label, right ? 'ENTRADA →' : 'ENTRADA ←'] : [label, txt]
+        const rh = hwy ? 1.1 : 0.8
+        const w = Math.min(hwy ? 8 : 6, Math.max(...rows.map((t) => t.length)) * rh * 0.5 + 1)
+        const top = y0 + 2.6 + rows.length * rh
+        for (const o of [-w * 0.35, w * 0.35]) L.boxes.push({ x: cx + rx * o + ux * 0.2, z: cz + rz * o + uz * 0.2, y: Math.max(0, y0), w: 0.12, d: 0.12, h: top - y0, ry, color: '#7d8186' })
+        L.boxes.push({ x: cx + ux * 0.06, z: cz + uz * 0.06, y: top - rows.length * rh - 0.1, w: w + 0.3, d: 0.06, h: rows.length * rh + 0.2, ry, color: '#0065BD' })
+        rows.forEach((t, k) => L.signs.push({ x: cx - ux * 0.02, z: cz - uz * 0.02, y: top - (k + 0.5) * rh, ry, w, h: rh * 0.92, text: t, bg: '#0065BD', fg: '#ffffff' }))
+      }
+    }
   }
 }
 
