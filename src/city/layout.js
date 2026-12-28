@@ -5622,9 +5622,61 @@ function waterfront(p, L, terrain) {
       box(0, W, bottom, top - 0.12 - bottom, S.body)
       if (S.pave) L.paved.push({ ...T.box(0, 0, W - 0.6, sl + 0.06, top - 0.12, 0.12, S.top), keep: true })
       else box(0, W - 0.6, top - 0.12, 0.12, S.top)
-      // Borde hacia el agua y cordón del lado de tierra
+      // Borde hacia el agua
       box(ws * (W / 2 - 0.35), 0.7, top - 0.12, 0.3, S.cap)
-      box(-ws * (W / 2 - 0.2), 0.4, top - 0.12, 0.2, S.cap)
+      // Lado de tierra (28/12, "que se una a la calle… la costanera del lado de la calle le queda como una pared rara"):
+      // si hay una calle a ≤ 40 m del borde, el paseo sigue (mismo piso, con su cuerpo: sin franja de agua) hasta la
+      // vereda; el borde queda en la vereda (o en el terreno) con un murete prolijo y, cada 24 m, una escalera para
+      // subir (con su senda para la gente). Si el escalón es ≤ 0,2 m alcanza el cordón.
+      let gap = 0
+      let gy = Math.max(0, heightAt(terrain, land.x, land.z))
+      {
+        const E0 = T.W(-ws * (W / 2), 0)
+        const ldx = E0.x - T.W(0, 0).x
+        const ldz = E0.z - T.W(0, 0).z
+        const ll = Math.hypot(ldx, ldz) || 1
+        let bestD = Infinity
+        for (const r of roadsAround(L, E0.x, E0.z, 45)) {
+          if (r.rail || r.bridge || r.hidden || r.kind === 'peatonal' || r.air || r.lot) continue
+          const P = r.pts
+          for (let j = 0; j < P.length - 1; j++) {
+            const ax = P[j].x, az = P[j].z
+            const dx = P[j + 1].x - ax, dz = P[j + 1].z - az
+            const tt = Math.max(0, Math.min(1, ((E0.x - ax) * dx + (E0.z - az) * dz) / (dx * dx + dz * dz || 1)))
+            const cx = ax + dx * tt
+            const cz = az + dz * tt
+            // Solo del lado de tierra
+            if (((cx - E0.x) * ldx + (cz - E0.z) * ldz) / ll < 0.5) continue
+            const dd = Math.hypot(cx - E0.x, cz - E0.z) - (r.half || 6) - 0.2
+            if (dd < bestD) (bestD = dd), (gy = (P[j].y ?? 0) + ((P[j + 1].y ?? 0) - (P[j].y ?? 0)) * tt + SIDEWALK_H)
+          }
+        }
+        if (bestD < 40) gap = Math.max(0, bestD)
+        else gy = Math.max(0, heightAt(terrain, land.x, land.z))
+      }
+      if (gap > 0.3) {
+        const lx = -ws * (W / 2 + gap / 2 - 0.1)
+        box(lx, gap + 0.2, bottom, top - 0.12 - bottom, S.body)
+        if (S.pave) L.paved.push({ ...T.box(lx, 0, gap + 0.2, sl + 0.06, top - 0.12, 0.12, S.top), keep: true })
+        else box(lx, gap + 0.2, top - 0.12, 0.12, S.top)
+      }
+      {
+        const ex = W / 2 + Math.max(0, gap)
+        const dh = top - gy
+        if (dh <= 0.2) box(-ws * (ex - 0.2), 0.4, top - 0.12, 0.2, S.cap)
+        else if (every(24, 12)) {
+          // Escalera hacia afuera (pedada 0,35 m), con su senda
+          const n2 = Math.max(2, Math.ceil(dh / 0.17))
+          for (let s2 = 1; s2 <= n2; s2++) box(-ws * (ex + (s2 - 0.5) * 0.35), 0.36, gy - 0.05, Math.max(0.05, dh - (s2 * dh) / n2) + 0.05, S.cap, Math.min(sl + 0.06, 3.2))
+          const out = T.W(-ws * (ex + n2 * 0.35 + 0.8), 0)
+          const inn = T.W(-ws * (ex - 1.5), 0)
+          ;(L.walkLinks ||= []).push([{ ...out, y: gy }, { ...inn, y: top }])
+        } else {
+          // Borde prolijo: frente liso del color del remate (no la piedra del muelle) y cordón arriba
+          box(-ws * (ex + 0.03), 0.06, gy - 0.05, dh + 0.05, S.cap)
+          box(-ws * (ex - 0.2), 0.4, top - 0.12, 0.2, S.cap)
+        }
+      }
       // Bitas para amarrar cada 12 m (la baranda deja hueco ahí)
       const moor = every(12)
       const ex = ws * (W / 2 - 0.45)
