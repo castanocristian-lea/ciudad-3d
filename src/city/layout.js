@@ -84,7 +84,7 @@ function roundIsland(L, ro, y, r) {
   }
 }
 import { mulberry32, pick, range } from './random'
-import { deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
+import { ROUNDABOUT, deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
@@ -1796,6 +1796,7 @@ export function buildLayout(doc) {
   }
   railsOverPaved(L)
   addDirectionSigns(L, doc)
+  addRouteSigns(L, doc)
   addFuelSigns(L, doc)
   // Faroles de calle/sendero debajo o al costado de un techo de pasarela/sendero: se sacan (la luz va colgada adentro)
   if (L.coverSegs?.length) {
@@ -4206,8 +4207,10 @@ function addFuelSigns(L, doc) {
   }
 }
 
-function addDirectionSigns(L, doc) {
-  const overheadAt = makeOverhead(L, doc.terrain)
+// Destinos para carteles: barrios con nombre, hospitales, aeropuerto, castillo, estación central, puerto, manzanas
+// con nombre y polos industriales (28/12: grupos de ≥ 6 manzanas de industria a ≤ 400 m entre sí = "🏭 Polo Industrial")
+function destList(doc) {
+  if (doc.__dest) return doc.__dest
   const N = doc.nodes
   const dest = []
   for (const p of Object.values(doc.places || {})) {
@@ -4220,6 +4223,29 @@ function addDirectionSigns(L, doc) {
   }
   for (const b of Object.values(doc.blocks || {}))
     if (b.name && b.n?.every((k) => N[k])) dest.push({ x: b.n.reduce((t, k) => t + N[k].x, 0) / b.n.length, z: b.n.reduce((t, k) => t + N[k].z, 0) / b.n.length, name: b.name, w: 0 })
+  {
+    const ind = []
+    for (const b of Object.values(doc.blocks || {}))
+      if (/industr/i.test(b.use || '') && b.n?.every((k) => N[k])) ind.push({ x: b.n.reduce((t, k) => t + N[k].x, 0) / b.n.length, z: b.n.reduce((t, k) => t + N[k].z, 0) / b.n.length, name: b.name })
+    const grp = ind.map((_, i) => i)
+    const f = (i) => (grp[i] === i ? i : (grp[i] = f(grp[i])))
+    for (let i = 0; i < ind.length; i++) for (let j = i + 1; j < ind.length; j++) if (Math.hypot(ind[i].x - ind[j].x, ind[i].z - ind[j].z) < 400) grp[f(i)] = f(j)
+    const G = {}
+    ind.forEach((b, i) => (G[f(i)] ||= []).push(b))
+    for (const g of Object.values(G)) {
+      if (g.length < 6) continue
+      const nm = g.find((b) => b.name)?.name
+      dest.push({ x: g.reduce((t, b) => t + b.x, 0) / g.length, z: g.reduce((t, b) => t + b.z, 0) / g.length, name: '🏭 ' + (nm || 'Polo Industrial'), w: 3 })
+    }
+  }
+  Object.defineProperty(doc, '__dest', { value: dest, enumerable: false, configurable: true })
+  return dest
+}
+
+function addDirectionSigns(L, doc) {
+  const overheadAt = makeOverhead(L, doc.terrain)
+  const N = doc.nodes
+  const dest = destList(doc)
   if (!dest.length) return
   const E = deriveEdges(doc)
   const deg = {}
@@ -4323,6 +4349,103 @@ function addDirectionSigns(L, doc) {
         L.boxes.push({ x: cx + ux * 0.06, z: cz + uz * 0.06, y: top - rows.length * rh - 0.1, w: w + 0.3, d: 0.06, h: rows.length * rh + 0.2, ry, color: bg })
         rows.forEach((t, k) => L.signs.push({ x: cx - ux * 0.02, z: cz - uz * 0.02, y: top - (k + 0.5) * rh, ry, w, h: rh * 0.92, text: t, bg, fg: '#ffffff' }))
       }
+    }
+  }
+}
+
+// Carteles de ruta (28/12 "ponele nombre a las autopistas, que haya más cartelería"): en cada autopista/autovía, por
+// sentido, a 150 m de cada salida de cruce o rotonda y después cada 1,5 km: cartel verde a la derecha con la ruta
+// (número en rojo + nombre) y hasta 2 destinos adelante con km; 60 m después, velocidad máxima (130 / 100).
+function addRouteSigns(L, doc) {
+  const overheadAt = makeOverhead(L, doc.terrain)
+  const inRoad = makeInRoad(L)
+  const dest = destList(doc)
+  const roadBy = new Map(L.roads.map((r) => [r.key, r]))
+  const km = (m) => (m < 1000 ? `${Math.round(m / 100) * 100} m` : `${Math.round(m / 1000)} km`)
+  for (const ln of streetLines(doc).lines) {
+    if (!ln.ref) continue
+    const segs = ln.keys.map((k) => roadBy.get(k)).filter((r) => r && !r.hidden && !r.bridge)
+    if (!segs.length) continue
+    const hw = segs[0].half || 13.5
+    for (const r of segs) {
+      const pts = r.pts
+      const acc = [0]
+      for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+      const total = acc[acc.length - 1]
+      if (total < 260) continue
+      for (const fwd of [1, -1]) {
+        for (let s0 = 150; s0 < total - 110; s0 += 1500) {
+          const s = fwd > 0 ? s0 : total - s0
+          let i = 1
+          while (i < acc.length - 1 && acc[i] < s) i++
+          const A = pts[i - 1]
+          const B = pts[i]
+          const l = acc[i] - acc[i - 1] || 1
+          const t = (s - acc[i - 1]) / l
+          const ux = ((B.x - A.x) / l) * fwd
+          const uz = ((B.z - A.z) / l) * fwd
+          const rx = -uz
+          const rz = ux
+          const px = A.x + (B.x - A.x) * t
+          const pz = A.z + (B.z - A.z) * t
+          const py = A.y + (B.y - A.y) * t
+          const cx = px + rx * (hw + 2.5)
+          const cz = pz + rz * (hw + 2.5)
+          if (inRoad(cx, cz, py, r.key, 0.5) || overheadAt(cx, cz, py + 1, py + 7, 3)) continue
+          const ahead = []
+          for (const d of dest) {
+            const dx = d.x - px
+            const dz = d.z - pz
+            const dist = Math.hypot(dx, dz)
+            if (dist < 500 || dist > 20000 || (dx * ux + dz * uz) / dist < 0.7) continue
+            ahead.push({ d, dist })
+          }
+          ahead.sort((p, q) => p.dist / (1 + p.d.w * 0.3) - q.dist / (1 + q.d.w * 0.3))
+          const rows = [{ text: `${ln.ref}  ${ln.name}`, bg: '#b71c1c' }, ...ahead.slice(0, 2).sort((p, q) => p.dist - q.dist).map((a) => ({ text: `${a.d.name}  ${km(a.dist)}`, bg: '#1b5e20' }))]
+          const rh = 0.85
+          const w = Math.min(7, Math.max(...rows.map((q) => q.text.length)) * rh * 0.42 + 1)
+          const ry = Math.atan2(-ux, -uz)
+          const top = py + 2.6 + rows.length * rh
+          for (const o of [-w * 0.35, w * 0.35]) L.boxes.push({ x: cx + rx * o + ux * 0.2, z: cz + rz * o + uz * 0.2, y: py - 0.5, w: 0.12, d: 0.12, h: top - py + 0.5, ry, color: '#7d8186' })
+          L.boxes.push({ x: cx + ux * 0.06, z: cz + uz * 0.06, y: top - rows.length * rh - 0.1, w: w + 0.3, d: 0.06, h: rows.length * rh + 0.2, ry, color: '#1b5e20' })
+          rows.forEach((q, k) => L.signs.push({ x: cx - ux * 0.02, z: cz - uz * 0.02, y: top - (k + 0.5) * rh, ry, w, h: rh * 0.92, text: q.text, bg: q.bg, fg: '#ffffff' }))
+          // Velocidad máxima 60 m más adelante
+          const vx = cx + ux * 60
+          const vz = cz + uz * 60
+          if (!inRoad(vx, vz, py, r.key, 0.5)) {
+            L.boxes.push({ x: vx + ux * 0.1, z: vz + uz * 0.1, y: py - 0.3, w: 0.08, d: 0.08, h: 3.4, ry, color: POST })
+            L.signs.push({ x: vx - ux * 0.05, z: vz - uz * 0.05, y: py + 2.75, ry, w: 0.9, h: 0.9, euro: 'velocidad', text: ln.kind === 'autovia' ? '100' : '130' })
+          }
+        }
+      }
+    }
+  }
+  // Ceda el paso en cada entrada a una rotonda de autos (a la derecha de quien llega, antes del anillo)
+  for (const ro of Object.values(doc.roundabouts || {})) {
+    const V = ROUNDABOUT[ro.variant]
+    if (!V || V.rail || !ro.ring?.length) continue
+    const ring = new Set(ro.ring)
+    for (const r of L.roads) {
+      if (r.rail || r.hidden || r.kind === 'peatonal' || !r.a || !r.b) continue
+      const inA = ring.has(r.a)
+      const inB = ring.has(r.b)
+      if (inA === inB) continue
+      // Sentido único que sale del anillo: nadie entra por ahí
+      if (r.oneway && r.oneway === (inA ? 1 : -1)) continue
+      const P = inA ? r.pts[0] : r.pts[r.pts.length - 1]
+      const Q = inA ? r.pts[Math.min(1, r.pts.length - 1)] : r.pts[Math.max(0, r.pts.length - 2)]
+      const l = Math.hypot(P.x - Q.x, P.z - Q.z) || 1
+      // u = sentido de llegada (hacia el anillo)
+      const ux = (P.x - Q.x) / l
+      const uz = (P.z - Q.z) / l
+      const back = (V.hw || 5) + 5
+      const half = r.half || 5
+      const x = P.x - ux * back - uz * (half + 1.2)
+      const z = P.z - uz * back + ux * (half + 1.2)
+      if (inRoad(x, z, P.y, r.key, 0.2)) continue
+      const ry = Math.atan2(-ux, -uz)
+      L.boxes.push({ x: x + ux * 0.1, z: z + uz * 0.1, y: P.y - 0.3, w: 0.08, d: 0.08, h: 3.2, ry, color: POST })
+      L.signs.push({ x: x - ux * 0.05, z: z - uz * 0.05, y: P.y + 2.5, ry, w: 0.9, h: 0.8, euro: 'ceda', text: '' })
     }
   }
 }

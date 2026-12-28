@@ -787,6 +787,37 @@ export function fixRingCycles(doc) {
       const dd = Math.hypot(P.x - r.x, P.z - r.z)
       return dd > r.R * 0.6 && dd < r.R * 1.4
     }
+    // Tramos del anillo que faltan (28/12, rotonda r40628 de entrada al polo industrial y r66511: un arco borrado
+    // dejaba el anillo abierto y los autos pegaban la vuelta al final): entre esquinas del anillo consecutivas (por
+    // ángulo) sin ningún tramo entre ellas → arco nuevo (curva con control en la bisectriz a R / cos(Δ/2))
+    {
+      const ids = (r.ring || []).filter((n) => out.nodes[n] && near(n))
+      if (ids.length >= 3) {
+        const ang = (n) => Math.atan2(out.nodes[n].z - r.z, out.nodes[n].x - r.x)
+        const ord = [...ids].sort((p, q) => ang(p) - ang(q))
+        let streets = null
+        let curves = null
+        for (let i = 0; i < ord.length; i++) {
+          const a = ord[i]
+          const b = ord[(i + 1) % ord.length]
+          const k = edgeKey(a, b)
+          if (out.streets[k]) continue
+          let a1 = ang(a)
+          let a2 = ang(b)
+          if (a2 <= a1) a2 += Math.PI * 2
+          const dA = a2 - a1
+          if (dA > Math.PI * 0.9 || dA < 0.05) continue
+          const am = (a1 + a2) / 2
+          const rc = r.R / Math.cos(dA / 2)
+          const [x1, x2] = k.split('|')
+          streets ||= { ...out.streets }
+          curves ||= { ...(out.curves || {}) }
+          streets[k] = { a: x1, b: x2, bridge: false, hw: V.hw, oneway: 1 }
+          curves[k] = { x: r.x + Math.cos(am) * rc, z: r.z + Math.sin(am) * rc }
+        }
+        if (streets) out = { ...out, streets, curves }
+      }
+    }
     const adj = {}
     for (const [k, st] of Object.entries(out.streets)) {
       if (!st.hw || !st.oneway || st.kind || st.rail || st.bridge || !near(st.a) || !near(st.b)) continue
@@ -5002,6 +5033,7 @@ export function deletePlace(doc, id) {
 
 // kind: 'block' o 'place'
 // Calles "de verdad": se juntan las cuadras que siguen derecho en una misma esquina
+const nodeAge = (key) => Math.min(...String(key).split('|').map((n) => parseInt(String(n).replace(/\D/g, ''), 10) || 1e9))
 export function streetLines(doc) {
   const edges = [...deriveEdges(doc).values()].filter((e) => !e.rail)
   const N = doc.nodes
@@ -5050,6 +5082,68 @@ export function streetLines(doc) {
     }
     lines.push({ keys, kind: e0.kind })
   }
+  // Rutas (28/12 "ponele nombre a las autopistas"): tramos de autopista/autovía que se cortan en una rotonda o en
+  // un cruce y siguen del otro lado casi derecho (rumbos de salida opuestos, dot < −0,5) son la MISMA ruta: un solo
+  // nombre y un número (ln.ref = A1, A2… por antigüedad).
+  {
+    const HWK = (k) => k === 'autopista' || k === 'autovia'
+    const ringOfN = {}
+    for (const [rid, r] of Object.entries(doc.roundabouts || {})) for (const n of r.ring || []) ringOfN[n] = rid
+    const eByKey = new Map(edges.map((x) => [x.key, x]))
+    const parent = lines.map((_, i) => i)
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+    const hubs = {}
+    lines.forEach((ln, i) => {
+      if (!HWK(ln.kind)) return
+      const cnt = {}
+      const eOf = {}
+      for (const k of ln.keys) {
+        const e = eByKey.get(k)
+        if (!e) continue
+        for (const n of [e.a, e.b]) {
+          cnt[n] = (cnt[n] || 0) + 1
+          eOf[n] = e
+        }
+      }
+      for (const n of Object.keys(cnt)) {
+        if (cnt[n] !== 1) continue
+        const hub = ringOfN[n] || n
+        ;(hubs[hub] ||= []).push({ i, d: dir(eOf[n], n) })
+      }
+    })
+    for (const list of Object.values(hubs)) {
+      const pairs = []
+      for (let a = 0; a < list.length; a++)
+        for (let b = a + 1; b < list.length; b++) {
+          if (list[a].i === list[b].i) continue
+          const dt = list[a].d[0] * list[b].d[0] + list[a].d[1] * list[b].d[1]
+          if (dt < -0.5) pairs.push([dt, a, b])
+        }
+      pairs.sort((p, q) => p[0] - q[0])
+      const done = new Set()
+      for (const [, a, b] of pairs) {
+        if (done.has(a) || done.has(b)) continue
+        done.add(a)
+        done.add(b)
+        parent[find(list[a].i)] = find(list[b].i)
+      }
+    }
+    const groups = {}
+    lines.forEach((ln, i) => {
+      if (HWK(ln.kind)) (groups[find(i)] ||= []).push(ln)
+    })
+    const ordered = Object.values(groups).sort((p, q) => {
+      const kp = p.flatMap((l) => l.keys).sort()[0]
+      const kq = q.flatMap((l) => l.keys).sort()[0]
+      return nodeAge(kp) - nodeAge(kq) || (kp < kq ? -1 : 1)
+    })
+    ordered.forEach((g, gi) => {
+      for (const ln of g) {
+        ln.route = g
+        ln.ref = (g[0].kind === 'autovia' && g.every((l) => l.kind === 'autovia') ? 'R' : 'A') + (gi + 1)
+      }
+    })
+  }
   // Nombre: el que puso la persona (en cualquiera de sus cuadras) o uno automático que no se repita
   const used = new Set()
   const auto = []
@@ -5061,7 +5155,19 @@ export function streetLines(doc) {
       used.add(own)
     } else auto.push(ln)
   }
+  // Ruta con nombre a mano en alguno de sus tramos → toda la ruta
+  for (const ln of lines) if (ln.route && !ln.custom) {
+    const own = ln.route.find((l) => l.custom)
+    if (own) (ln.name = own.name), (ln.custom = true)
+  }
   for (const ln of auto) {
+    if (ln.custom) continue
+    // Los demás tramos de la ruta toman el nombre del primero que lo eligió
+    const named = ln.route?.find((l) => l.name && l !== ln)
+    if (named) {
+      ln.name = named.name
+      continue
+    }
     const list = ln.kind === 'autopista' || ln.kind === 'autovia' ? AUTOPISTAS : CITY_NAMES
     let h = 0
     for (const ch of [...ln.keys].sort()[0]) h = (h * 31 + ch.charCodeAt(0)) >>> 0
@@ -5079,6 +5185,7 @@ export function streetLines(doc) {
     used.add(ln.name)
   }
   lines.forEach((ln, i) => ln.keys.forEach((k) => (byKey[k] = i)))
+  for (const ln of lines) delete ln.route
   return { lines, byKey }
 }
 
