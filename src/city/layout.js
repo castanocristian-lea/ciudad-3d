@@ -1234,7 +1234,7 @@ export function buildLayout(doc) {
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
   removeInsideBuildings(L)
-  if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L)
+  if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L, blockedAt)
   clearPolesFromRoads(L, doc)
   tramBedRuns(L)
   clearStationPlatforms(L, doc)
@@ -1282,7 +1282,7 @@ export function buildLayout(doc) {
               const dd = Math.hypot(l.x - qx, l.z - qz)
               if (dd < sg.half + 3.5 && dd > sg.half - 0.5 && (!best || dd < best.dd)) best = { dd, qx, qz }
             }
-        if (best) (l.modern = true), (l.ry = Math.atan2(best.qx - l.x, best.qz - l.z))
+        if (best && !l.plaza) (l.modern = true), (l.ry = Math.atan2(best.qx - l.x, best.qz - l.z))
       }
   }
   // Faroles en trinchera: caían a hw + 1,4 = DENTRO del muro (enterrados, la calle bajo nivel quedaba a oscuras).
@@ -8109,7 +8109,9 @@ function plazaFurniture(rnd, G, L) {
   const per = []
   for (let lx = -W / 2 + 2; lx <= W / 2 - 2; lx += 16) per.push([lx, -D / 2 + 2], [lx, D / 2 - 2])
   for (let lz = -D / 2 + 18; lz <= D / 2 - 18; lz += 16) per.push([-W / 2 + 2, lz], [W / 2 - 2, lz])
-  for (const [lx, lz] of per) if (free(lx, lz, 0.8)) L.lamps.push({ ...T.W(lx, lz), y })
+  for (const [lx, lz] of per) if (free(lx, lz, 0.8)) L.lamps.push({ ...T.W(lx, lz), y, plaza: true })
+  // Anillo de 4 faroles alrededor de la columna
+  if (col) for (const [ax, az] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (free(col[0] + ax * 8, col[1] + az * 8, 0.8)) L.lamps.push({ ...T.W(col[0] + ax * 8, col[1] + az * 8), y, plaza: true })
   // Tilos en las esquinas
   if (W >= 24 && D >= 24) for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) if (free(sx * (W / 2 - 5), sz * (D / 2 - 5), 3)) tree(rnd, L, T.W(sx * (W / 2 - 5), sz * (D / 2 - 5)), y, range(rnd, 1, 1.3))
   // Mercado: fila de puestitos sobre el borde largo de abajo (y arriba si la plaza es honda), con luz cada uno
@@ -8123,7 +8125,7 @@ function plazaFurniture(rnd, G, L) {
       L.boxes.push(T.box(lx, lz - Math.sign(lz) * 0.9, 3.2, 0.12, y + 1.1, 1.3, '#6b4528'))
       L.roofs.push(T.box(lx, lz, 3.8, 2.8, y + 2.4, 1.0, pick(rnd, ['#9b2d24', '#b03a2e', '#8a2a22'])))
       const q = T.W(lx, lz - Math.sign(lz) * 1.3)
-      L.lamps.push({ x: q.x, y: y + 2.2 - 5.85, z: q.z, bare: true })
+      L.lamps.push({ x: q.x, y: y + 2.2 - 5.85, z: q.z, bare: true, plaza: true })
       for (let k = 0; k < 5; k++) {
         const b = T.W(lx - 1.6 + k * 0.8, lz - Math.sign(lz) * 1.45)
         L.cyls.push({ x: b.x, y: y + 2.3, z: b.z, r: 0.06, h: 0.1, color: k % 2 ? '#ffd76a' : '#ff9c4a' })
@@ -8142,8 +8144,13 @@ function plazaFurniture(rnd, G, L) {
 }
 // Calles que cruzan la plaza: marcadas (franja de granito oscuro + bordes claros sobre el empedrado), bolardos y
 // "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
-function plazaStreets(G, L) {
+function plazaStreets(G, L, blocked) {
   const inG = (x, z) => G.rects.some((r) => inRect(r, x, z))
+  // Faroles: adentro de la plaza quedan solo los de la plaza (borde, columna, puestos) y las luces bare (reflectores,
+  // luminarias puestas a mano); los de las calles que la cruzan (cada calle con los suyos, desparejos) se sacan y se
+  // ponen parejos a los dos lados de cada calle marcada (c/20 m)
+  L.lamps = L.lamps.filter((l) => l.plaza || l.bare || !inG(l.x, l.z))
+  const kept = L.lamps.filter((l) => inG(l.x, l.z))
   for (const r of L.roads) {
     if (r.rail || r.hidden || r.kind === 'peatonal' || r.pts.length < 2) continue
     const P = densify(r.pts, 2)
@@ -8160,6 +8167,18 @@ function plazaStreets(G, L) {
       const mz = (A.z + B.z) / 2
       if (ins[i] && ins[i - 1]) {
         L.boxes.push({ x: mx, y: G.y - 0.005, z: mz, w: half * 2, d: l + 0.04, h: 0.025, ry, color: '#57544f', keep: true })
+        r.__plazaRun = (r.__plazaRun || 0) + l
+        if (r.__plazaRun >= 20) {
+          r.__plazaRun = 0
+          for (const sd of [-1, 1]) {
+            const x = mx + Math.cos(ry) * (half + 1) * sd
+            const z = mz - Math.sin(ry) * (half + 1) * sd
+            if (!inG(x, z) || (blocked && blocked(x, z, 0.4, G.y)) || kept.some((k) => Math.hypot(k.x - x, k.z - z) < 7)) continue
+            const lamp = { x, y: G.y, z, plaza: true }
+            L.lamps.push(lamp)
+            kept.push(lamp)
+          }
+        }
         for (const sd of [-1, 1]) {
           const nx = Math.cos(ry) * (half - 0.2) * sd
           const nz = -Math.sin(ry) * (half - 0.2) * sd

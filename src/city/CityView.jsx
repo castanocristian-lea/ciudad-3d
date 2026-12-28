@@ -87,7 +87,7 @@ function Uplights({ items }) {
   }, [items])
   useFrame(() => {
     const n = cityUniforms.uNight.value
-    upMat.opacity = n * 0.42
+    upMat.opacity = n * 0.7
     upFixMat.color.setRGB(0.25 + n * 2.5, 0.24 + n * 2.3, 0.2 + n * 1.8)
   })
   if (!items.length) return null
