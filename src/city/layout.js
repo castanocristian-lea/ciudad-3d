@@ -1334,6 +1334,7 @@ export function buildLayout(doc) {
     else if (p.type === 'cajero') atm(rnd, p, L, id)
     else if (p.type === 'disco') disco(rnd, p, L, id)
     else if (p.type === 'bar' && p.variant === 'chiringuito') chiringuito(rnd, p, L, id)
+    else if (p.type === 'mala') malaShop(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
@@ -3858,6 +3859,8 @@ export function placeFrame(p) {
 // Medida guardada en el lugar (o la de siempre, para lugares viejos)
 function sizeOf(p) {
   const def = PLACES[p.type]
+  // Malá Argenta grande: local de 16 m + estacionamiento al costado (hasta 28 m si entra en la manzana)
+  if (p.type === 'mala' && p.variant === 'grande') return { w: Math.max(p.w ?? 16, Math.min(28, p.maxW ?? 28)), d: p.d ?? 18, h: p.h ?? 6 }
   return { w: p.w ?? def.w, d: p.d ?? def.d, h: p.h ?? def.h }
 }
 
@@ -3940,6 +3943,242 @@ function empanadaShop(rnd, p, L, T, w, d, h) {
   const g = Math.min(4, w * 0.35)
   L.boxes.push(T.box(-w * 0.18, d / 2 + 0.25, g, 0.5, y + 0.8, 0.9, '#cfe8f7'))
   for (let k = 0; k < 4; k++) empanada(L, T, -w * 0.18 - g / 2 + 0.5 + k * ((g - 1) / 3), d / 2 + 0.3, y + 1.7, 0.32, 0, 0.18)
+}
+
+// ---------- Malá Argenta por dentro (28/12) ----------
+// Local hueco con paredes de revoque blanco y zócalo celeste, ventanas de vidrio de verdad (L.glass) todo alrededor,
+// puerta de adelante abierta al salón (barra con vitrina de empanadas, carteles de ofertas, mesas, luces colgantes),
+// techo con extractores y aire acondicionado, apliques afuera. Grande: atrás la cocina (mesadas de acero, horno,
+// anafe con campana, heladeras, bacha, mesa de armado) con puerta de servicio al estacionamiento del costado (3–4
+// cocheras, la camioneta celeste de Malá Argenta y se puede entrar manejando: L.driveAreas).
+const MALA_OFFERS = [
+  ['6 EMPANADAS = PRECIO DE 4', 'SÁBADOS 16–20 H'],
+  ['MENÚ DEL MEDIODÍA 199 Kč', 'LUN–VIE 12–14:30'],
+  ['MALÁ ARGENTA CLUB', '−15 % · −20 % · −25 %'],
+]
+function malaShop(rnd, p, L, id) {
+  const T = placeFrame(p)
+  const y = p.y
+  const { w: W, d, h } = sizeOf(p)
+  const big = p.variant === 'grande'
+  const ws = big ? 16 : W
+  const cx = big ? -W / 2 + ws / 2 : 0
+  const xl = cx - ws / 2
+  const xr = cx + ws / 2
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, y + by, bh, c))
+  const G = (lx, lz, bw, bd, by, bh) => (L.glass ||= []).push(T.box(lx, lz, bw, bd, y + by, bh, '#ffffff'))
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const sign = (lx, lz, by, sw, sh, text, bg, fg, face = 0) => L.signs.push({ ...T.W(lx, lz), y: y + by, ry: p.ry + face, w: sw, h: sh, text, bg, fg })
+  const WALL = '#f4f1ea'
+  const BLUE = '#74acdf'
+  const FL = 0.15
+  const WIN0 = 1.0
+  const WIN1 = Math.min(2.7, h - 0.9)
+  const DOOR = 2.5
+  // Pared a lo largo de un eje con huecos: dir 'x' (z fija) o 'z' (x fija); ops = [{a, b, t: 'win'|'door'}]
+  const wall = (dir, fixed, a0, a1, ops) => {
+    const piece = (a, b, by, bh, c = WALL) => {
+      if (b - a < 0.02 || bh <= 0) return
+      const m = (a + b) / 2
+      // 0,28 m: con 0,3 el material le dibuja sillares de piedra (queda revocada lisa)
+      if (dir === 'x') B(m, fixed, b - a, 0.28, by, bh, c)
+      else B(fixed, m, 0.28, b - a, by, bh, c)
+    }
+    const glass = (a, b, by, bh) => {
+      const m = (a + b) / 2
+      if (dir === 'x') G(m, fixed, b - a, 0.06, by, bh)
+      else G(fixed, m, 0.06, b - a, by, bh)
+    }
+    const frame = (a, b, by, bh) => {
+      for (const q of [a, b]) piece(q - 0.05, q + 0.05, by, bh, '#3a3f44')
+      piece(a, b, by + bh - 0.06, 0.06, '#3a3f44')
+    }
+    let cur = a0
+    for (const o of [...ops].sort((u, v) => u.a - v.a)) {
+      piece(cur, o.a, 0, h)
+      if (o.t === 'win') {
+        piece(o.a, o.b, 0, WIN0)
+        piece(o.a, o.b, WIN0 - 0.08, 0.08, '#d9d3c7')
+        glass(o.a, o.b, WIN0, WIN1 - WIN0)
+        frame(o.a, o.b, WIN0, WIN1 - WIN0)
+        piece(o.a, o.b, WIN1, h - WIN1)
+      } else {
+        piece(o.a, o.b, DOOR, h - DOOR)
+        frame(o.a, o.b, 0, DOOR)
+      }
+      cur = o.b
+    }
+    piece(cur, a1, 0, h)
+    // Zócalo celeste
+    const m = (a0 + a1) / 2
+    if (dir === 'x') B(m, fixed + (fixed > 0 ? 0.16 : -0.16), a1 - a0, 0.04, 0, 0.5, BLUE)
+    else B(fixed + (fixed > cx ? 0.16 : -0.16), m, 0.04, a1 - a0, 0, 0.5, BLUE)
+  }
+  const wins = (a0, a1, skip = []) => {
+    const out = []
+    const n = Math.max(1, Math.floor((a1 - a0) / 2.8))
+    const st = (a1 - a0) / n
+    for (let k = 0; k < n; k++) {
+      const m = a0 + st * (k + 0.5)
+      if (skip.some(([u, v]) => m + 0.9 > u && m - 0.9 < v)) continue
+      out.push({ a: m - Math.min(0.9, st * 0.35), b: m + Math.min(0.9, st * 0.35), t: 'win' })
+    }
+    return out
+  }
+  const doorW = big ? 2.4 : 1.8
+  const zk = big ? -d / 2 + d * 0.42 : -d / 2 // pared de la cocina (grande)
+  // Piso de baldosas y paredes
+  B(cx, 0, ws, d, 0, FL, '#d8c7ad')
+  for (let lx = xl + 0.6; lx < xr; lx += 0.6) B(lx, 0, 0.02, d - 0.4, FL, 0.005, '#b9a68a')
+  wall('x', d / 2 - 0.15, xl, xr, [{ a: cx - doorW / 2, b: cx + doorW / 2, t: 'door' }, ...wins(xl + 0.4, xr - 0.4, [[cx - doorW / 2 - 0.4, cx + doorW / 2 + 0.4]])])
+  const backDoorZ = big ? -d / 2 + 2.2 : null
+  wall('x', -d / 2 + 0.15, xl, xr, big ? [] : wins(xl + 0.4, xr - 0.4))
+  wall('z', xl + 0.15, -d / 2, d / 2, wins(-d / 2 + 0.4, d / 2 - 0.4))
+  wall('z', xr - 0.15, -d / 2, d / 2, [...(big ? [{ a: backDoorZ - 0.6, b: backDoorZ + 0.6, t: 'door' }] : []), ...wins(big ? zk + 0.4 : -d / 2 + 0.4, d / 2 - 0.4)])
+  // Puertas de vidrio abiertas (corridas adentro) y cartel arriba de la puerta
+  for (const sd of [-1, 1]) G(cx + sd * (doorW / 2 + 0.45), d / 2 - 0.45, doorW / 2, 0.05, 0.05, DOOR - 0.1)
+  sign(cx, d / 2 + 0.03, h - 0.75, Math.min(ws * 0.8, 9), Math.min(0.9, h * 0.18), 'MALÁ ARGENTA · EMPANADAS', '#ffffff', '#3d7fc4')
+  // Toldo a rayas sobre el frente, apliques a los costados de la puerta
+  const n = Math.max(4, Math.round((ws * 0.92) / 0.9))
+  for (let k = 0; k < n; k++) B(xl + ws * 0.04 + ((k + 0.5) * ws * 0.92) / n, d / 2 + 0.85, (ws * 0.92) / n + 0.01, 1.7, WIN1 + 0.1, 0.22, k % 2 ? '#ffffff' : BLUE)
+  for (const sd of [-1, 1]) {
+    B(cx + sd * (doorW / 2 + 0.5), d / 2 + 0.06, 0.18, 0.12, 2.3, 0.3, '#2b2f33')
+    glow(cx + sd * (doorW / 2 + 0.5), d / 2 + 0.25, 2.35)
+  }
+  for (const lz of [d / 2 - 3, -d / 2 + 3]) for (const lx of [xl - 0.06, xr + 0.06]) glow(lx + (lx < cx ? -0.15 : 0.15), lz, h - 1.2)
+  // Techo: losa con parapeto, extractores de hongo, aire acondicionado y la empanada gigante
+  B(cx, 0, ws + 0.3, d + 0.3, h, 0.35, '#e3ded5')
+  for (const [lx, lz, bw, bd] of [[cx, d / 2, ws + 0.3, 0.2], [cx, -d / 2, ws + 0.3, 0.2], [xl, 0, 0.2, d + 0.3], [xr, 0, 0.2, d + 0.3]]) B(lx, lz, bw, bd, h + 0.35, 0.55, '#d4cec3')
+  for (let k = 0; k < (big ? 3 : 2); k++) {
+    const vx = xl + ws * (0.25 + k * 0.25)
+    L.cyls.push({ ...T.W(vx, -d / 2 + 2), y: y + h + 0.35, r: 0.22, h: 0.7, color: '#b8bcc0' })
+    L.cyls.push({ ...T.W(vx, -d / 2 + 2), y: y + h + 1.05, r: 0.45, h: 0.35, color: '#9ea3a8' })
+  }
+  B(xr - 1.6, -d / 4, 1.6, 1.0, h + 0.35, 1.0, '#cfd2d4')
+  L.cyls.push({ ...T.W(xr - 1.6, -d / 4), y: y + h + 1.36, r: 0.38, h: 0.04, color: '#4a4f54' })
+  if (big) {
+    L.cyls.push({ ...T.W(xl + 2.2, zk - 2.5), y: y + h + 0.35, r: 0.35, h: 2.6, color: '#c0c4c8' })
+    L.cyls.push({ ...T.W(xl + 2.2, zk - 2.5), y: y + h + 2.95, r: 0.55, h: 0.12, color: '#9ea3a8' })
+  }
+  const R = Math.min(big ? 3.2 : ws > 8 ? 2.4 : 1.6, ws * 0.3)
+  B(cx, d / 2 - 1.6, R * 1.6, 1.4, h + 0.35, 0.4, '#5b8fc0')
+  empanada(L, T, cx, d / 2 - 1.6, y + h + 0.75, R, 0)
+  // Bandera argentina
+  B(xl + 0.4, d / 2 + 0.2, 0.12, 0.12, h, 4.2, '#d6d6d6')
+  ;['#74acdf', '#ffffff', '#74acdf'].forEach((c, i) => B(xl + 1.5, d / 2 + 0.2, 2, 0.05, h + 3.9 - (i + 1) * 0.4, 0.4, c))
+  B(xl + 1.5, d / 2 + 0.17, 0.28, 0.07, h + 3.0, 0.28, '#f6b40e')
+  // ---- Salón ----
+  const zs0 = big ? zk : -d / 2
+  const salD = d / 2 - zs0
+  const barZ = zs0 + Math.min(3.2, salD * 0.35)
+  const barW = Math.min(ws - 3, Math.max(3, ws * 0.62))
+  B(cx, barZ, barW, 0.7, FL, 1.0, '#6d4c41')
+  B(cx, barZ + 0.36, barW, 0.04, FL + 0.1, 0.8, BLUE)
+  B(cx, barZ, barW + 0.1, 0.8, FL + 1.0, 0.05, '#eae6df')
+  G(cx - barW * 0.12, barZ + 0.05, barW * 0.6, 0.5, FL + 1.05, 0.45)
+  for (let k = 0; k < Math.max(3, Math.floor(barW * 0.6 / 0.55)); k++) empanada(L, T, cx - barW * 0.42 + 0.3 + k * 0.55, barZ + 0.05, y + FL + 1.12, 0.2, 0, 0.12)
+  B(cx + barW * 0.32, barZ, 0.45, 0.4, FL + 1.05, 0.3, '#2b2f33')
+  B(cx + barW * 0.32, barZ + 0.12, 0.35, 0.05, FL + 1.4, 0.25, '#111')
+  // Detrás de la barra: estantes y los carteles (menú + ofertas de la web)
+  const wallZ = zs0 + 0.32
+  B(cx, wallZ + 0.12, Math.min(ws - 1.5, barW + 1), 0.3, FL + 1.2, 0.04, '#8d6e63')
+  sign(cx, wallZ + 0.02, h - 1.0, Math.min(ws - 1.6, 6.5), 0.7, 'EMPANADAS ARGENTINAS · 12+ SABORES', '#1f2a24', '#f3e9dc')
+  const ofs = MALA_OFFERS.slice(0, ws >= 10 ? 3 : 2)
+  const ow = Math.min(2.4, (ws - 1.6) / ofs.length - 0.2)
+  ofs.forEach(([t1, t2], i) => {
+    const ox = cx + (i - (ofs.length - 1) / 2) * (ow + 0.2)
+    sign(ox, wallZ + 0.02, 2.35, ow, 0.55, t1, i === 0 ? '#f6b40e' : i === 1 ? BLUE : '#ffffff', '#1f2a24')
+    sign(ox, wallZ + 0.02, 1.85, ow, 0.4, t2, '#1f2a24', '#ffffff')
+  })
+  // Cartel de la oferta también en la vereda (pizarrón) y en la vidriera
+  B(xr - 0.9, d / 2 + 2.3, 0.9, 0.5, 0, 1.3, '#3b2a20')
+  sign(xr - 0.9, d / 2 + 2.56, 0.8, 0.8, 0.8, '6 × 4 · SÁB 16–20', '#1f2a24', '#f3e9dc')
+  sign(xl + ws * 0.22, d / 2 + 0.02, 2.1, Math.min(2.6, ws * 0.28), 0.45, 'MENÚ 199 Kč', '#f6b40e', '#1f2a24')
+  // Mesas con sillas junto a las ventanas, banco largo, plantas y luces colgantes
+  const tz0 = barZ + 1.6
+  for (let tz = tz0; tz < d / 2 - 1.2; tz += 2.1) {
+    for (const sd of [-1, 1]) {
+      const tx = sd < 0 ? xl + 1.1 : xr - 1.1
+      if (Math.abs(tx - cx) < doorW / 2 + 1 && tz > d / 2 - 2.5) continue
+      L.cyls.push({ ...T.W(tx, tz), y: y + FL, r: 0.06, h: 0.72, color: '#2b2f33' })
+      L.cyls.push({ ...T.W(tx, tz), y: y + FL + 0.72, r: 0.42, h: 0.04, color: '#efe9df' })
+      for (const c of [-0.7, 0.7]) B(tx, tz + c, 0.42, 0.42, FL, 0.45, '#5b8fc0')
+    }
+  }
+  for (const lx of [xl + 0.6, xr - 0.6]) {
+    L.cyls.push({ ...T.W(lx, d / 2 - 0.7), y: y + FL, r: 0.25, h: 0.5, color: '#8d6e63' })
+    L.trees.push({ ...T.W(lx, d / 2 - 0.7), y: y + FL + 0.5, s: 0.25, kind: 'redondo' })
+  }
+  for (let lz = barZ + 1; lz < d / 2 - 1; lz += 2.6) for (const lx of ws > 8 ? [cx - ws * 0.22, cx + ws * 0.22] : [cx]) {
+    B(lx, lz, 0.03, 0.03, h - 0.9, 0.9, '#2b2f33')
+    L.cyls.push({ ...T.W(lx, lz), y: y + h - 1.05, r: 0.28, h: 0.2, color: '#f6b40e' })
+    glow(lx, lz, h - 1.15)
+  }
+  glow(cx, barZ - 0.6, h - 0.6)
+  // La gente entra por la puerta al salón (hasta la barra)
+  const W2 = (lx, lz, yy) => ({ ...T.W(lx, lz), y: y + yy })
+  const links = (L.walkLinks ||= [])
+  links.push([W2(cx, d / 2 + 3, 0.05), W2(cx, d / 2 - 1, FL)])
+  links.push([W2(cx, d / 2 - 1, FL), W2(cx, barZ + 1, FL)])
+  if (big) {
+    // ---- Cocina (atrás) ----
+    const kd = zk + d / 2
+    wall('x', zk, xl + 0.3, xr - 0.3, [{ a: cx + barW / 2 - 0.2, b: cx + barW / 2 + 0.9, t: 'door' }])
+    B(cx, -d / 2 + kd / 2, ws - 0.6, kd - 0.3, FL, 0.01, '#c9ccce')
+    for (const lz of [-d / 2 + 0.75]) B(cx, lz, ws - 1.2, 0.9, FL, 0.9, '#c0c4c8')
+    B(cx, -d / 2 + 0.75, ws - 1.2, 0.95, FL + 0.9, 0.04, '#dfe3e6')
+    B(xl + 2.2, -d / 2 + 0.75, 1.6, 0.8, FL + 0.94, 0.05, '#2b2f33')
+    for (const k of [-0.4, 0.4]) L.cyls.push({ ...T.W(xl + 2.2 + k, -d / 2 + 0.75), y: y + FL + 0.99, r: 0.2, h: 0.03, color: '#111' })
+    B(xl + 2.2, -d / 2 + 0.75, 2.0, 1.1, h - 1.6, 0.7, '#b8bcc0')
+    B(xl + 4.6, -d / 2 + 0.75, 1.2, 0.9, FL, 1.5, '#8d9196')
+    B(xl + 4.6, -d / 2 + 1.21, 1.0, 0.03, FL + 0.4, 0.7, '#2b2f33')
+    glow(xl + 4.6, -d / 2 + 1.25, 0.75)
+    B(xr - 3.0, -d / 2 + 0.75, 0.7, 0.5, FL + 0.7, 0.24, '#9ea3a8')
+    for (const k of [0, 1]) B(xl + 0.6, zk - 1.2 - k * 1.3, 0.8, 1.2, FL, 2.0, '#dfe3e6')
+    B(cx + 0.5, -d / 2 + kd * 0.55, 3.2, 1.2, FL, 0.9, '#c0c4c8')
+    B(cx + 0.5, -d / 2 + kd * 0.55, 3.3, 1.3, FL + 0.9, 0.04, '#dfe3e6')
+    for (let k = 0; k < 6; k++) empanada(L, T, cx - 0.7 + k * 0.45, -d / 2 + kd * 0.55, y + FL + 0.96, 0.17, 0, 0.1)
+    for (let k = 0; k < 4; k++) B(xl + 1.0 + k * 0.5, -d / 2 + 0.35, 0.35, 0.3, FL + 1.7 + (k % 2) * 0.4, 0.3, '#f6f2ea')
+    for (const lx of [cx - ws * 0.25, cx + ws * 0.25]) {
+      B(lx, -d / 2 + kd / 2, 1.2, 0.3, h - 0.08, 0.06, '#f4f4f4')
+      glow(lx, -d / 2 + kd / 2, h - 0.25)
+    }
+    sign(xr + 0.03, backDoorZ, DOOR + 0.8, 1.3, 0.35, 'COCINA · PERSONAL', '#1f2a24', '#ffffff', Math.PI / 2)
+    B(xr + 0.6, backDoorZ, 1.2, 1.4, DOOR, 0.1, '#3a3f44')
+    glow(xr + 0.6, backDoorZ + 0.9, DOOR - 0.1)
+    // ---- Estacionamiento al costado ----
+    const px0 = xr + 0.5
+    const px1 = W / 2
+    const pw = px1 - px0
+    const pc = (px0 + px1) / 2
+    if (pw > 7) {
+      B(pc, 0, pw, d + 4, 0, 0.12, '#26272a')
+      B(pc, d / 2 + 2.6, pw, 1.2, 0, 0.13, '#26272a')
+      for (const lx of [px0, px1]) B(lx, 0, 0.15, d + 4, 0, 0.2, '#bdb6a8')
+      const aisle = Math.min(6, pw - 5.2)
+      const sx0 = px0 + aisle
+      const nS = Math.floor((d - 1) / 2.7)
+      for (let k = 0; k <= nS; k++) B(sx0 + (px1 - sx0) / 2, -d / 2 + 0.5 + k * 2.7, px1 - sx0 - 0.3, 0.1, 0.12, 0.01, '#ffffff')
+      for (let k = 0; k < nS; k++) {
+        const sz = -d / 2 + 0.5 + (k + 0.5) * 2.7
+        const cxx = sx0 + (px1 - sx0) / 2 + 0.2
+        if (k === 0) {
+          // La camioneta de Malá Argenta (celeste) en la primera cochera, con su cartel
+          L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2, color: BLUE, kind: 'van', parked: true, mala: true })
+          sign(px1 - 0.05, sz, 1.6, 2.2, 0.5, 'MALÁ ARGENTA', '#ffffff', '#3d7fc4', -Math.PI / 2)
+        } else if (rnd() < 0.55) L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2 + (rnd() < 0.5 ? Math.PI : 0), color: pick(rnd, CAR_COLORS), kind: rnd() < 0.5 ? 'sedan' : 'hatch', parked: true, lotCar: true })
+      }
+      B(pc, d / 2 - 1.5, 0.3, 1.4, 0.12, 0.01, '#ffffff')
+      B(px1 - 0.5, d / 2 + 1.4, 0.12, 0.12, 0, 2.6, '#5f6368')
+      sign(px1 - 0.5, d / 2 + 1.47, 2.4, 0.9, 0.9, 'P', '#1e4f9a', '#ffffff')
+      sign(px1 - 0.5, d / 2 + 1.47, 1.75, 1.6, 0.35, 'CLIENTES', '#ffffff', '#1e4f9a')
+      L.lamps.push({ ...T.W(px1 - 0.6, -d / 4), y, modern: true, ry: p.ry - Math.PI / 2 })
+      ;(L.driveAreas ||= []).push({ ...T.W(pc, 1), ry: p.ry || 0, w: pw - 0.6, d: d + 3, y: y + 0.12 })
+      links.push([W2(pc, d / 2 + 3, 0.12), W2(px0 + 1.2, backDoorZ, 0.12)])
+      links.push([W2(px0 + 1.2, backDoorZ, 0.12), W2(xr - 1.2, backDoorZ, FL)])
+    }
+  }
+  addPlaceMeta(L, id, p, T, W, d, h)
 }
 
 // Cajero automático: mueble con pantalla y teclado, cartel azul arriba

@@ -211,6 +211,8 @@ export function Chunked({ items, map, tile = 600, detail = 1600, castShadow = tr
   ))
 }
 
+// Vidrio transparente de verdad (ventanas y puertas de locales por dentro: L.glass)
+const glassMat = new THREE.MeshPhysicalMaterial({ color: '#d6ecf5', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0, depthWrite: false, envMapIntensity: 1.2 })
 const boxMap = (b) => ({ x: b.x, y: b.y, z: b.z, rx: b.rx, ry: b.ry, sx: b.w, sy: b.h, sz: b.d, color: b.color })
 const dashMap = (d) => ({ x: d.x, y: d.y, z: d.z, ry: d.ry, sx: 0.25, sy: 0.02, sz: 2.2 })
 // top = losa de ese espesor (esquina elevada); si no, columna desde abajo (tapa el terreno)
@@ -1286,6 +1288,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <LampPools warm={warmPools} cool={modern} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <JoinPolys polys={layout.joinPolys || []} />
+      <Instanced items={layout.glass || []} geometry={geometries.box} material={glassMat} map={boxMap} castShadow={false} receiveShadow={false} />
       <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
       <Chunked items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} detail={1e9} />
       {layout.slabs.map((s) => (
