@@ -148,7 +148,17 @@ export default function Environment({ time = 'dia' }) {
   const sun = useRef()
   const hemi = useRef()
   const lastSize = useRef(0)
-  const { scene } = useThree()
+  const { scene, gl } = useThree()
+  // Sombras más livianas (28/12): el mapa de sombra se rehace cada cuadro solo cerca del suelo; de más arriba cada 2–4
+  // cuadros (los autos que se mueven casi no se notan desde ahí), y siempre que se mueve la cámara o el sol
+  const shadowT = useRef({ n: 0, x: NaN, z: NaN, d: 0, sx: 0 })
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false
+    gl.shadowMap.needsUpdate = true
+    return () => {
+      gl.shadowMap.autoUpdate = true
+    }
+  }, [gl])
 
   useFrame(({ camera, controls }, dt) => {
     const P = PRESETS[time] || PRESETS.dia
@@ -189,6 +199,17 @@ export default function Environment({ time = 'dia' }) {
         c.updateProjectionMatrix()
         s.shadow.normalBias = size / 400
         lastSize.current = size
+      }
+      const st = shadowT.current
+      const every = dist < 260 ? 1 : dist < 700 ? 2 : 4
+      const moved = Math.abs(sp.x - st.x) > 0.01 || Math.abs(sp.z - st.z) > 0.01 || Math.abs(size - st.d) > 0.01 || Math.abs(cur.dir.x - st.sx) > 1e-5
+      if (moved || ++st.n >= every) {
+        gl.shadowMap.needsUpdate = true
+        st.n = 0
+        st.x = sp.x
+        st.z = sp.z
+        st.d = size
+        st.sx = cur.dir.x
       }
     }
     if (hemi.current) hemi.current.intensity = cur.hemi
