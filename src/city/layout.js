@@ -1244,14 +1244,20 @@ export function buildLayout(doc) {
   const PLAZA = plazaGroups(places)
   L.plazaGroups = PLAZA.groups
   const blockedAt = PLAZA.groups.length ? makeBlockedAt(L) : null
-  for (const [id, p0] of places) {
+  for (let [id, p0] of places) {
     // Objetos sueltos dentro de una plaza que caen sobre una calle o vía: no se dibujan (queda el hit para elegirlos)
     if (blockedAt && PLAZA_STUFF.has(p0.type) && PLAZA.at(p0.x, p0.z)) {
       const sz = PLACES[p0.type] ? sizeOf(p0) : { w: 2, d: 2 }
-      if (blockedAt(p0.x, p0.z, Math.min(4, Math.max(sz.w || 1, sz.d || 1) / 2), p0.y)) {
+      // …o adentro de un local puesto en la plaza (huella sin la vereda)
+      if (blockedAt(p0.x, p0.z, Math.min(4, Math.max(sz.w || 1, sz.d || 1) / 2), p0.y) || PLAZA.solidAt(p0.x, p0.z, -1.8)) {
         L.hits.push({ id, x: p0.x, y: p0.y || 0, z: p0.z, w: 2, d: 2, h: 3, ry: p0.ry || 0 })
         continue
       }
+    }
+    // Local puesto dentro de una plaza: se apoya sobre el empedrado (si no, su estacionamiento quedaba tapado)
+    if (!PLAZA_STUFF.has(p0.type) && p0.type !== 'parque' && PLAZA.groups.length && PLAZA.solidAt(p0.x, p0.z, -1.8)) {
+      const top = PLAZA.topAt(p0.x, p0.z)
+      if (top != null && top > (p0.y || 0) + 0.05) p0 = { ...p0, y: top }
     }
     // Épocas nuevas: el local se arma con la arquitectura de su familia (los colores salen de la época real)
     const p = p0.era || MONUMENTS[p0.type] ? { ...p0, era: eraBase(p0.era), era0: p0.era, variant: MONUMENTS[p0.type] ? eraBase(p0.variant) : p0.variant } : p0
@@ -1693,7 +1699,7 @@ export function buildLayout(doc) {
   }
   addCars(L, doc, prints)
   // Plazas peatonales: sin autos adentro (estacionados ni andando)
-  if (PLAZA.groups.length) L.cars = L.cars.filter((c) => !PLAZA.at(c.x, c.z, 1))
+  if (PLAZA.groups.length) L.cars = L.cars.filter((c) => !PLAZA.at(c.x, c.z, 1) || PLAZA.solidAt(c.x, c.z))  // los del estacionamiento de un local quedan
   return L
 }
 
@@ -7958,7 +7964,11 @@ function hotel(rnd, p, L, id) {
   // Cuerpo con ventanas (L.towers) sobre el lobby; art déco escalonado arriba
   const steps = style === 'artdeco' && size !== 'hostal' ? 2 : 0
   const mainH = steps ? h * 0.72 : h
-  B(0, bz, w, bodyD, y, lobby, '#3b4148')
+  // Planta baja con el estilo del hotel (antes caja gris oscura: costados y fondo negros): mismo revoque/ladrillo con
+  // ventanas, zócalo y banda de moldura; adelante va el lobby vidriado
+  B(0, bz, w, bodyD, y, lobby, lk.body, L.towers)
+  B(0, bz, w + 0.2, bodyD + 0.2, y, 0.7, lk.trim)
+  B(0, bz, w + 0.2, bodyD + 0.2, y + lobby - 0.35, 0.35, lk.trim)
   B(0, bz, w, bodyD, y + lobby, mainH - lobby, lk.body, L.towers)
   if (steps) {
     B(0, bz - 1, w * 0.74, bodyD * 0.74, y + mainH, h * 0.16, lk.body, L.towers)
@@ -9147,6 +9157,22 @@ function monumentLight(p, L) {
     L.uplights.push({ ...q, y: p.y || 0, ry: (p.ry || 0) + face, w: Math.max(1.5, Math.min(len || 2, 14)), h: H, fx: f })
   }
 }
+// ¿Se tocan dos rectángulos girados? (esquinas, medios y centro de uno dentro del otro)
+function rectsTouch(A, B) {
+  const pts = (r) => {
+    const c = Math.cos(r.ry || 0)
+    const s = Math.sin(r.ry || 0)
+    const out = []
+    for (const a of [-1, 0, 1])
+      for (const b of [-1, 0, 1]) {
+        const lx = (a * r.w) / 2
+        const lz = (b * r.d) / 2
+        out.push([r.x + lx * c + lz * s, r.z - lx * s + lz * c])
+      }
+    return out
+  }
+  return pts(B).some(([x, z]) => inRect(A, x, z)) || pts(A).some(([x, z]) => inRect(B, x, z))
+}
 function plazaGroups(places) {
   const list = places.filter(([, p]) => p.type === 'parque' && (p.variant === 'praga' || p.variant === 'pragaAmueblada') && p.w && p.d)
   const rects = list.map(([id, p]) => ({ id, p, x: p.x, z: p.z, w: p.w, d: p.d, ry: p.ry || 0 }))
@@ -9211,8 +9237,16 @@ function plazaGroups(places) {
       rect: { x: lead.x + mx * c + mz * s, z: lead.z - mx * s + mz * c, ry, w: x1 - x0, d: z1 - z0 },
     })
   }
+  // Locales/edificios puestos dentro de la plaza (huella con vereda y estacionamiento): el amoblamiento los esquiva
+  const solidsAll = places.filter(([, p]) => !PLAZA_STUFF.has(p.type) && p.type !== 'parque' && p.type !== 'estacionamiento').map(([id, p]) => ({ id, f: footprint(p) })).filter((o) => o.f && !o.f.soft)
+  for (const G of groups) G.solids = solidsAll.filter((o) => G.rects.some((r) => inRect({ ...r, w: r.w + o.f.w + o.f.d, d: r.d + o.f.w + o.f.d }, o.f.x, o.f.z) && rectsTouch(r, o.f))).map((o) => ({ ...o.f, id: o.id }))
   const at = (x, z, pad = 0) => groups.some((G) => G.rects.some((r) => inRect({ ...r, w: r.w + pad, d: r.d + pad }, x, z)))
-  return { groups, at }
+  const solidAt = (x, z, pad = 0) => groups.some((G) => G.solids.some((f) => inRect({ ...f, w: f.w + pad * 2, d: f.d + pad * 2 }, x, z)))
+  const topAt = (x, z) => {
+    for (const G of groups) if (G.rects.some((r) => inRect(r, x, z))) return G.y
+    return null
+  }
+  return { groups, at, solidAt, topAt }
 }
 // ¿(x, z) con radio r pisa una calle (calzada + 0,6) o una vía (lecho)? Grilla de 24 m sobre L.roads (con vías)
 function makeBlockedAt(L) {
@@ -9260,9 +9294,10 @@ function plazaFurniture(rnd, G, L) {
     const q = T.W(lx, lz)
     return G.rects.some((r) => inRect({ ...r, w: r.w - pad * 2, d: r.d - pad * 2 }, q.x, q.z))
   }
+  const solids = G.solids || []
   const free = (lx, lz, rad) => {
     const q = T.W(lx, lz)
-    return inPlaza(lx, lz, rad) && !blocked(q.x, q.z, rad, y)
+    return inPlaza(lx, lz, rad) && !blocked(q.x, q.z, rad, y) && !solids.some((f) => inRect({ ...f, w: f.w + rad * 2 + 1, d: f.d + rad * 2 + 1 }, q.x, q.z))
   }
   // Lugar libre más cercano a (lx, lz) (espiral de 4 m)
   const near = (lx, lz, rad, maxR = Math.max(W, D) / 3) => {
@@ -9282,7 +9317,8 @@ function plazaFurniture(rnd, G, L) {
     }
   }
   // Columna (tipo Mariánský sloup)
-  const col = near(0, 0, 4)
+  // Columna con aire alrededor: si hay un local en el medio, que no quede pegada a su puerta
+  const col = (solids.length && near(0, 0, 9)) || near(0, 0, 4)
   if (col) {
     const [cx, cz] = col
     const c = T.W(cx, cz)
@@ -9396,7 +9432,8 @@ const spotsFor = (LA) => (LA >= 160 ? Math.round(LA / 80) : LA >= 80 ? 2 : LA > 
 // Calles que cruzan la plaza: marcadas (franja de granito oscuro + bordes claros sobre el empedrado), bolardos y
 // "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
 function plazaStreets(G, L, blocked) {
-  const inG = (x, z) => G.rects.some((r) => inRect(r, x, z))
+  // Lo que cae dentro de un local puesto en la plaza (su estacionamiento, autos, columna) es del local: no se toca
+  const inG = (x, z) => G.rects.some((r) => inRect(r, x, z)) && !(G.solids || []).some((f) => inRect(f, x, z))
   // Plaza cerrada al tránsito: sin sendas, semáforos ni sus postes/carteles (quedaban cabezas de semáforo flotando),
   // sin autos andando por adentro (Traffic no entra a calles con closed)
   const semIn = new Set((L.__sems || []).filter((q) => inG(q.x, q.z)).map((q) => q.id))
@@ -9445,7 +9482,7 @@ function plazaStreets(G, L, blocked) {
           for (const sd of [-1, 1]) {
             const x = mx + Math.cos(ry) * (half + 1) * sd
             const z = mz - Math.sin(ry) * (half + 1) * sd
-            if (!inG(x, z) || (blocked && blocked(x, z, 0.4, G.y)) || kept.some((k) => Math.hypot(k.x - x, k.z - z) < 7)) continue
+            if (!inG(x, z) || (blocked && blocked(x, z, 0.4, G.y)) || (G.solids || []).some((f) => inRect({ ...f, w: f.w + 1, d: f.d + 1 }, x, z)) || kept.some((k) => Math.hypot(k.x - x, k.z - z) < 7)) continue
             const lamp = { x, y: G.y, z, plaza: true }
             L.lamps.push(lamp)
             kept.push(lamp)
