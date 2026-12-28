@@ -2171,6 +2171,122 @@ export function smartTraffic(doc) {
 // calles a nivel → los 2 tramos se hacen uno solo de punta a punta que pasa por abajo/arriba; la esquina queda para las
 // calles que cruzan (layout pone la losa/puente). Líneas, carriles y empedrado pasan al tramo nuevo. Corre en upgradeDoc
 // y después de cada calle en Editor.
+// Bajo nivel / elevada que termina ENCIMA de otro del mismo signo (28/12, captura 22:58 "que los bajo nivel se unan"):
+// la punta (a nivel, por el hump) caía en el medio de la trinchera del otro sin tocarlo → dos trincheras cruzadas con
+// muros en el medio. Se parte el otro ahí (curva: de Casteljau) con una esquina al nivel (lv) y la punta se funde en
+// ella; los tramos que tocan esa esquina pierden el hump (bajan de su otra punta a la esquina). Vías y calles por igual
+// (mismo tipo de vía si son vías). Corre en upgradeDoc y al trazar.
+export function joinLowTracks(doc) {
+  let out = doc
+  for (let pass = 0; pass < 40; pass++) {
+    const E = [...deriveEdges(out).values()]
+    const N = out.nodes
+    const deg = {}
+    for (const e of E) for (const n of [e.a, e.b]) deg[n] = (deg[n] || 0) + 1
+    const lvOf = (e) => out.streets?.[e.key]?.lv || N[e.a]?.lv || N[e.b]?.lv || 0
+    const hwOf = (e) => e.hw || (e.rail ? 3.5 : KIND_HW[e.kind] || (out.road || 10) / 2)
+    const low = E.filter((e) => lvOf(e) && !e.bridge && !e.inBlock && out.streets?.[e.key])
+    let did = false
+    for (const e0 of low) {
+      const s0 = Math.sign(lvOf(e0))
+      for (const dn of [e0.a, e0.b]) {
+        const P = N[dn]
+        if (deg[dn] !== 1 || !P || P.lv) continue
+        let best = null
+        for (const e of low) {
+          if (e === e0 || e.a === dn || e.b === dn || Math.sign(lvOf(e)) !== s0) continue
+          if (!!e.rail !== !!e0.rail || (e.rail && e.rail !== e0.rail)) continue
+          const A = N[e.a]
+          const B = N[e.b]
+          const hw = hwOf(e)
+          if (Math.min(A.x, B.x) - hw - 40 > P.x || Math.max(A.x, B.x) + hw + 40 < P.x || Math.min(A.z, B.z) - hw - 40 > P.z || Math.max(A.z, B.z) + hw + 40 < P.z) continue
+          const pts = sampleEdge(out, e.a, e.b)
+          for (let i = 1; i < pts.length; i++) {
+            const Q = pts[i - 1]
+            const R = pts[i]
+            const ex = R.x - Q.x
+            const ez = R.z - Q.z
+            const u = Math.max(0, Math.min(1, ((P.x - Q.x) * ex + (P.z - Q.z) * ez) / (ex * ex + ez * ez || 1)))
+            const dd = Math.hypot(P.x - Q.x - ex * u, P.z - Q.z - ez * u)
+            if (dd <= hw + hwOf(e0) + 2 && (!best || dd < best.d)) best = { e, d: dd, t: (i - 1 + u) / (pts.length - 1), x: Q.x + ex * u, z: Q.z + ez * u }
+          }
+        }
+        if (!best) continue
+        const { e, t } = best
+        const lv = lvOf(e)
+        const A = N[e.a]
+        const B = N[e.b]
+        // Muy cerca de una punta del otro: se usa esa (si está a nivel, pasa al nivel)
+        const near = [e.a, e.b].find((k) => Math.hypot(N[k].x - best.x, N[k].z - best.z) < hwOf(e) + hwOf(e0) + 2)
+        let next = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, curves: { ...(out.curves || {}) }, lanes: { ...(out.lanes || {}) }, pave: { ...(out.pave || {}) }, streetNames: { ...(out.streetNames || {}) } }
+        let J = near
+        if (!J) {
+          const C = out.curves?.[e.key]
+          const old = out.streets[e.key]
+          J = `n${next.nextId}`
+          next.nextId = next.nextId + 1
+          const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k })
+          let M
+          let c1 = null
+          let c2 = null
+          if (C) {
+            c1 = lerp(A, C, t)
+            c2 = lerp(C, B, t)
+            M = lerp(c1, c2, t)
+          } else M = lerp(A, B, t)
+          next.nodes[J] = { x: M.x, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t, z: M.z }
+          delete next.streets[e.key]
+          delete next.curves[e.key]
+          const keys = []
+          for (const [p0, p1, cc] of [
+            [e.a, J, c1],
+            [J, e.b, c2],
+          ]) {
+            const k2 = edgeKey(p0, p1)
+            keys.push(k2)
+            const [x1, x2] = k2.split('|')
+            next.streets[k2] = { ...old, a: x1, b: x2 }
+            if (cc) next.curves[k2] = cc
+            for (const m of ['lanes', 'pave', 'streetNames']) if (out[m]?.[e.key]) next[m][k2] = out[m][e.key]
+          }
+          for (const m of ['lanes', 'pave', 'streetNames']) delete next[m][e.key]
+          if (out.lines) {
+            const lines = {}
+            for (const [lid, l] of Object.entries(out.lines)) {
+              const i = (l.keys || []).indexOf(e.key)
+              if (i < 0) {
+                lines[lid] = l
+                continue
+              }
+              const prev = l.keys[i - 1]
+              const nxt = l.keys[i + 1]
+              const fwd = prev ? prev.split('|').includes(e.a) : nxt ? nxt.split('|').includes(e.b) : true
+              lines[lid] = { ...l, keys: [...l.keys.slice(0, i), ...(fwd ? keys : [keys[1], keys[0]]), ...l.keys.slice(i + 1)] }
+            }
+            next.lines = lines
+          }
+        }
+        next.nodes[J] = { ...next.nodes[J], lv }
+        next = mergeNodes(next, dn, J)
+        // Los tramos que llegan a J: sin hump (el nivel lo da la esquina)
+        const streets = { ...next.streets }
+        for (const [k, st] of Object.entries(streets)) {
+          if (!k.split('|').includes(J) || !st.lv) continue
+          const ns = { ...st }
+          delete ns.lv
+          streets[k] = ns
+        }
+        out = { ...next, streets }
+        did = true
+        break
+      }
+      if (did) break
+    }
+    if (!did) break
+  }
+  return out
+}
+
 export function passUnderCrossings(doc) {
   let d = doc
   for (let pass = 0; pass < 60; pass++) {
@@ -3308,7 +3424,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
