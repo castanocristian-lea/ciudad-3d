@@ -7,7 +7,7 @@ export default function Effects({ time }) {
   const glow = time === 'noche' ? 1.1 : time === 'atardecer' ? 0.5 : 0.15
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>
-      {!fx.noAO && <N8AO halfRes aoRadius={8} distanceFalloff={1.5} intensity={2.2} color="#1b2230" />}
+      {!fx.noAO && <N8AO halfRes aoRadius={8} distanceFalloff={1.5} intensity={2.2} color="#22242a" />}
       {!fx.noBloom && <Bloom mipmapBlur luminanceThreshold={0.95} luminanceSmoothing={0.2} intensity={glow} />}
       {/* Tone mapping de cine (AgX): luces que no se queman y sombras con detalle */}
       <ToneMapping mode={ToneMappingMode.AGX} />

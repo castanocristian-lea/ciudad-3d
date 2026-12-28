@@ -19,6 +19,7 @@ const OFF = ['#3b1210', '#3a3010', '#0f3518'].map((c) => new THREE.Color(c))
 
 // Estado compartido: el auto que se maneja y las posiciones del tránsito (para choques y frenadas)
 export const live = { player: null, cars: [], t: 0 }
+if (import.meta.env.DEV && typeof window !== 'undefined') window.__live = live
 
 const signalMat = new THREE.MeshBasicMaterial({ toneMapped: false })
 const signalGeo = new THREE.BoxGeometry(1, 1, 1)

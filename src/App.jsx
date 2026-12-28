@@ -137,6 +137,7 @@ const writing = (el) => el?.tagName === 'TEXTAREA' || el?.isContentEditable || (
 export default function App() {
   const [{ cities, currentId }, setState] = useState(loadInitial)
   const [time, setTime] = useState('dia')
+  if (import.meta.env.DEV) window.__setTime = setTime
   const night = time === 'noche'
   const [tool, setTool] = useState('mirar')
   const [extend, setExtend] = useState(null)

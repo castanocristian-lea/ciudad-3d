@@ -1,0 +1,156 @@
+import * as THREE from 'three'
+
+// Piezas de trenes y tranvías (28/12, tanda de realismo): geometrías compartidas + listas de piezas.
+// Pieza = { m: material, x, y, z, w, h, l, geo?, rx?, per }
+// per: 'all' (cada coche), 'cab' (las dos puntas; z se mide desde la punta, la de atrás espejada), 'front' / 'back'
+// (solo esa punta, misma medida que cab), 'mid' (coche del medio), 'link' (fuelle entre coche y el de atrás),
+// 'panto' (coches con pantógrafo).
+
+const box = new THREE.BoxGeometry(1, 1, 1)
+// Rueda: cilindro de radio 1 y ancho 1 con el eje en x
+const wheel = new THREE.CylinderGeometry(1, 1, 1, 18).rotateZ(Math.PI / 2)
+// Techo: medio cilindro (arriba), ancho 1, alto 1 (de 0 a 1), largo 1 en z
+const roof = new THREE.CylinderGeometry(0.5, 0.5, 1, 20, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).scale(1, 2, 1)
+// Trompa: perfil (u = hacia adelante desde la punta, y) extruido en el ancho
+function nose(profile, width) {
+  const s = new THREE.Shape()
+  profile.forEach(([u, y], i) => (i ? s.lineTo(u, y) : s.moveTo(u, y)))
+  s.closePath()
+  const g = new THREE.ExtrudeGeometry(s, { depth: width, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2, curveSegments: 4 })
+  g.rotateY(-Math.PI / 2)
+  g.translate(width / 2, 0, 0)
+  g.computeVertexNormals()
+  return g
+}
+const TRAIN_NOSE = [[-0.3, 1.15], [1.15, 1.15], [1.5, 1.45], [1.6, 2.3], [0.6, 4.1], [-0.3, 4.1]]
+const TRAM_NOSE = [[-0.2, 0.42], [0.5, 0.42], [0.72, 0.85], [0.8, 1.4], [0.68, 2.85], [0.4, 3.05], [-0.2, 3.05]]
+export const GEO = { box, wheel, roof, trainNose: nose(TRAIN_NOSE, 2.74), tramNose: nose(TRAM_NOSE, 2.36) }
+
+// Materiales que agregan las piezas nuevas (los de cada vehículo tienen prioridad)
+export const EXTRA_MATS = {
+  steel: new THREE.MeshStandardMaterial({ color: '#5d6166', roughness: 0.35, metalness: 0.85 }),
+  rubber: new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.95 }),
+  seam: new THREE.MeshStandardMaterial({ color: '#0e1012', roughness: 0.6 }),
+  bogie: new THREE.MeshStandardMaterial({ color: '#2a2c2f', roughness: 0.7, metalness: 0.4 }),
+}
+
+export function trainParts(SEC) {
+  const P = []
+  const add = (per, m, x, y, z, w, h, l, geo, rx) => P.push({ per, m, x, y, z, w, h, l, geo, rx })
+  // Bogies (2 por coche) con 4 ruedas cada uno
+  for (const bz of [-SEC / 2 + 3, SEC / 2 - 3]) {
+    add('all', 'bogie', 0, 0.78, bz, 2.4, 0.42, 3.0)
+    add('all', 'bogie', 0, 0.55, bz, 0.5, 0.25, 2.2)
+    for (const wz of [-1.15, 1.15]) for (const wx of [-0.76, 0.76]) add('all', 'steel', wx, 0.46, bz + wz, 0.14, 0.86, 0.86, 'wheel')
+  }
+  // Caja de equipos bajo el piso y pollera
+  add('all', 'dark', 0, 0.95, 0, 2.3, 0.6, SEC - 8.2)
+  add('all', 'dark', 0, 1.18, 0, 2.86, 0.12, SEC - 0.1)
+  // Caja: cuerpo, franjas del color de la línea, banda de ventanas, parte de arriba y techo redondeado
+  add('all', 'silver', 0, 1.95, 0, 2.86, 1.55, SEC)
+  add('all', 'livery', 0, 1.32, 0, 2.88, 0.16, SEC - 0.05)
+  add('all', 'livery', 0, 2.62, 0, 2.88, 0.18, SEC - 0.05)
+  add('all', 'glass', 0, 3.12, 0, 2.88, 0.78, SEC - 0.9)
+  add('all', 'silver', 0, 3.82, 0, 2.86, 0.62, SEC)
+  add('all', 'roof', 0, 4.12, 0, 2.86, 0.34, SEC - 0.1, 'roof')
+  // Equipos de aire acondicionado en el techo
+  add('all', 'roof', 0, 4.42, -SEC / 4, 1.5, 0.28, 3.2)
+  add('all', 'roof', 0, 4.42, SEC / 4, 1.5, 0.28, 3.2)
+  // Puertas dobles (2 por lado) del color de la línea, con ventana y junta
+  const DOORS = [-SEC / 4, SEC / 4]
+  for (const dz of DOORS) {
+    add('all', 'livery', 0, 2.38, dz, 2.9, 2.32, 1.5)
+    add('all', 'glass', 0, 3.0, dz, 2.92, 0.95, 1.2)
+    add('all', 'seam', 0, 2.38, dz, 2.93, 2.3, 0.04)
+  }
+  // Parantes entre ventanas (cada ~2,3 m, no sobre las puertas)
+  for (let z = -SEC / 2 + 1.1; z <= SEC / 2 - 1.0; z += 2.3) if (DOORS.every((d) => Math.abs(z - d) > 1.1)) add('all', 'silver', 0, 3.12, z, 2.9, 0.8, 0.2)
+  // Fuelle entre coches
+  add('link', 'rubber', 0, 2.55, -SEC / 2 - 0.5, 2.3, 2.7, 1.25)
+  // Pantógrafo (Λ) en los coches 2 y 4
+  add('panto', 'dark', 0, 4.36, 0, 1.3, 0.14, 1.8)
+  for (const sx of [-0.35, 0.35]) {
+    add('panto', 'dark', sx, 4.95, -0.35, 0.06, 0.06, 1.14, 'box', -0.91)
+    add('panto', 'dark', sx, 4.95, 0.35, 0.06, 0.06, 1.14, 'box', 0.91)
+  }
+  add('panto', 'silver', 0, 5.42, 0, 1.9, 0.05, 0.12)
+  // Cabina: trompa del color de la línea, parabrisas inclinado, enganche y faros
+  add('cab', 'livery', 0, 0, 0, 1, 1, 1, 'trainNose')
+  const a = Math.atan2(1.0, 1.8)
+  add('cab', 'glass', 0, 3.2 + 0.05, 1.1 + 0.09, 2.4, 1.3, 0.04, 'box', -a)
+  add('cab', 'dark', 0, 0.92, 1.25, 2.3, 0.45, 0.5)
+  add('cab', 'steel', 0, 0.95, 1.6, 0.35, 0.3, 0.4)
+  for (const sx of [-0.95, 0.95]) {
+    add('front', 'head', sx, 1.85, 1.69, 0.42, 0.16, 0.06)
+    add('back', 'tail', sx, 1.85, 1.69, 0.36, 0.14, 0.06)
+  }
+  return P
+}
+
+export function tramParts(SEC) {
+  const P = []
+  const add = (per, m, x, y, z, w, h, l, geo, rx) => P.push({ per, m, x, y, z, w, h, l, geo, rx })
+  // Bogie de piso bajo y ruedas que asoman bajo la pollera
+  add('all', 'bogie', 0, 0.3, 0, 2.0, 0.34, 2.6)
+  for (const wz of [-0.95, 0.95]) for (const wx of [-0.72, 0.72]) add('all', 'steel', wx, 0.34, wz, 0.12, 0.66, 0.66, 'wheel')
+  // Pollera del color de la línea, costados crema, ventanas bajas y grandes, franja de arriba y techo redondeado
+  add('all', 'red', 0, 0.88, 0, 2.48, 0.92, SEC)
+  add('all', 'cream', 0, 2.2, 0, 2.46, 1.75, SEC)
+  add('all', 'glass', 0, 2.03, 0, 2.5, 1.32, SEC - 0.7)
+  add('all', 'red', 0, 2.88, 0, 2.5, 0.24, SEC)
+  add('all', 'roof', 0, 3.0, 0, 2.42, 0.26, SEC - 0.1, 'roof')
+  add('all', 'roof', 0, 3.22, SEC / 4, 1.4, 0.3, 2.4)
+  // Puerta doble por módulo
+  const dz = -SEC / 4
+  add('all', 'red', 0, 1.64, dz, 2.52, 2.44, 1.3)
+  add('all', 'glass', 0, 1.98, dz, 2.54, 1.5, 1.0)
+  add('all', 'seam', 0, 1.64, dz, 2.55, 2.4, 0.04)
+  for (let z = -SEC / 2 + 0.6; z <= SEC / 2 - 0.5; z += 1.55) if (Math.abs(z - dz) > 0.9) add('all', 'cream', 0, 2.03, z, 2.52, 1.32, 0.13)
+  // Fuelle entre módulos
+  add('link', 'rubber', 0, 1.8, -SEC / 2 - 0.25, 2.1, 2.4, 0.75)
+  // Pantógrafo (Λ) en el módulo del medio
+  add('mid', 'dark', 0, 3.2, 0, 1.0, 0.12, 1.4)
+  for (const sx of [-0.3, 0.3]) {
+    add('mid', 'dark', sx, 3.62, -0.28, 0.05, 0.05, 0.92, 'box', -0.98)
+    add('mid', 'dark', sx, 3.62, 0.28, 0.05, 0.05, 0.92, 'box', 0.98)
+  }
+  add('mid', 'roof', 0, 4.02, 0, 1.6, 0.05, 0.1)
+  // Cabina redondeada con parabrisas casi vertical y faros
+  add('cab', 'red', 0, 0, 0, 1, 1, 1, 'tramNose')
+  add('cab', 'glass', 0, 2.12, 0.83, 2.1, 1.3, 0.04, 'box', -Math.atan2(0.12, 1.45))
+  for (const sx of [-0.8, 0.8]) {
+    add('front', 'head', sx, 0.95, 0.8, 0.3, 0.14, 0.06)
+    add('back', 'tail', sx, 0.95, 0.8, 0.26, 0.12, 0.06)
+  }
+  return P
+}
+
+// ¿Esta pieza va en el coche si (de N)? → null (no) o { mirror }
+export function partOn(per, si, N, mid = 1) {
+  if (per === 'all') return 0
+  if (per === 'cab') return si === 0 ? 0 : si === N - 1 ? 1 : null
+  if (per === 'front') return si === 0 ? 0 : null
+  if (per === 'back') return si === N - 1 ? 1 : null
+  if (per === 'mid') return si === mid ? 0 : null
+  if (per === 'link') return si < N - 1 ? 0 : null
+  if (per === 'panto') return si === 1 || si === 3 ? 0 : null
+  return null
+}
+export function perCount(per, N) {
+  return per === 'all' ? N : per === 'cab' ? 2 : per === 'link' ? N - 1 : per === 'panto' ? 2 : 1
+}
+// Matriz de la pieza p en el coche s ({x,y,z,ry,rx}); cabinas: z desde la punta (SEC/2), la de atrás espejada
+export function partMatrix(o, s, p, SEC, mirror) {
+  o.position.set(s.x, s.y, s.z)
+  o.rotation.order = 'YXZ'
+  o.rotation.set(s.rx || 0, s.ry, 0)
+  if (mirror) o.rotateY(Math.PI)
+  const cab = p.per === 'cab' || p.per === 'front' || p.per === 'back'
+  o.translateX(p.x)
+  o.translateY(p.y)
+  o.translateZ(cab ? SEC / 2 + p.z : p.z)
+  if (p.rx) o.rotateX(p.rx)
+  o.scale.set(p.w, p.h, p.l)
+  o.updateMatrix()
+  return o.matrix
+}

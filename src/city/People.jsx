@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PATH_W, SIDEWALK_H, WATER_Y } from './constants'
 import { heightAt } from './model'
 import { placeFrame } from './layout'
@@ -13,6 +14,7 @@ import { trainLive } from './Trains'
 // Red para caminar: veredas (a los dos lados de cada calle), puentes (peatonales por el medio), senderos y plazas.
 // crowd.people = la gente (posición actual); crowd.me = la persona que maneja el usuario (si tiene una elegida).
 export const crowd = { people: [], me: null, hidden: null }
+if (import.meta.env.DEV && typeof window !== 'undefined') window.__crowd = crowd
 
 const SW = 3 // ancho de vereda transitable
 
@@ -226,7 +228,26 @@ export function walkAt(net, x, z, limit = Infinity) {
 
 const COATS = ['#2b2f3a', '#3b5a7a', '#8a4b6b', '#5e3a24', '#6b1420', '#2f4f3a', '#c9a24a', '#e8e2d6', '#1c1c1c', '#7a5a8a', '#b03a2e', '#4a6a8a']
 const PANTS = ['#1f2a33', '#2b2f3a', '#3a3a3a', '#5a4a3a', '#1c1c1c', '#2f3b55']
-const SKIN = ['#f1c9a5', '#e0b48f', '#c68a5e', '#8d5a3b', '#f6d5b8']
+const SKIN = ['#f1c9a5', '#e0b48f', '#c68a5e', '#8d5a3b', '#f6d5b8', '#d9a47c', '#5e3a26']
+const HAIR = ['#1b1512', '#2e2119', '#4a3222', '#6b4a2e', '#a07a4a', '#d8c08a', '#8a8580', '#c9c5bf', '#7a2e1a']
+const SHOES = ['#1c1c1c', '#2b2420', '#4a3426', '#e8e6e0', '#3a3f48', '#6b2a20']
+// Cuerpo humano en piezas (1 m = 1): torso (lathe, aplastado adelante/atrás), cabeza + cuello, pelo, pierna con
+// origen en la cadera, zapato en el mismo marco, brazo con origen en el hombro y mano en su punta
+function personGeos() {
+  const prof = [[0.001, 0], [0.165, 0.0], [0.172, 0.09], [0.152, 0.24], [0.168, 0.38], [0.19, 0.5], [0.185, 0.56], [0.12, 0.6], [0.05, 0.62], [0.001, 0.625]]
+  const body = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 14).scale(1, 1, 0.62)
+  const skull = new THREE.SphereGeometry(1, 14, 10).scale(0.092, 0.115, 0.105)
+  const neck = new THREE.CylinderGeometry(0.048, 0.055, 0.14, 8).translate(0, -0.13, -0.005)
+  const nose = new THREE.BoxGeometry(0.025, 0.04, 0.03).translate(0, -0.01, 0.103)
+  const head = mergeGeometries([skull.toNonIndexed(), neck.toNonIndexed(), nose.toNonIndexed()])
+  const hair = new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).scale(0.1, 0.122, 0.114).translate(0, 0.012, -0.012)
+  const leg = new THREE.CylinderGeometry(0.078, 0.05, 0.86, 9).translate(0, -0.43, 0)
+  const shoe = new THREE.BoxGeometry(0.105, 0.075, 0.27).translate(0, -0.86 - 0.0, 0.05)
+  const arm = new THREE.CylinderGeometry(0.052, 0.042, 0.58, 8).translate(0, -0.29, 0)
+  const hand = new THREE.SphereGeometry(1, 8, 6).scale(0.04, 0.065, 0.03).translate(0, -0.63, 0)
+  const pick = new THREE.CylinderGeometry(0.75, 0.75, 2.4, 8)
+  return { body, head, hair, leg, shoe, arm, hand, pick }
+}
 
 // La persona más cercana al rayo del mouse (tolerante: caminan y son chicas). Devuelve { p, t } o null
 export function personAt(ray, maxT = Infinity) {
@@ -349,11 +370,16 @@ export function People({ net, enabled, onSelect, look }) {
   const head = useRef()
   const legs = useRef()
   const arms = useRef()
+  const hair = useRef()
+  const shoes = useRef()
+  const hands = useRef()
   const pick = useRef()
   const me = useRef()
   const dummy = useMemo(() => new THREE.Object3D(), [])
-  const geos = useMemo(() => ({ body: new THREE.CapsuleGeometry(0.2, 0.55, 3, 8), head: new THREE.SphereGeometry(0.12, 10, 8), leg: new THREE.BoxGeometry(0.13, 0.82, 0.14), arm: new THREE.CapsuleGeometry(0.05, 0.56, 2, 6), pick: new THREE.CylinderGeometry(0.75, 0.75, 2.4, 8) }), [])
+  const geos = useMemo(() => personGeos(), [])
   const mat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.85 }), [])
+  const hairMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.95 }), [])
+  const shoeMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.55 }), [])
   const pickMat = useMemo(() => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), [])
 
   // Líneas con largos y la gente repartida (una cada ~16 m de vereda, ~10 m de sendero; plazas según superficie)
@@ -399,7 +425,13 @@ export function People({ net, enabled, onSelect, look }) {
       p.coat = COATS[Math.floor(rnd() * COATS.length)]
       p.pants = PANTS[Math.floor(rnd() * PANTS.length)]
       p.skin = SKIN[Math.floor(rnd() * SKIN.length)]
-      p.h = 0.92 + rnd() * 0.16
+      p.h = 0.9 + rnd() * 0.14
+      p.hair = HAIR[Math.floor(rnd() * HAIR.length)]
+      p.bald = rnd() < 0.08
+      p.shoe = SHOES[Math.floor(rnd() * SHOES.length)]
+      // Remera de manga corta (brazos color piel) en 1 de cada 5
+      p.sleeve = rnd() < 0.2 ? p.skin : p.coat
+      p.wide = 0.92 + rnd() * 0.2
       if (p.mode === 'area') {
         p.tx = p.lx
         p.tz = p.lz
@@ -435,51 +467,62 @@ export function People({ net, enabled, onSelect, look }) {
       head.current.setColorAt(i, c.set(p.skin))
       legs.current.setColorAt(i * 2, c.set(p.pants))
       legs.current.setColorAt(i * 2 + 1, c.set(p.pants))
-      arms.current.setColorAt(i * 2, c.set(p.coat))
-      arms.current.setColorAt(i * 2 + 1, c.set(p.coat))
+      arms.current.setColorAt(i * 2, c.set(p.sleeve))
+      arms.current.setColorAt(i * 2 + 1, c.set(p.sleeve))
+      hair.current.setColorAt(i, c.set(p.hair))
+      for (const k of [0, 1]) {
+        shoes.current.setColorAt(i * 2 + k, c.set(p.shoe))
+        hands.current.setColorAt(i * 2 + k, c.set(p.skin))
+      }
     })
+    for (const m of [hair, shoes, hands]) m.current.instanceColor.needsUpdate = true
     arms.current.instanceColor.needsUpdate = true
     body.current.instanceColor.needsUpdate = true
     head.current.instanceColor.needsUpdate = true
     legs.current.instanceColor.needsUpdate = true
   }, [sim])
 
-  const pose = (p, x, y, z, ry, swing, i, bm, hm, lm, am = arms.current) => {
+  // Pose: torso (origen en la cadera), cabeza con cuello, pelo, piernas con zapato y brazos con mano (origen arriba)
+  const pose = (p, x, y, z, ry, swing, i, R) => {
     const s = p.h || 1
+    const w = p.wide || 1
+    const hip = 0.9 * s
     dummy.rotation.set(0, ry, 0)
-    dummy.scale.set(1, 1, 1)
-    dummy.position.set(x, y + 0.82 * s + 0.47 * s, z)
+    dummy.position.set(x, y + hip, z)
+    dummy.scale.set(s * w, s, s * w)
+    dummy.updateMatrix()
+    R.body.setMatrixAt(i, dummy.matrix)
+    dummy.position.set(x, y + 1.69 * s, z)
     dummy.scale.set(s, s, s)
     dummy.updateMatrix()
-    bm.setMatrixAt(i, dummy.matrix)
-    dummy.position.set(x, y + 1.92 * s, z)
-    dummy.updateMatrix()
-    hm.setMatrixAt(i, dummy.matrix)
-    if (bm === body.current && pick.current) {
+    R.head.setMatrixAt(i, dummy.matrix)
+    if (p.bald) dummy.scale.set(0.001, 0.001, 0.001), dummy.updateMatrix()
+    R.hair.setMatrixAt(i, dummy.matrix)
+    if (R.body === body.current && pick.current) {
       dummy.position.set(x, y + 1.2, z)
       dummy.scale.set(1, 1, 1)
       dummy.updateMatrix()
       pick.current.setMatrixAt(i, dummy.matrix)
     }
     for (const side of [-1, 1]) {
-      dummy.position.set(x, y + 0.82 * s, z)
+      const k = i * 2 + (side > 0 ? 1 : 0)
+      dummy.position.set(x, y + hip, z)
       dummy.rotation.set(0, ry, 0)
-      dummy.translateX(side * 0.1 * s)
+      dummy.scale.set(s, s, s)
+      dummy.translateX(side * 0.095 * s * w)
       dummy.rotateX(side * swing)
-      dummy.translateY(-0.41 * s)
       dummy.updateMatrix()
-      lm.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
+      R.legs.setMatrixAt(k, dummy.matrix)
+      R.shoes.setMatrixAt(k, dummy.matrix)
       // Brazo del mismo lado: va al revés que la pierna, colgando del hombro y un poco abierto
-      if (am) {
-        dummy.position.set(x, y + 1.6 * s, z)
-        dummy.rotation.set(0, ry, 0)
-        dummy.translateX(side * 0.25 * s)
-        dummy.rotateX(-side * swing * 0.85)
-        dummy.rotateZ(side * 0.08)
-        dummy.translateY(-0.33 * s)
-        dummy.updateMatrix()
-        am.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix)
-      }
+      dummy.position.set(x, y + 1.47 * s, z)
+      dummy.rotation.set(0, ry, 0)
+      dummy.translateX(side * 0.205 * s * w)
+      dummy.rotateX(-side * swing * 0.85)
+      dummy.rotateZ(side * 0.07)
+      dummy.updateMatrix()
+      R.arms.setMatrixAt(k, dummy.matrix)
+      R.hands.setMatrixAt(k, dummy.matrix)
     }
   }
 
@@ -493,21 +536,15 @@ export function People({ net, enabled, onSelect, look }) {
     }
     const t = state.clock.elapsedTime
     const { lines, people, rnd } = sim
-    const bm = body.current
-    const hm = head.current
-    const lm = legs.current
+    const R = { body: body.current, head: head.current, legs: legs.current, arms: arms.current, hair: hair.current, shoes: shoes.current, hands: hands.current }
     for (let i = 0; i < people.length; i++) {
       const p = people[i]
       if (crowd.hidden === p || p.ride) {
         dummy.position.set(0, -500, 0)
         dummy.scale.set(0.001, 0.001, 0.001)
         dummy.updateMatrix()
-        bm.setMatrixAt(i, dummy.matrix)
-        hm.setMatrixAt(i, dummy.matrix)
-        lm.setMatrixAt(i * 2, dummy.matrix)
-        lm.setMatrixAt(i * 2 + 1, dummy.matrix)
-        arms.current.setMatrixAt(i * 2, dummy.matrix)
-        arms.current.setMatrixAt(i * 2 + 1, dummy.matrix)
+        for (const m of [R.body, R.head, R.hair]) m.setMatrixAt(i, dummy.matrix)
+        for (const m of [R.legs, R.arms, R.shoes, R.hands]) m.setMatrixAt(i * 2, dummy.matrix), m.setMatrixAt(i * 2 + 1, dummy.matrix)
         pick.current?.setMatrixAt(i, dummy.matrix)
         continue
       }
@@ -535,7 +572,7 @@ export function People({ net, enabled, onSelect, look }) {
         p.y = q.y
         p.z = q.z
         p.ry = q.ry + (p.dir < 0 ? Math.PI : 0)
-        pose(p, q.x, q.y, q.z, p.ry, Math.sin(t * 6 * p.v + p.ph) * 0.45, i, bm, hm, lm)
+        pose(p, q.x, q.y, q.z, p.ry, Math.sin(t * 6 * p.v + p.ph) * 0.45, i, R)
       } else {
         const a = net.areas[p.ai]
         let swing = 0
@@ -565,13 +602,10 @@ export function People({ net, enabled, onSelect, look }) {
         p.y = y
         p.z = z
         p.ry = (p.lry || 0) + a.ry
-        pose(p, x, y, z, p.ry, swing, i, bm, hm, lm)
+        pose(p, x, y, z, p.ry, swing, i, R)
       }
     }
-    bm.instanceMatrix.needsUpdate = true
-    hm.instanceMatrix.needsUpdate = true
-    lm.instanceMatrix.needsUpdate = true
-    arms.current.instanceMatrix.needsUpdate = true
+    for (const m of Object.values(R)) m.instanceMatrix.needsUpdate = true
     if (pick.current) {
       pick.current.instanceMatrix.needsUpdate = true
       // Se mueven: la esfera para el clic se recalcula (three la calcula una sola vez)
@@ -589,7 +623,8 @@ export function People({ net, enabled, onSelect, look }) {
         const pc = M.pace || 1
         me.t = (me.t || 0) + (M.moving ? Math.min(0.05, dt) * (M.run ? 13 : 8) * Math.sqrt(pc) : 0)
         const sw = M.moving ? Math.sin(me.t) * Math.min(1.0, (M.run ? 0.7 : 0.5) + (pc - 1) * 0.12) : 0
-        pose(M.look, M.x, M.y, M.z, M.ry, sw, 0, me.current.children[0], me.current.children[1], me.current.children[2], me.current.children[3])
+        const ch = me.current.children
+        pose({ ...M.look, h: M.look?.h || 1 }, M.x, M.y, M.z, M.ry, sw, 0, { body: ch[0], head: ch[1], legs: ch[2], arms: ch[3], hair: ch[4], shoes: ch[5], hands: ch[6] })
         for (const c of me.current.children) c.instanceMatrix.needsUpdate = true
       }
     }
@@ -627,8 +662,11 @@ export function People({ net, enabled, onSelect, look }) {
         onPointerOut={() => (document.body.style.cursor = '')}
       />
       <instancedMesh ref={head} args={[geos.head, mat, n]} frustumCulled={false} raycast={() => null} />
-      <instancedMesh ref={legs} args={[geos.leg, mat, n * 2]} frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={hair} args={[geos.hair, hairMat, n]} frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={legs} args={[geos.leg, mat, n * 2]} castShadow frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={shoes} args={[geos.shoe, shoeMat, n * 2]} frustumCulled={false} raycast={() => null} />
       <instancedMesh ref={arms} args={[geos.arm, mat, n * 2]} castShadow frustumCulled={false} raycast={() => null} />
+      <instancedMesh ref={hands} args={[geos.hand, mat, n * 2]} frustumCulled={false} raycast={() => null} />
       <group ref={me} visible={false}>
         <instancedMesh args={[geos.body, undefined, 1]} castShadow frustumCulled={false} raycast={() => null}>
           <meshStandardMaterial color={myLook?.coat || '#3b5a7a'} roughness={0.8} />
@@ -640,7 +678,16 @@ export function People({ net, enabled, onSelect, look }) {
           <meshStandardMaterial color={myLook?.pants || '#1f2a33'} roughness={0.8} />
         </instancedMesh>
         <instancedMesh args={[geos.arm, undefined, 2]} castShadow frustumCulled={false} raycast={() => null}>
-          <meshStandardMaterial color={myLook?.coat || '#3b5a7a'} roughness={0.8} />
+          <meshStandardMaterial color={myLook?.sleeve || myLook?.coat || '#3b5a7a'} roughness={0.8} />
+        </instancedMesh>
+        <instancedMesh args={[geos.hair, undefined, 1]} frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.hair || '#3a2a1e'} roughness={0.9} />
+        </instancedMesh>
+        <instancedMesh args={[geos.shoe, undefined, 2]} frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.shoe || '#1c1c1c'} roughness={0.6} />
+        </instancedMesh>
+        <instancedMesh args={[geos.hand, undefined, 2]} frustumCulled={false} raycast={() => null}>
+          <meshStandardMaterial color={myLook?.skin || '#e0b48f'} roughness={0.8} />
         </instancedMesh>
       </group>
     </group>

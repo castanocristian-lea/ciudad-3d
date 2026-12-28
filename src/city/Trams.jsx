@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
+import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
 import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
@@ -322,7 +323,7 @@ const M = {
   livery: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.15 }),
   cream: new THREE.MeshStandardMaterial({ color: '#efe5cc', roughness: 0.5 }),
   // De noche: interior prendido (luz cálida que se ve por las ventanas)
-  glass: new THREE.MeshStandardMaterial({ color: '#1b2730', roughness: 0.08, metalness: 0.6, emissive: '#ffd9a0', emissiveIntensity: 0 }),
+  glass: new THREE.MeshStandardMaterial({ color: '#33434e', roughness: 0.06, metalness: 0.35, envMapIntensity: 2.2, emissive: '#ffd9a0', emissiveIntensity: 0 }),
   // Cartel de destino arriba del parabrisas (naranja, prendido de noche)
   sign: new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.4, emissive: '#ff9a1f', emissiveIntensity: 0.15 }),
   roof: new THREE.MeshStandardMaterial({ color: '#b9bcbf', roughness: 0.6, metalness: 0.3 }),
@@ -330,34 +331,6 @@ const M = {
   head: new THREE.MeshBasicMaterial({ color: '#fff6dc', toneMapped: false }),
   tail: new THREE.MeshBasicMaterial({ color: '#ff2a1a', toneMapped: false }),
 }
-// Piezas de cada módulo (en metros, relativas al centro y al piso): [material, x, y, z, ancho, alto, largo]
-const PARTS = [
-  ['dark', 0, 0.25, 0, 2.2, 0.5, SEC - 1.6], // bogies
-  ['red', 0, 0.95, 0, 2.5, 1.0, SEC], // pollera roja
-  ['cream', 0, 2.15, 0, 2.48, 1.4, SEC], // costados color crema
-  ['glass', 0, 2.25, 0, 2.52, 0.95, SEC - 1.0], // ventanas
-  ['red', 0, 3.0, 0, 2.5, 0.25, SEC], // franja de arriba
-  ['roof', 0, 3.25, 0, 2.2, 0.28, SEC - 0.3], // techo
-]
-const FRONT = [
-  ['glass', 0, 2.25, 1, 2.3, 1.1, 0.06], // parabrisas
-  ['head', -0.85, 0.95, 1, 0.28, 0.16, 0.05],
-  ['head', 0.85, 0.95, 1, 0.28, 0.16, 0.05],
-  ['red', 0, 3.25, 1, 2.2, 0.3, 0.2],
-  ['sign', 0, 2.95, 1, 1.5, 0.28, 0.08],
-  ['head', 0, 3.2, 1, 0.16, 0.12, 0.24], // luz de techo
-]
-const BACK = [
-  ['glass', 0, 2.25, -1, 2.3, 1.1, 0.06],
-  ['tail', -0.85, 0.95, -1, 0.25, 0.14, 0.05],
-  ['tail', 0.85, 0.95, -1, 0.25, 0.14, 0.05],
-  ['sign', 0, 2.95, -1, 1.5, 0.28, 0.08],
-]
-const PANTO = [
-  ['dark', 0, 3.75, 0, 0.08, 0.9, 1.6],
-  ['dark', 0, 4.2, 0, 1.6, 0.05, 0.08],
-]
-
 export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots = [] }) {
   const net = useMemo(() => buildTramNet(tramNet, lines), [tramNet, lines])
   const sim = useMemo(() => {
@@ -435,12 +408,9 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
   const spot = useRef(null)
   const o = useMemo(() => new THREE.Object3D(), [])
   const parts = useMemo(() => {
-    // Cada pieza = un InstancedMesh: PARTS en cada módulo, FRONT/BACK solo en las puntas, pantógrafo en el del medio
+    // Cada pieza = un InstancedMesh (railcar.tramParts): cada módulo, puntas, fuelles y pantógrafo en el del medio
     const list = []
-    PARTS.forEach((p, i) => list.push({ key: 'p' + i, p, per: 'all' }))
-    FRONT.forEach((p, i) => list.push({ key: 'f' + i, p, per: 'front' }))
-    BACK.forEach((p, i) => list.push({ key: 'b' + i, p, per: 'back' }))
-    PANTO.forEach((p, i) => list.push({ key: 'x' + i, p, per: 'mid' }))
+    tramParts(SEC).forEach((p, i) => list.push({ key: 'p' + i, p, per: p.per }))
     return list
   }, [])
   const n = sim.trams.length
@@ -589,18 +559,10 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         const inside = tr === tramLive.ridden
         tr.secs.forEach((s, si) => {
           if (inside && si === 1 && (per === 'all' || per === 'mid')) return
-          if (per === 'front' && si !== 0) return
-          if (per === 'back' && si !== NSEC - 1) return
-          if (per === 'mid' && si !== 1) return
-          const zz = per === 'front' ? SEC / 2 + 0.02 : per === 'back' ? -SEC / 2 - 0.02 : p[3]
-          o.position.set(s.x, s.y, s.z)
-          o.rotation.set(0, s.ry, 0)
-          o.translateX(p[1])
-          o.translateY(p[2])
-          o.translateZ(zz)
-          o.scale.set(p[4], p[5], p[6])
-          o.updateMatrix()
-          if (p[0] === 'red') m.setColorAt(c, tmpColor.set(net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num)))
+          const mir = partOn(per, si, NSEC, 1)
+          if (mir === null) return
+          partMatrix(o, s, p, SEC, mir === 1)
+          if (p.m === 'red') m.setColorAt(c, tmpColor.set(net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num)))
           m.setMatrixAt(c++, o.matrix)
         })
       }
@@ -621,8 +583,8 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           ref={(m) => {
             refs.current[key] = m
           }}
-          args={[box, p[0] === 'red' ? M.livery : M[p[0]], n * (per === 'all' ? NSEC : 1)]}
-          castShadow={per === 'all'}
+          args={[GEO[p.geo || 'box'], p.m === 'red' ? M.livery : M[p.m] || EXTRA_MATS[p.m], n * perCount(per, NSEC)]}
+          castShadow={per === 'all' && p.h > 0.3}
           frustumCulled={false}
           raycast={() => null}
         />
@@ -657,8 +619,11 @@ function TramDecals({ trams, net }) {
         m.translateZ(z)
         m.rotateY(rot)
       }
-      put(front, tr.secs[0], 0, 2.95, SEC / 2 + 0.08, 0)
-      put(back, tr.secs[NSEC - 1], 0, 2.95, -SEC / 2 - 0.08, Math.PI)
+      // Cartel de destino detrás del parabrisas (arriba), sobre la trompa
+      put(front, tr.secs[0], 0, 2.62, SEC / 2 + 0.78, 0)
+      front.rotateX(-0.083)
+      put(back, tr.secs[NSEC - 1], 0, 2.62, -SEC / 2 - 0.78, Math.PI)
+      back.rotateX(-0.083)
       const mid = tr.secs[1]
       const hide = tr === tramLive.ridden
       l1.visible = l2.visible = !hide

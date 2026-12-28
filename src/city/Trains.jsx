@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
+import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './railcar.js'
 import { advance, announce, buildTramNet, headOf, limit, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
@@ -110,37 +111,17 @@ function mulberry(a) {
   }
 }
 
-const box = new THREE.BoxGeometry(1, 1, 1)
 const tmp = new THREE.Color()
 const M = {
   livery: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4, metalness: 0.25 }),
   silver: new THREE.MeshStandardMaterial({ color: '#d5d8dc', roughness: 0.35, metalness: 0.5 }),
-  glass: new THREE.MeshStandardMaterial({ color: '#17222b', roughness: 0.1, metalness: 0.6, emissive: '#ffe2b0', emissiveIntensity: 0 }),
+  glass: new THREE.MeshStandardMaterial({ color: '#33434e', roughness: 0.06, metalness: 0.35, envMapIntensity: 2.2, emissive: '#ffe2b0', emissiveIntensity: 0 }),
   dark: new THREE.MeshStandardMaterial({ color: '#1d1f22', roughness: 0.8 }),
   roof: new THREE.MeshStandardMaterial({ color: '#8f959b', roughness: 0.6, metalness: 0.3 }),
   head: new THREE.MeshBasicMaterial({ color: '#fff6dc', toneMapped: false }),
   tail: new THREE.MeshBasicMaterial({ color: '#ff2a1a', toneMapped: false }),
 }
-// [material, x, y, z, ancho, alto, largo]
-const PARTS = [
-  ['dark', 0, 0.45, 0, 2.6, 0.9, SEC - 2.5],
-  ['silver', 0, 1.6, 0, 3.0, 1.4, SEC],
-  ['livery', 0, 2.55, 0, 3.02, 0.5, SEC],
-  ['glass', 0, 3.2, 0, 3.04, 0.9, SEC - 1.2],
-  ['silver', 0, 3.95, 0, 3.0, 0.6, SEC],
-  ['roof', 0, 4.35, 0, 2.7, 0.3, SEC - 0.4],
-]
-const FRONT = [
-  ['livery', 0, 2.3, 1, 2.9, 2.4, 1.4],
-  ['glass', 0, 3.35, 1, 2.6, 0.9, 1.5],
-  ['head', -0.9, 1.3, 1, 0.35, 0.2, 1.42],
-  ['head', 0.9, 1.3, 1, 0.35, 0.2, 1.42],
-]
-const BACK = [
-  ['tail', -0.9, 1.3, -1, 0.3, 0.18, 0.1],
-  ['tail', 0.9, 1.3, -1, 0.3, 0.18, 0.1],
-]
-
+if (import.meta.env.DEV && typeof window !== 'undefined') queueMicrotask(() => (window.__trainLive = trainLive))
 export function Trains({ trainNet, lines, stations = [] }) {
   const net = useMemo(() => {
     const n = buildTramNet(trainNet, lines, 'tren')
@@ -215,11 +196,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
   const decals = useRef([])
   const o = useMemo(() => new THREE.Object3D(), [])
   const parts = useMemo(() => {
-    const list = []
-    PARTS.forEach((p, i) => list.push({ key: 'p' + i, p, per: 'all' }))
-    FRONT.forEach((p, i) => list.push({ key: 'f' + i, p, per: 'front' }))
-    BACK.forEach((p, i) => list.push({ key: 'b' + i, p, per: 'back' }))
-    return list
+    return trainParts(SEC).map((p, i) => ({ key: 'p' + i, p, per: p.per }))
   }, [])
   const n = sim.trains.length
 
@@ -320,19 +297,11 @@ export function Trains({ trainNet, lines, stations = [] }) {
         const col = net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num || 7)
         tr.secs.forEach((s, si) => {
           // Coche donde va sentado el usuario: por fuera no se dibuja (se ve el interior)
-          if (si === 1 && per === 'all' && tr === trainLive.ridden && trainLive.inside) return
-          if (per === 'front' && si !== 0) return
-          if (per === 'back' && si !== NSEC - 1) return
-          const zz = per === 'front' ? SEC / 2 - 0.6 : per === 'back' ? -SEC / 2 - 0.05 : p[3]
-          o.position.set(s.x, s.y, s.z)
-          o.rotation.order = 'YXZ'
-          o.rotation.set(s.rx || 0, s.ry, 0)
-          o.translateX(p[1])
-          o.translateY(p[2])
-          o.translateZ(zz)
-          o.scale.set(p[4], p[5], p[6])
-          o.updateMatrix()
-          if (p[0] === 'livery') m.setColorAt(c, tmp.set(col))
+          if (si === 1 && (per === 'all' || per === 'panto') && tr === trainLive.ridden && trainLive.inside) return
+          const mir = partOn(per, si, NSEC, 2)
+          if (mir === null) return
+          partMatrix(o, s, p, SEC, mir === 1)
+          if (p.m === 'livery') m.setColorAt(c, tmp.set(col))
           m.setMatrixAt(c++, o.matrix)
         })
       }
@@ -356,17 +325,20 @@ export function Trains({ trainNet, lines, stations = [] }) {
         m.translateZ(z)
         m.rotateY(rot)
       }
-      put(front, tr.secs[0], 0, 4.0, SEC / 2 + 0.85, 0)
-      put(back, tr.secs[NSEC - 1], 0, 4.0, -SEC / 2 - 0.08, Math.PI)
-      put(l1, tr.secs[2], 1.53, 1.6, 0, Math.PI / 2)
-      put(l2, tr.secs[2], -1.53, 1.6, 0, -Math.PI / 2)
+      // Cartel de línea arriba del parabrisas, sobre la trompa inclinada
+      put(front, tr.secs[0], 0, 3.96, SEC / 2 + 0.76, 0)
+      front.rotateX(-0.507)
+      put(back, tr.secs[NSEC - 1], 0, 3.96, -SEC / 2 - 0.76, Math.PI)
+      back.rotateX(-0.507)
+      put(l1, tr.secs[2], 1.455, 1.95, 2.0, Math.PI / 2)
+      put(l2, tr.secs[2], -1.455, 1.95, 2.0, -Math.PI / 2)
       // Avión a los dos costados de los coches 1, 3 y 5 (mirando hacia adelante del tren)
       planes.forEach((m, j) => {
         m.visible = air
         if (!air) return
         const si = [0, 2, 4][j >> 1]
         const sd = j & 1 ? -1 : 1
-        put(m, tr.secs[si], sd * 1.54, 2.6, si === 2 ? -4.5 : 0, sd * Math.PI / 2)
+        put(m, tr.secs[si], sd * 1.465, 2.6, si === 2 ? -4.5 : 0, sd * Math.PI / 2)
       })
     })
   })
@@ -380,8 +352,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
           ref={(m) => {
             refs.current[key] = m
           }}
-          args={[box, M[p[0]], n * (per === 'all' ? NSEC : 1)]}
-          castShadow={per === 'all'}
+          args={[GEO[p.geo || 'box'], M[p.m] || EXTRA_MATS[p.m], n * perCount(per, NSEC)]}
+          castShadow={per === 'all' && p.h > 0.3}
           frustumCulled={false}
           raycast={() => null}
         />
