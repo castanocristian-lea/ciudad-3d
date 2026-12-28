@@ -1349,6 +1349,7 @@ export function buildLayout(doc) {
   clearPolesFromRoads(L, doc)
   tramBedRuns(L)
   clearStationPlatforms(L, doc)
+  looseSidewalks(L, doc)
   addForecourts(L, doc)
   joinFootBridges(L, doc)
   joinAirports(L, doc)
@@ -2198,6 +2199,109 @@ function makeInRoad(L) {
 // (ej. la estación central frente a la avenida) lleva una explanada de baldosas desde su frente hasta la vereda,
 // y la gente la usa (walkLinks)
 const NO_FORECOURT = new Set(['arbol', 'barco', 'carruaje', 'puesto', 'mastil', 'senal', 'semaforo', 'luminaria', 'barrera', 'pasoBajo', 'rotonda', 'parque', 'bosque', 'agua', 'montana', 'aeropuerto', 'puerto', 'barrio', 'obelisco', 'estatua', 'fuente', 'torre', 'puerta', 'castillo', 'muralla', 'sendero', 'costanera', 'baranda'])
+// Veredas automáticas (28/12, captura 13:24 "cuando construyo así sin cuadrados sumale veredas"): calles comunes sin
+// manzana al costado donde hay edificios/locales sueltos → vereda continua de baldosas con cordón del lado de los
+// edificios, desde el cordón hasta el frente (mín. SIDEWALK_W, máx. 14 m), estirada 8 m antes y después de la fila.
+// No en autopistas, vías, puentes ni calles ocultas; no dentro de una manzana ni encima de otra calle.
+function looseSidewalks(L, doc) {
+  const rects = []
+  for (const p of Object.values(doc.places || {})) {
+    if (p.pts || p.mid || p.x == null || p.sx != null || NO_FORECOURT.has(p.type)) continue
+    const def = PLACES[p.type]
+    if (!def || def.line || def.zone) continue
+    const { w, d } = sizeOf(p)
+    if (!w || !d) continue
+    rects.push({ x: p.x, z: p.z, ry: p.ry || 0, w, d, y: p.y || 0 })
+  }
+  if (!rects.length) return
+  const G = 48
+  const grid = new Map()
+  for (const f of rects) {
+    const r = Math.hypot(f.w, f.d) / 2 + 20
+    for (let gx = Math.floor((f.x - r) / G); gx <= Math.floor((f.x + r) / G); gx++)
+      for (let gz = Math.floor((f.z - r) / G); gz <= Math.floor((f.z + r) / G); gz++) {
+        const k = gx * 100003 + gz
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(f)
+      }
+  }
+  const N = doc.nodes || {}
+  const blocks = Object.values(doc.blocks || {}).map((b) => (b.n || []).map((k) => N[k]).filter(Boolean)).filter((P) => P.length >= 3)
+  const inPoly = (P, x, z) => {
+    let c = false
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i].z > z !== P[j].z > z && x < ((P[j].x - P[i].x) * (z - P[i].z)) / (P[j].z - P[i].z) + P[i].x) c = !c
+    return c
+  }
+  const inBlock = (x, z) => blocks.some((P) => inPoly(P, x, z))
+  const blocked = makeBlockedAt(L)
+  // Distancia desde (x, z) en la dirección (nx, nz) hasta la cara de un edificio (rayo contra el rectángulo), o null
+  const hitDepth = (x, z, nx, nz, maxD) => {
+    let best = null
+    for (const f of grid.get(Math.floor(x / G) * 100003 + Math.floor(z / G)) || []) {
+      for (let t = 0.5; t <= maxD; t += 0.5) {
+        if (inRect({ ...f, w: f.w + 0.2, d: f.d + 0.2 }, x + nx * t, z + nz * t)) {
+          if (best == null || t < best) best = t
+          break
+        }
+      }
+    }
+    return best
+  }
+  const SKIP = new Set(['autopista', 'autovia', 'peatonal'])
+  for (const r of L.roads) {
+    if (r.rail || r.hidden || r.lot || r.gas || r.air || r.bridge || SKIP.has(r.kind) || r.pts.length < 2 || r.closed) continue
+    const half = r.half || 4
+    const P = densify(r.pts, 2)
+    for (const sd of [-1, 1]) {
+      const S = []
+      for (let i = 0; i < P.length - 1; i++) {
+        const A = P[i]
+        const B = P[i + 1]
+        const l = Math.hypot(B.x - A.x, B.z - A.z)
+        if (l < 0.05) continue
+        const nx = (-(B.z - A.z) / l) * sd
+        const nz = ((B.x - A.x) / l) * sd
+        const mx = (A.x + B.x) / 2
+        const mz = (A.z + B.z) / 2
+        const cx = mx + nx * (half + 0.2)
+        const cz = mz + nz * (half + 0.2)
+        const dep = hitDepth(cx, cz, nx, nz, 14)
+        S.push({ A, B, l, nx, nz, cx, cz, dep, y: ((A.y ?? 0) + (B.y ?? 0)) / 2 })
+      }
+      // Muestras con edificio detrás → se estiran 8 m (4 muestras) a cada lado
+      const want = S.map((q) => q.dep != null)
+      const on = want.map((_, i) => want.slice(Math.max(0, i - 4), i + 5).some(Boolean))
+      // Entre dos edificios (hueco de ≤ 8 m) la vereda llega hasta la línea de los frentes (sin muescas de pasto)
+      const fill = S.map((q, i) => {
+        if (q.dep != null) return q.dep
+        let lo = null
+        let hi = null
+        for (let j = 1; j <= 4; j++) {
+          if (lo == null && S[i - j]?.dep != null) lo = S[i - j].dep
+          if (hi == null && S[i + j]?.dep != null) hi = S[i + j].dep
+        }
+        return lo != null && hi != null ? Math.min(lo, hi) : null
+      })
+      S.forEach((q, i) => {
+        if (!on[i]) return
+        const depth = Math.max(SIDEWALK_W, Math.min(14, fill[i] ?? SIDEWALK_W))
+        const px = q.cx + q.nx * (depth / 2)
+        const pz = q.cz + q.nz * (depth / 2)
+        if (inBlock(px, pz) || blocked(px, pz, 0.2, q.y)) return
+        const ry = Math.atan2(q.B.x - q.A.x, q.B.z - q.A.z)
+        const gy = Math.max(q.y, heightAt(doc.terrain, px, pz))
+        L.boxes.push({ x: px, y: gy - 0.45, z: pz, w: depth, d: q.l + 0.06, h: 0.6, ry, color: '#c9c3b8', keep: true })
+        // Cordón y junta cada 2 m
+        L.boxes.push({ x: q.cx + q.nx * 0.12, y: gy - 0.3, z: q.cz + q.nz * 0.12, w: 0.25, d: q.l + 0.06, h: 0.6, ry, color: '#9a958c', keep: true })
+        if (i % 2 === 0) L.boxes.push({ x: px, y: gy + 0.15, z: pz, w: depth, d: 0.06, h: 0.02, ry, color: '#a9a296', keep: true })
+      })
+      // Sin árboles encima
+      const covered = S.filter((_, i) => on[i])
+      if (covered.length) L.trees = L.trees.filter((t) => t.keep || !covered.some((q) => Math.hypot(t.x - q.cx, t.z - q.cz) < Math.max(SIDEWALK_W, Math.min(14, q.dep ?? SIDEWALK_W + 8)) + 1 && (t.x - q.cx) * q.nx + (t.z - q.cz) * q.nz > -0.5))
+    }
+  }
+}
+
 function addForecourts(L, doc) {
   for (const p of Object.values(doc.places || {})) {
     if (p.pts || p.mid || p.x == null || NO_FORECOURT.has(p.type) || p.variant === 'centro' || p.variant === 'walk') continue
@@ -8047,7 +8151,8 @@ function fuelStation(rnd, p, L, id) {
   for (const [k, o] of side ? [['in', -1], ['out', 1]] : []) {
     const S = side.S
     const off = o * Math.max(3, S.len / 2 - 3)
-    const F = T.W(S.n[0] * S.half + S.t[0] * off, S.n[1] * S.half + S.t[1] * off)
+    let F = T.W(S.n[0] * S.half + S.t[0] * off, S.n[1] * S.half + S.t[1] * off)
+    const Fo = T.W(S.n[0] * S.half - S.t[0] * off, S.n[1] * S.half - S.t[1] * off)
     const rn = roadNear(L, F.x, F.z, true, 70)
     if (!rn || rn.dist > 70) continue
     const R = rn.closest
@@ -8075,7 +8180,10 @@ function fuelStation(rnd, p, L, id) {
       const sgn = -tg.z * (F.x - R.x) + tg.x * (F.z - R.z) > 0 ? 1 : -1
       const u = { x: tg.x * sgn, z: tg.z * sgn }
       const rt = { x: -u.z, z: u.x }
-      const along = k === 'in' ? -40 : 40
+      // La entrada va por el extremo de la playa que queda antes (aguas arriba) y la salida por el de después
+      const fwdF = (F.x - Fo.x) * u.x + (F.z - Fo.z) * u.z
+      if ((k === 'in' && fwdF > 0) || (k === 'out' && fwdF < 0)) F = Fo
+      const along = (k === 'in' ? -1 : 1) * Math.max(40, Math.min(70, (dd - rn.half) * 0.6 + 30))
       const rq = roadNear(L, R.x + u.x * along, R.z + u.z * along, true, 8)
       if (!rq || rq.key !== rn.key) continue
       const Q = rq.closest
@@ -8084,7 +8192,9 @@ function fuelStation(rnd, p, L, id) {
       // Borde de la calzada en Q y un punto de quiebre junto a la estación: carril de desaceleración / aceleración
       // Carril paralelo pegado al borde (sin pisar la calzada) y después la curva hacia la estación
       const E0 = { x: Q.x + rt.x * (rn.half + 3), z: Q.z + rt.z * (rn.half + 3) }
-      const E1 = { x: R.x + rt.x * (rn.half + 3) - u.x * (k === 'in' ? 4 : -4), z: R.z + rt.z * (rn.half + 3) - u.z * (k === 'in' ? 4 : -4) }
+      // El quiebre se corre hacia atrás (entrada) / adelante (salida) según lo lejos que esté la playa: rampa en diagonal
+      const back = Math.min(30, Math.max(4, (dd - rn.half) * 0.6))
+      const E1 = { x: R.x + rt.x * (rn.half + 3) - u.x * (k === 'in' ? back : -back), z: R.z + rt.z * (rn.half + 3) - u.z * (k === 'in' ? back : -back) }
       const J = { x: Q.x + rt.x * rn.half * 0.75 + u.x * (k === 'in' ? 8 : -8), z: Q.z + rt.z * rn.half * 0.75 + u.z * (k === 'in' ? 8 : -8) }
       const path = k === 'in' ? [E0, E1, F] : [F, E1, E0]
       for (let j = 0; j < path.length - 1; j++) {
