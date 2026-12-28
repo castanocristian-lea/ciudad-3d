@@ -448,6 +448,59 @@ function fixOldRings(doc) {
   return streets ? { ...doc, streets } : doc
 }
 
+// Anillos sueltos: calzadas de mano única (hw, oneway, sin kind ni vía) que forman un círculo cerrado pero ya no
+// están en doc.roundabouts (se perdió el registro al fundir o borrar una esquina) → se vuelven a registrar como
+// rotonda. Sin eso se dibujaban como calles comunes: discos en cada esquina ("lengua" de asfalto), líneas de calle
+// y los autos no cedían el paso.
+export function reviveRings(doc) {
+  const used = new Set()
+  for (const r of Object.values(doc.roundabouts || {})) for (const n of r.ring || []) used.add(n)
+  const adj = {}
+  for (const st of Object.values(doc.streets || {})) {
+    if (st.kind || st.rail || !st.hw || !st.oneway || st.bridge) continue
+    if (!doc.nodes[st.a] || !doc.nodes[st.b] || used.has(st.a) || used.has(st.b)) continue
+    ;(adj[st.a] ||= []).push(st.b)
+    ;(adj[st.b] ||= []).push(st.a)
+  }
+  const seen = new Set()
+  let rounds = null
+  for (const start of Object.keys(adj)) {
+    if (seen.has(start) || adj[start].length !== 2) continue
+    // Recorre el ciclo; si algún nodo no tiene exactamente 2 tramos del anillo, no es un anillo cerrado
+    const ring = [start]
+    seen.add(start)
+    let prev = start
+    let cur = adj[start][0]
+    let ok = true
+    while (cur !== start) {
+      if (!adj[cur] || adj[cur].length !== 2 || seen.has(cur)) {
+        ok = false
+        break
+      }
+      seen.add(cur)
+      ring.push(cur)
+      const nx = adj[cur][0] === prev ? adj[cur][1] : adj[cur][0]
+      prev = cur
+      cur = nx
+    }
+    if (!ok || ring.length < 4) continue
+    const N = ring.map((k) => doc.nodes[k])
+    const x = N.reduce((t, n) => t + n.x, 0) / N.length
+    const z = N.reduce((t, n) => t + n.z, 0) / N.length
+    const ds = N.map((n) => Math.hypot(n.x - x, n.z - z))
+    const R = ds.reduce((t, v) => t + v, 0) / ds.length
+    if (R < 8 || R > 160 || ds.some((v) => Math.abs(v - R) > R * 0.3)) continue
+    // En orden antihorario alrededor del centro (como addRoundabout)
+    const order = ring.map((k, i) => ({ k, a: Math.atan2(N[i].z - z, N[i].x - x) })).sort((a, b) => a.a - b.a).map((o) => o.k)
+    const hw = Math.max(...ring.map((k, i) => doc.streets?.[edgeKey(k, ring[(i + 1) % ring.length])]?.hw || 0))
+    rounds ||= { ...(doc.roundabouts || {}) }
+    let id = 'r' + order[0].replace(/^n/, '')
+    while (rounds[id]) id += 'x'
+    rounds[id] = { x, z, R: Math.round(R * 10) / 10, variant: hw >= 6 ? 'avenida' : 'calle', era: 'actual', ring: order, revived: true }
+  }
+  return rounds ? { ...doc, roundabouts: rounds } : doc
+}
+
 // Rotonda de autos donde dos calles llegan al anillo tan juntas que se pisan (ej. dos bulevares de 28 m a 2 m uno
 // del otro): las dos entran por el mismo nodo del anillo (en el medio). Después rehace el sentido de giro del anillo.
 export function joinCloseRingNodes(doc) {
@@ -2504,7 +2557,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))), null, true)
+  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario

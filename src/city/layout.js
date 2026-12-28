@@ -481,8 +481,12 @@ export function buildLayout(doc) {
   // Calles y vías a nivel (para que las elevadas les dejen lugar por abajo)
   const gradeGrid = new Map()
   const GC = 32
+  // Bajo nivel (trinchera): grilla aparte; encima de una, las elevadas/rampas van con tablero abierto (no relleno)
+  const lowGrid = new Map()
   for (const e of deriveEdges(doc).values()) {
-    if (e.bridge || doc.nodes[e.a].lv || doc.nodes[e.b].lv || doc.streets?.[e.key]?.lv) continue
+    const low = !e.bridge && ((doc.nodes[e.a].lv || 0) < 0 || (doc.nodes[e.b].lv || 0) < 0 || (doc.streets?.[e.key]?.lv || 0) < 0)
+    if (!low && (e.bridge || doc.nodes[e.a].lv || doc.nodes[e.b].lv || doc.streets?.[e.key]?.lv)) continue
+    const grid = low ? lowGrid : gradeGrid
     const P = sampleEdge(doc, e.a, e.b)
     const w = hwOf(e)
     for (let i = 0; i < P.length - 1; i++) {
@@ -493,8 +497,8 @@ export function buildLayout(doc) {
       const z1 = Math.floor((Math.max(s.az, s.bz) + w + 4) / GC)
       for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
         const k = gx * 100003 + gz
-        if (!gradeGrid.has(k)) gradeGrid.set(k, [])
-        gradeGrid.get(k).push(s)
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(s)
       }
     }
   }
@@ -528,6 +532,16 @@ export function buildLayout(doc) {
     return false
   }
   // ¿Pasa una calle a nivel por (x, z)? (sin contar las que salen de las puntas de esta)
+  const lowAt = (x, z, e, margin) => {
+    for (const s of lowGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
+      if (s.a === e.a || s.a === e.b || s.b === e.a || s.b === e.b) continue
+      const dx = s.bx - s.ax
+      const dz = s.bz - s.az
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.w + margin) return true
+    }
+    return false
+  }
   const underAt = (x, z, e, margin = 1.5, seg = false) => {
     for (const s of gradeGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
       if (s.a === e.a || s.a === e.b || s.b === e.a || s.b === e.b) continue
@@ -789,7 +803,7 @@ export function buildLayout(doc) {
     const flatRing = !e.rail && !e.bridge && sameRing && carRingNode.has(e.a) && carRingNode.has(e.b)
     // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
     if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
-    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m))
+    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m) || lowAt(x, z, e, m + hw + 1))
     L.roads.push({ key: e.key, pts, bridge: (!!e.bridge && !groundPed) || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: sameRing, hidden: flatRing || !!e.hidden || !!groundPed, a: e.a, b: e.b, off: e.off, station: e.station })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
@@ -1059,7 +1073,64 @@ export function buildLayout(doc) {
     const ys = ro.ring.map((k) => nodeY(doc.nodes[k]))
     L.roundRings.push({ x: ro.x, z: ro.z, y: ys.reduce((a, b) => a + b, 0) / ys.length, rIn: ro.R - rw, rOut: ro.R + rw, entries })
   }
-  for (const [k, n] of Object.entries(doc.nodes)) if (roadNodes.has(k) && !(n.lv > 0) && !roundNode.has(k)) L.discs.push({ x: n.x, y: nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0), z: n.z, r: nodeR[k] || half, pave: !plainNodes.has(k) })
+  // Esquina: disco del ancho de la calle más ancha. Si llegan calles de anchos muy distintos (autopista que termina
+  // en una calle) o alguna sube/baja de nivel, en vez del disco va el contorno convexo de las bocas de las calles
+  // (si no quedaba una "lengua" de asfalto del lado donde no llega nada, o colgando sobre la rampa).
+  L.joinPolys ||= []
+  for (const [k, n] of Object.entries(doc.nodes)) {
+    if (!roadNodes.has(k) || n.lv > 0 || roundNode.has(k)) continue
+    const y = nodeY(n) + (liftNode.has(k) ? 0.25 - 0.035 : 0)
+    const R = nodeR[k] || half
+    const list = (atNode[k] || []).filter((o) => o.hw > 0.5)
+    const hws = list.map((o) => o.hw).sort((a, b) => b - a)
+    const ramp = list.some((o) => {
+      const st = doc.streets?.[o.key]
+      const [a, b] = o.key.split('|')
+      const other = doc.nodes[a === k ? b : a]
+      return (st?.lv || 0) !== 0 || (other && (other.lv || 0) !== (n.lv || 0))
+    })
+    if (list.length >= 2 && (hws[0] > hws[1] * 1.45 || ramp)) {
+      const P = []
+      for (const o of list) {
+        const st = doc.streets?.[o.key]
+        const [a, b] = o.key.split('|')
+        const other = doc.nodes[a === k ? b : a]
+        const tilt = (st?.lv || 0) !== 0 || (other && (other.lv || 0) !== (n.lv || 0))
+        let ext = Math.min(R, o.tot * 0.45)
+        if (tilt) {
+          // Rampa: la esquina llega hasta donde la calle ya bajó bajo el suelo (ahí empieza el hueco de la trinchera)
+          // o hasta donde sube 0,15 m; si no, quedaba una franja de pasto tapando el principio de la rampa
+          ext = 0.4
+          const rr = L.roads.find((r) => r.key === o.key)
+          if (rr) {
+            const Q = rr.a === k || (rr.b !== k && Math.hypot(rr.pts[0].x - n.x, rr.pts[0].z - n.z) < 1) ? rr.pts : [...rr.pts].reverse()
+            const y0 = Q[0].y ?? 0
+            let acc = 0
+            for (let i = 1; i < Q.length && acc < R * 2; i++) {
+              acc += Math.hypot(Q[i].x - Q[i - 1].x, Q[i].z - Q[i - 1].z)
+              const yy = Q[i].y ?? 0
+              if (yy < heightAt(doc.terrain, Q[i].x, Q[i].z) - 0.08 || Math.abs(yy - y0) > 0.15) {
+                ext = Math.max(0.4, acc)
+                break
+              }
+            }
+          }
+        }
+        const px = -o.d.z
+        const pz = o.d.x
+        for (const s2 of [-1, 1]) {
+          P.push([n.x + px * o.hw * s2, n.z + pz * o.hw * s2])
+          P.push([n.x + o.d.x * ext + px * o.hw * s2, n.z + o.d.z * ext + pz * o.hw * s2])
+        }
+      }
+      const hull = convexHull2(P)
+      if (hull.length >= 3) {
+        L.joinPolys.push({ pts: hull, y, pave: !plainNodes.has(k) })
+        continue
+      }
+    }
+    L.discs.push({ x: n.x, y, z: n.z, r: R, pave: !plainNodes.has(k) })
+  }
   addStreetSigns(L, doc, half)
   // Época de cada esquina según las manzanas que la tocan (para los semáforos)
   const nodeEra = {}
@@ -1417,11 +1488,22 @@ export function buildLayout(doc) {
         if (r.hidden || !r.pts.some((q, i) => i && cutAt((q.x + r.pts[i - 1].x) / 2, (q.z + r.pts[i - 1].z) / 2))) continue
         const P = densify(r.pts, 2)
         let any = false
+        const hh = (r.half || 4) + 0.5
+        P.forEach((q, i) => {
+          const A = P[Math.max(0, i - 1)]
+          const Bq = P[Math.min(P.length - 1, i + 1)]
+          const l = Math.hypot(Bq.x - A.x, Bq.z - A.z) || 1
+          q.nx = -(Bq.z - A.z) / l
+          q.nz = (Bq.x - A.x) / l
+        })
+        // Losa si el eje o cualquiera de los dos bordes queda sobre el hueco (cruces en diagonal)
+        const over = (q) => cutAt(q.x, q.z) || cutAt(q.x + q.nx * hh, q.z + q.nz * hh) || cutAt(q.x - q.nx * hh, q.z - q.nz * hh)
         for (const q of P) {
-          if (!cutAt(q.x, q.z) || Math.abs((q.y ?? 0) - heightAt(doc.terrain, q.x, q.z)) > 1.2) continue
+          if (!over(q) || Math.abs((q.y ?? 0) - heightAt(doc.terrain, q.x, q.z)) > 1.2) continue
           q.deck = true
           any = true
         }
+        for (const q of P) delete q.nx, delete q.nz
         if (any) r.pts = P
       }
       // Postes del techo de la pasarela que caían en el hueco: se sacan (el techo sigue arriba)
@@ -2473,6 +2555,27 @@ const CONCRETE_W = '#a9a59c'
 // Recorre la calle: donde va bajo tierra abre la trinchera (muros + hueco en el terreno);
 // donde va en el aire pone pilares y barandas. Devuelve true si algún tramo quedó elevado.
 // leveled = la cuadra sube o baja de nivel a propósito (elevada / bajo nivel): solo ahí van terraplén y muros de rampa
+// Contorno convexo (monotone chain) de puntos [x, z]
+function convexHull2(P) {
+  const p = [...P].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  if (p.length < 3) return p
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lo = []
+  for (const q of p) {
+    while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop()
+    lo.push(q)
+  }
+  const up = []
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i]
+    while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop()
+    up.push(q)
+  }
+  lo.pop()
+  up.pop()
+  return lo.concat(up)
+}
+
 function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under = null) {
   if (!terrain) return false
   let up = false
@@ -2509,8 +2612,9 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
       const my = a.y + (b.y - a.y) * (t0 + t1) / 2
       const sl = l / n
       const g = Math.max(WATER_Y, heightAt(terrain, mx, mz))
-      if (my < g - 0.4) {
-        // Trinchera: hueco en el terreno y muros de contención con baranda arriba
+      if (my < g - 0.08) {
+        // Trinchera: hueco en el terreno y muros de contención con baranda arriba (desde que la calle queda apenas
+        // bajo el suelo: si no, al empezar la rampa el pasto tapaba unos metros de calle)
         L.cuts.push({ x: mx, z: mz, w: hw * 2 + 1.6, d: sl + 0.6, ry })
         for (const sd of [-1, 1]) {
           const ox = tz * (hw + 0.5) * sd
@@ -3490,6 +3594,38 @@ function buildTrainNet(L) {
 }
 
 function addDirectionSigns(L, doc) {
+  // Tramos elevados (puentes, viaductos, vías altas): grilla de 48 m para ver si algo pasa por encima de un punto
+  const OG = 48
+  const og = new Map()
+  for (const r of L.roads) {
+    const P = r.pts
+    for (let i = 1; i < P.length; i++) {
+      const A = P[i - 1]
+      const B = P[i]
+      const ya = A.y ?? 0
+      const yb = B.y ?? 0
+      const g = heightAt(doc.terrain, (A.x + B.x) / 2, (A.z + B.z) / 2)
+      if (Math.max(ya, yb) < g + 2.5) continue
+      const s = { A, B, h: (r.half || 4) + (r.rail ? 1.5 : 0.5) }
+      for (let gx = Math.floor((Math.min(A.x, B.x) - 20) / OG); gx <= Math.floor((Math.max(A.x, B.x) + 20) / OG); gx++)
+        for (let gz = Math.floor((Math.min(A.z, B.z) - 20) / OG); gz <= Math.floor((Math.max(A.z, B.z) + 20) / OG); gz++) {
+          const k = gx * 100003 + gz
+          if (!og.has(k)) og.set(k, [])
+          og.get(k).push(s)
+        }
+    }
+  }
+  const overheadAt = (x, z, y0, y1, span) => {
+    for (const s of og.get(Math.floor(x / OG) * 100003 + Math.floor(z / OG)) || []) {
+      const dx = s.B.x - s.A.x
+      const dz = s.B.z - s.A.z
+      const t = Math.max(0, Math.min(1, ((x - s.A.x) * dx + (z - s.A.z) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(s.A.x + dx * t - x, s.A.z + dz * t - z) > s.h + span) continue
+      const y = (s.A.y ?? 0) + ((s.B.y ?? 0) - (s.A.y ?? 0)) * t
+      if (y > y0 && y - 1.5 < y1) return true
+    }
+    return false
+  }
   const N = doc.nodes
   const dest = []
   for (const p of Object.values(doc.places || {})) {
@@ -3566,7 +3702,22 @@ function addDirectionSigns(L, doc) {
         if (rt && rt.d !== up?.d && rt.d !== lf?.d) rows.push(`→ ${rt.d.name}  ${km(rt.dist)}`)
         if (!rows.length) continue
         last = run
-        const back = Math.min(l * 0.5, hw + 35)
+        // Lejos de puentes y viaductos que pasan por arriba (el pórtico quedaba cortado por el puente del tren)
+        let back = Math.min(l * 0.5, hw + 35)
+        {
+          const span = hwy ? hw * 0.5 + 3 : 4
+          const clear = (b) => {
+            const x = P.x - ux * b + rx * (hwy ? hw * 0.5 : hw + 2)
+            const z = P.z - uz * b + rz * (hwy ? hw * 0.5 : hw + 2)
+            const y0 = heightAt(doc.terrain, x, z)
+            return !overheadAt(x, z, y0 + 2, y0 + 12, span)
+          }
+          if (!clear(back)) {
+            const alt = [back + 25, back + 50, back + 80, back + 120, Math.max(hw + 12, back - 20)].find((b) => b < l * 0.85 && clear(b))
+            if (alt === undefined) continue
+            back = alt
+          }
+        }
         const ry = Math.atan2(-ux, -uz)
         const rh = hwy ? 1.25 : 0.85
         const w = Math.min(hwy ? 12 : 7, Math.max(...rows.map((t) => t.length)) * rh * 0.45 + 1)

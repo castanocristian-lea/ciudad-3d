@@ -781,6 +781,39 @@ function Roads({ roads, width, material = materials.asphalt, lift = 0.04 }) {
   return <mesh geometry={geo} material={material} receiveShadow castShadow userData={{ road: true }} />
 }
 
+// Esquinas con calles de anchos distintos: contorno de las bocas (en vez del disco), losa hasta el fondo como el disco
+function JoinPolys({ polys }) {
+  const geos = useMemo(() => {
+    const mk = (list) => {
+      const v = []
+      for (const p of list) {
+        const top = p.y + 0.05
+        const P = p.pts
+        for (let i = 1; i < P.length - 1; i++) v.push(P[0][0], top, P[0][1], P[i + 1][0], top, P[i + 1][1], P[i][0], top, P[i][1])
+        for (let i = 0; i < P.length; i++) {
+          const a = P[i]
+          const b = P[(i + 1) % P.length]
+          v.push(a[0], top, a[1], b[0], top, b[1], a[0], BASE_Y, a[1])
+          v.push(b[0], top, b[1], b[0], BASE_Y, b[1], a[0], BASE_Y, a[1])
+        }
+      }
+      if (!v.length) return null
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3))
+      g.computeVertexNormals()
+      return g
+    }
+    return [mk(polys.filter((p) => !p.pave)), mk(polys.filter((p) => p.pave))]
+  }, [polys])
+  useLayoutEffect(() => () => geos.forEach((g) => g?.dispose()), [geos])
+  return (
+    <>
+      {geos[0] && <mesh geometry={geos[0]} material={materials.asphalt} receiveShadow />}
+      {geos[1] && <mesh geometry={geos[1]} material={materials.cobble} receiveShadow />}
+    </>
+  )
+}
+
 // ---------- Carteles con texto ----------
 const signCache = new Map()
 function signTexture({ text, bg, fg, sun, w, h }) {
@@ -1252,6 +1285,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Uplights items={layout.uplights || []} />
       <LampPools warm={warmPools} cool={modern} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
+      <JoinPolys polys={layout.joinPolys || []} />
       <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
       <Chunked items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} detail={1e9} />
       {layout.slabs.map((s) => (
