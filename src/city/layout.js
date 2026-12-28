@@ -7698,7 +7698,7 @@ const ROADWORKS = {
   },
   luminaria(rnd, p, L, id) {
     // Mancha de luz en el piso (como los faroles de las calles): apoyada en el suelo real, no en p.y
-    ;(L.lampPools ||= []).push({ x: p.x, y: Math.max(p.y || 0, heightAt(L.__terrain, p.x, p.z)), z: p.z, ry: p.ry || 0, off: p.variant === 'moderna' || !p.variant ? 2.1 : 0, cool: p.variant === 'moderna' || p.variant === 'doble' || !p.variant, s: p.variant === 'imperial' ? 1.6 : p.variant === 'imperial3' ? 1.3 : 1 })
+    if (p.variant !== 'doble') (L.lampPools ||= []).push({ x: p.x, y: Math.max(p.y || 0, heightAt(L.__terrain, p.x, p.z)), z: p.z, ry: p.ry || 0, off: p.variant === 'moderna' || !p.variant ? 2.1 : 0, cool: p.variant === 'moderna' || !p.variant, s: p.variant === 'imperial' ? 1.6 : p.variant === 'imperial3' ? 1.3 : 1 })
     const T = placeFrame(p)
     const y = p.y
     const B = (lx, lz, bw, bd, by, bh, c) => L.boxes.push(T.box(lx, lz, bw, bd, by, bh, c))
@@ -7756,21 +7756,19 @@ const ROADWORKS = {
       B(0, 0, 0.18, 0.18, y, 4.2, '#2f3b33')
       B(0, 0, 0.55, 0.55, y + 4.2, 0.12, '#2f3b33')
       L.lamps.push({ x: q.x, y: y - 1.2, z: q.z, bare: true })
-            B(0, 0, 0.7, 0.7, y + 4.55, 0.16, '#2f3b33')
+      B(0, 0, 0.7, 0.7, y + 4.55, 0.16, '#2f3b33')
       B(0, 0, 0.12, 0.12, y + 4.71, 0.35, '#2f3b33')
     } else if (p.variant === 'doble') {
-      B(0, 0, 0.22, 0.22, y, 7.5, '#8d9399')
-      for (const s of [-1, 1]) {
-        B(s * 1.1, 0, 2.2, 0.12, y + 7.3, 0.12, '#8d9399')
-        const r = T.W(s * 2.1, 0)
-        L.lamps.push({ x: r.x, y: y + 1.85, z: r.z, bare: true })
-              }
+      // LED doble: la misma columna moderna de las avenidas (caño cónico 9 m + brazo + cabeza LED) con dos brazos
+      // hacia los dos costados (local ±x); base de hormigón
+      B(0, 0, 0.6, 0.6, y, 0.35, '#9a9ea2')
+      for (const sg of [-1, 1]) L.lamps.push({ x: p.x, y, z: p.z, modern: true, ry: (p.ry || 0) + (sg * Math.PI) / 2, placed: true })
     } else {
       B(0, 0, 0.2, 0.2, y, 7, '#8d9399')
       B(0, 1.1, 0.14, 2.2, y + 6.85, 0.14, '#8d9399')
       const r = T.W(0, 2.1)
       L.lamps.push({ x: r.x, y: y + 1.4, z: r.z, bare: true })
-          }
+    }
     addPlaceMeta(L, id, p, T, 1, 1, 6)
   },
   barrera(rnd, p, L, id) {

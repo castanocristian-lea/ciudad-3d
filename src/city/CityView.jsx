@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, CUT_N, carGeos, cityUniforms, cutUniforms, materials, geometries, withGround } from './materials'
+import { CAR_KIND_LIST, CUT_N, carGeos, cityUniforms, cutUniforms, materials, geometries, setLampLights, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
@@ -87,6 +87,22 @@ const warmPool = mkPool('#ffcb8f')
 const coolPool = mkPool('#e8eeff')
 const warmPoolMap = (l) => ({ x: l.x, y: l.y + 0.04, z: l.z, sx: 13 * (l.s || 1), sy: 0.01, sz: 13 * (l.s || 1) })
 const coolPoolMap = (l) => { const o = l.off ?? 2.3; return { x: l.x + Math.sin(l.ry || 0) * o, y: l.y + 0.04, z: l.z + Math.cos(l.ry || 0) * o, sx: 22, sy: 0.01, sz: 22 } }
+// Luz real de los faroles: posición del foco y radio (+ cálida, − LED blanca) → materials.setLampLights (textura
+// de grilla que leen todos los materiales). Reemplaza a las manchas pintadas (LampPools).
+function LampLights({ lamps }) {
+  useEffect(() => {
+    const out = []
+    for (const l of lamps) {
+      if (l.modern || l.led) {
+        const ry = l.ry || 0
+        out.push({ x: l.x + Math.sin(ry) * 2.25, y: l.y + 8.9, z: l.z + Math.cos(ry) * 2.25, r: l.modern ? -22 : -15 })
+      } else out.push({ x: l.x, y: l.y + 5.75, z: l.z, r: l.bare ? 13 : 17 })
+    }
+    setLampLights(out)
+  }, [lamps])
+  return null
+}
+
 function LampPools({ warm, cool }) {
   useFrame(() => {
     const n = cityUniforms.uNight.value
@@ -1351,7 +1367,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
       <Smoke items={layout.smoke || []} />
-      <LampPools warm={warmPools} cool={coolPools} />
+      <LampLights lamps={layout.lamps} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <JoinPolys polys={layout.joinPolys || []} />
       <Instanced items={layout.glass || []} geometry={geometries.box} material={glassMat} map={boxMap} castShadow={false} receiveShadow={false} />

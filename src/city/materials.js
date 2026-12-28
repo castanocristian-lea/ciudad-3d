@@ -17,6 +17,136 @@ if (!THREE.ShaderChunk.opaque_fragment.includes('cityClamp')) {
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
 export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
 
+// ---------- Luz real de los faroles (28/12, "las luces no iluminan realmente") ----------
+// Cada farol (L.lamps) ilumina de verdad lo que tiene cerca: piso, paredes, autos, gente, interiores. No son luces de
+// three (miles = imposible): una grilla de celdas de LAMP_CELL m guardada en una textura (LAMP_K faroles por celda:
+// x, y, z del foco y radio con signo: + cálida, − blanca LED). En TODOS los materiales con luz (standard, physical,
+// lambert, phong) el fragment shader recorre las 4 celdas más cercanas y suma la luz (caída suave + N·L). Se inyecta
+// con un getter/setter de Material.onBeforeCompile (también envuelve los onBeforeCompile propios; toString devuelve
+// el original para que el caché de programas de three siga separando materiales).
+export const LAMP_CELL = 36
+export const LAMP_K = 10
+const emptyLamp = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType)
+emptyLamp.needsUpdate = true
+export const lampUniforms = {
+  uLampTex: { value: emptyLamp },
+  uLampBox: { value: new THREE.Vector4(0, 0, LAMP_CELL, 0) },
+  uLampRows: { value: 0 },
+}
+const LAMP_GLSL = `
+uniform sampler2D uLampTex;
+uniform vec4 uLampBox;
+uniform float uLampRows;
+uniform float uLampOn;
+varying vec3 vCityW;
+vec3 cityLamps(vec3 p, vec3 n) {
+  vec3 acc = vec3(0.0);
+  if (uLampBox.w < 0.5) return acc;
+  vec2 g = (p.xz - uLampBox.xy) / uLampBox.z - 0.5;
+  ivec2 c0 = ivec2(floor(g));
+  int cols = int(uLampBox.w);
+  int rows = int(uLampRows);
+  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+    ivec2 c = c0 + ivec2(i, j);
+    if (c.x < 0 || c.y < 0 || c.x >= cols || c.y >= rows) continue;
+    for (int k = 0; k < ${LAMP_K}; k++) {
+      vec4 L = texelFetch(uLampTex, ivec2(c.x * ${LAMP_K} + k, c.y), 0);
+      if (L.w == 0.0) break;
+      float R = abs(L.w);
+      vec3 d = L.xyz - p;
+      float dist = length(d);
+      if (dist > R) continue;
+      float a = 1.0 - dist / R;
+      a = a * a * (1.0 + 2.5 / (1.0 + dist * dist * 0.08));
+      float ndl = clamp(dot(n, d / max(dist, 0.01)) * 0.85 + 0.15, 0.0, 1.0);
+      acc += (L.w > 0.0 ? vec3(1.0, 0.7, 0.4) : vec3(0.82, 0.9, 1.0)) * a * ndl;
+    }
+  }
+  return acc;
+}
+`
+if (!THREE.ShaderChunk.common.includes('cityLamps')) {
+  THREE.ShaderChunk.common += '\n#ifndef CITY_NO_LAMPS\n' + LAMP_GLSL + '\n#endif\n'
+  THREE.ShaderChunk.project_vertex += `
+  #ifndef CITY_NO_LAMPS
+  #ifdef USE_INSTANCING
+  vCityW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+  #else
+  vCityW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  #endif
+  #endif
+  `
+  THREE.ShaderChunk.opaque_fragment =
+    `#if !defined(CITY_NO_LAMPS) && (defined(STANDARD) || defined(LAMBERT) || defined(PHONG))
+    if (uLampOn > 0.01) {
+      vec3 nW = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+      outgoingLight += max(diffuseColor.rgb, vec3(0.16)) * cityLamps(vCityW, nW) * uLampOn * 1.6;
+    }
+    #endif
+    ` + THREE.ShaderChunk.opaque_fragment
+}
+const lampInject = (sh) => {
+  sh.uniforms.uLampTex = lampUniforms.uLampTex
+  sh.uniforms.uLampBox = lampUniforms.uLampBox
+  sh.uniforms.uLampRows = lampUniforms.uLampRows
+  sh.uniforms.uLampOn = cityUniforms.uNight
+}
+if (!Object.getOwnPropertyDescriptor(THREE.Material.prototype, 'onBeforeCompile')?.get) {
+  const base = (sh) => lampInject(sh)
+  Object.defineProperty(THREE.Material.prototype, 'onBeforeCompile', {
+    configurable: true,
+    get() {
+      return this.__obc || base
+    },
+    set(f) {
+      if (!f) {
+        this.__obc = undefined
+        return
+      }
+      const w = function (sh, r) {
+        lampInject(sh)
+        return f.call(this, sh, r)
+      }
+      w.toString = () => f.toString()
+      this.__obc = w
+    },
+  })
+}
+
+// Faroles de la escena → textura de la grilla (CityView la arma con lampLights(layout.lamps))
+export function setLampLights(lights) {
+  if (!lights.length) {
+    lampUniforms.uLampBox.value.set(0, 0, LAMP_CELL, 0)
+    return
+  }
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+  for (const l of lights) {
+    x0 = Math.min(x0, l.x); z0 = Math.min(z0, l.z); x1 = Math.max(x1, l.x); z1 = Math.max(z1, l.z)
+  }
+  x0 -= LAMP_CELL; z0 -= LAMP_CELL
+  const cols = Math.ceil((x1 - x0) / LAMP_CELL) + 2
+  const rows = Math.ceil((z1 - z0) / LAMP_CELL) + 2
+  const data = new Float32Array(cols * LAMP_K * rows * 4)
+  const fill = new Uint8Array(cols * rows)
+  // Los de radio mayor primero (si una celda se llena, quedan los que más iluminan)
+  const sorted = [...lights].sort((a, b) => Math.abs(b.r) - Math.abs(a.r))
+  for (const l of sorted) {
+    const cx = Math.floor((l.x - x0) / LAMP_CELL)
+    const cz = Math.floor((l.z - z0) / LAMP_CELL)
+    const c = cz * cols + cx
+    if (fill[c] >= LAMP_K) continue
+    const o = ((cz * cols + cx) * LAMP_K + fill[c]++) * 4
+    data[o] = l.x; data[o + 1] = l.y; data[o + 2] = l.z; data[o + 3] = l.r
+  }
+  const old = lampUniforms.uLampTex.value
+  const tex = new THREE.DataTexture(data, cols * LAMP_K, rows, THREE.RGBAFormat, THREE.FloatType)
+  tex.needsUpdate = true
+  lampUniforms.uLampTex.value = tex
+  lampUniforms.uLampBox.value.set(x0, z0, LAMP_CELL, cols)
+  lampUniforms.uLampRows.value = rows
+  if (old !== emptyLamp) old.dispose()
+}
+
 // De noche se prenden los faros (blanco cálido) y las luces traseras (rojo) de todos los autos
 function carLightsAtNight(m) {
   m.onBeforeCompile = (sh) => {

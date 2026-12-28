@@ -234,6 +234,28 @@ export default function EditPanel({ doc, sel, apply, onExtend, onRepick, onSelec
               value={q.variant || DEFAULT_VARIANTS[q.type]}
               onPick={(v) => apply((d) => updatePlace(d, sel.id, MONUMENTS.includes(q.type) ? { variant: v } : resizePlace(q, q.type, v, doc.road)))}
             />
+            {(() => {
+              // Cambiar de una vez todos los iguales (mismo tipo, otra variante) a la variante de este (28/12)
+              const cur = q.variant || DEFAULT_VARIANTS[q.type]
+              const others = Object.entries(doc.places || {}).filter(([id, o]) => id !== sel.id && o.type === q.type && (o.variant || DEFAULT_VARIANTS[q.type]) !== cur)
+              if (!others.length || PLACES[q.type]?.line || PLACES[q.type]?.zone) return null
+              const curLabel = (VARIANTS[q.type].find((v) => v.id === cur)?.label || cur).replace(/\s*\(.*\)\s*$/, '')
+              return (
+                <button
+                  className={btn + ' mt-1 w-full'}
+                  title="Cambia todos los de este tipo que hay en la ciudad a esta variante"
+                  onClick={() =>
+                    apply((d) => {
+                      let out = d
+                      for (const [id, o] of others) out = updatePlace(out, id, MONUMENTS.includes(q.type) ? { variant: cur } : resizePlace(o, q.type, cur, d.road))
+                      return out
+                    })
+                  }
+                >
+                  🔁 Cambiar los otros {others.length} a «{curLabel}»
+                </button>
+              )
+            })()}
           </>
         )}
         {q.type === 'sendero' && (

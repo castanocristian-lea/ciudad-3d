@@ -302,7 +302,7 @@ export const VARIANTS = {
   luminaria: [
     { id: 'clasica', label: 'Farol clásico (Praga)' },
     { id: 'moderna', label: 'LED moderna' },
-    { id: 'doble', label: 'Doble brazo' },
+    { id: 'doble', label: 'LED doble (dos brazos)' },
     { id: 'imperial', label: '👑 Candelabro imperial (5 faroles, 10 m)' },
     { id: 'imperial3', label: '⚜️ Candelabro imperial de 3 faroles (7,5 m)' },
   ],
