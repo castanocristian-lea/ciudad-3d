@@ -1658,7 +1658,8 @@ export function buildLayout(doc) {
   // Autos estacionados del aeropuerto que quedan debajo de una calle o pasarela del usuario: se sacan
   if (L.airFronts?.length || L.parkLots?.length) {
     const rs = L.roads.filter((r) => !r.air && !r.airLot && !r.lot && !r.lotJoin && !r.airJoin && !r.rail && r.pts.length > 1)
-    L.cars = L.cars.filter((c) => !(c.air || c.lotCar) || !rs.some((r) => segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
+    const rsSet = new Set(rs)
+    L.cars = L.cars.filter((c) => !(c.air || c.lotCar) || !roadsAround(L, c.x, c.z, 20).some((r) => rsSet.has(r) && segDist(c.x, c.z, r.pts) < (r.half || 6) + (r.kind === 'peatonal' ? 4.5 : 2.5)))
     // Cerco del aeropuerto: hueco donde pasa una calle, vía o pasarela (con vereda)
     const G = 40
     const grid = new Map()
@@ -2328,7 +2329,10 @@ function looseSidewalks(L, doc) {
       })
       // Sin árboles encima
       const covered = S.filter((_, i) => on[i])
-      if (covered.length) L.trees = L.trees.filter((t) => t.keep || !covered.some((q) => Math.hypot(t.x - q.cx, t.z - q.cz) < Math.max(SIDEWALK_W, Math.min(14, q.dep ?? SIDEWALK_W + 8)) + 1 && (t.x - q.cx) * q.nx + (t.z - q.cz) * q.nz > -0.5))
+      let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity
+      for (const q of covered) (bx0 = Math.min(bx0, q.cx)), (bx1 = Math.max(bx1, q.cx)), (bz0 = Math.min(bz0, q.cz)), (bz1 = Math.max(bz1, q.cz))
+      const out = (t) => t.x < bx0 - 16 || t.x > bx1 + 16 || t.z < bz0 - 16 || t.z > bz1 + 16
+      if (covered.length) L.trees = L.trees.filter((t) => t.keep || out(t) || !covered.some((q) => Math.hypot(t.x - q.cx, t.z - q.cz) < Math.max(SIDEWALK_W, Math.min(14, q.dep ?? SIDEWALK_W + 8)) + 1 && (t.x - q.cx) * q.nx + (t.z - q.cz) * q.nz > -0.5))
     }
   }
 }
@@ -8352,10 +8356,16 @@ function fuelStation(rnd, p, L, id) {
           const t = (i + 0.5) / nn
           L.boxes.push({ x: A2.x + (B2.x - A2.x) * t, y: top - 0.9, z: A2.z + (B2.z - A2.z) * t, w: 6, d: l / nn + 0.3, h: 0.9, ry: ry0, color: '#3d3f43', keep: true })
         }
-        L.trees = L.trees.filter((t2) => t2.keep || segDist(t2.x, t2.z, [A2, B2]) > 4.5)
-        L.lamps = L.lamps.filter((l2) => l2.bare || segDist(l2.x, l2.z, [A2, B2]) > 4.2)
-        // Barandas de la autopista que corta la rampa
-        L.boxes = L.boxes.filter((b) => (b.grd ? segDist(b.x, b.z, [A2, B2]) > 4.5 : b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || segDist(b.x, b.z, [A2, B2]) > 3.4))
+      }
+      // Lo que pisa la rampa (árboles, faroles, barandas de la autopista que corta): una pasada por toda la rampa
+      {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+        for (const q of path) (x0 = Math.min(x0, q.x)), (x1 = Math.max(x1, q.x)), (z0 = Math.min(z0, q.z)), (z1 = Math.max(z1, q.z))
+        const far = (o) => o.x < x0 - 6 || o.x > x1 + 6 || o.z < z0 - 6 || o.z > z1 + 6
+        const dP = (o) => segDist(o.x, o.z, path)
+        L.trees = L.trees.filter((t2) => t2.keep || far(t2) || dP(t2) > 4.5)
+        L.lamps = L.lamps.filter((l2) => l2.bare || far(l2) || dP(l2) > 4.2)
+        L.boxes = L.boxes.filter((b) => far(b) || (b.grd ? dP(b) > 4.5 : b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || dP(b) > 3.4))
       }
       // Flecha en la rampa
       {
@@ -8720,11 +8730,61 @@ function police(rnd, p, L, id) {
 }
 
 // Calle más cercana a (x, z) entre las ya dibujadas: medio ancho y altura del piso en cada punto
+// Grilla de calles para buscar las cercanas sin recorrer todas (28/12: roadNear se llama miles de veces y recorría
+// todos los tramos de la ciudad cada vez; con industrias y lotes sueltos el armado tardaba ~5 s). Se rearma sola si
+// L.roads cambia (otro arreglo o más/menos calles); una calle a la que le cambiaron los puntos se revisa siempre.
+const ROAD_CELL = 50
+function roadGrid(L) {
+  const R = L.roads || []
+  const c = L.__roadGrid
+  if (c && c.roads === R && c.n === R.length) return c
+  const cells = new Map()
+  const pts = new Map()
+  const idx = new Map()
+  R.forEach((r, i) => idx.set(r, i))
+  for (const r of R) {
+    pts.set(r, r.pts)
+    const P = r.pts || []
+    const seen = new Set()
+    for (let i = 0; i < P.length - 1; i++) {
+      const A = P[i]
+      const B = P[i + 1]
+      const h = (r.half || 6) + 2
+      const x0 = Math.floor((Math.min(A.x, B.x) - h) / ROAD_CELL)
+      const x1 = Math.floor((Math.max(A.x, B.x) + h) / ROAD_CELL)
+      const z0 = Math.floor((Math.min(A.z, B.z) - h) / ROAD_CELL)
+      const z1 = Math.floor((Math.max(A.z, B.z) + h) / ROAD_CELL)
+      for (let gx = x0; gx <= x1; gx++)
+        for (let gz = z0; gz <= z1; gz++) {
+          const k = gx * 100003 + gz
+          if (seen.has(k)) continue
+          seen.add(k)
+          let a = cells.get(k)
+          if (!a) cells.set(k, (a = []))
+          a.push(r)
+        }
+    }
+  }
+  return (L.__roadGrid = { roads: R, n: R.length, cells, pts, idx })
+}
+// Calles con algún tramo a menos de rad (aprox.) de x,z
+function roadsAround(L, x, z, rad) {
+  const G = roadGrid(L)
+  const out = new Set()
+  const x0 = Math.floor((x - rad) / ROAD_CELL)
+  const x1 = Math.floor((x + rad) / ROAD_CELL)
+  const z0 = Math.floor((z - rad) / ROAD_CELL)
+  const z1 = Math.floor((z + rad) / ROAD_CELL)
+  for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) for (const r of G.cells.get(gx * 100003 + gz) || []) out.add(r)
+  for (const [r, P] of G.pts) if (r.pts !== P) out.add(r)
+  // En el orden de L.roads (con empates, como antes, gana la primera)
+  return [...out].sort((a, b) => G.idx.get(a) - G.idx.get(b))
+}
 function roadNear(L, x, z, visible = false, maxD = 40) {
   let best = null
   let bpt = null
   let bd = maxD
-  for (const r of L.roads || []) {
+  for (const r of roadsAround(L, x, z, maxD)) {
     if (r.rail || (visible && (r.hidden || r.kind === 'peatonal'))) continue
     for (let i = 0; i < r.pts.length - 1; i++) {
       const A = r.pts[i]
@@ -9979,7 +10039,13 @@ const spotsFor = (LA) => (LA >= 160 ? Math.round(LA / 80) : LA >= 80 ? 2 : LA > 
 // "prohibido el paso" donde entran (los autos pegan la vuelta); las vías quedan libres
 function plazaStreets(G, L, blocked) {
   // Lo que cae dentro de un local puesto en la plaza (su estacionamiento, autos, columna) es del local: no se toca
-  const inG = (x, z) => G.rects.some((r) => inRect(r, x, z)) && !(G.solids || []).some((f) => inRect(f, x, z))
+  // Caja que contiene la plaza: lo de afuera se descarta sin probar cada rectángulo (se recorren todas las cajas)
+  let gx0 = Infinity, gx1 = -Infinity, gz0 = Infinity, gz1 = -Infinity
+  for (const r of G.rects) {
+    const h = Math.hypot(r.w, r.d) / 2
+    ;(gx0 = Math.min(gx0, r.x - h)), (gx1 = Math.max(gx1, r.x + h)), (gz0 = Math.min(gz0, r.z - h)), (gz1 = Math.max(gz1, r.z + h))
+  }
+  const inG = (x, z) => x > gx0 && x < gx1 && z > gz0 && z < gz1 && G.rects.some((r) => inRect(r, x, z)) && !(G.solids || []).some((f) => inRect(f, x, z))
   // Plaza cerrada al tránsito: sin sendas, semáforos ni sus postes/carteles (quedaban cabezas de semáforo flotando),
   // sin autos andando por adentro (Traffic no entra a calles con closed)
   const semIn = new Set((L.__sems || []).filter((q) => inG(q.x, q.z)).map((q) => q.id))
