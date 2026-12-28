@@ -1662,6 +1662,29 @@ export function buildLayout(doc) {
           }
         }
       }
+      // Catenaria en el bajo nivel (29/12 captura 00:11 "cables del bajo nivel salidos"): postes de 6,6 m y cable a
+      // 6,1 m sobre el riel asomaban por la losa de la calle de arriba. Dentro del hueco y con el riel hondo, todo queda
+      // bajo el piso (como en un túnel): cable a suelo − 1,5, brazos debajo, postes recortados.
+      {
+        const TOP = 1.5
+        const deepCat = new Set()
+        for (const b of L.boxes) {
+          if (!b.catW && !b.cat) continue
+          if (!cutAt(b.x, b.z)) continue
+          const g = heightAt(doc.terrain, b.x, b.z)
+          if (b.catW) {
+            const rail = b.y - 6.1
+            if (rail > g - 3 || b.y + b.h <= g - TOP) continue
+            b.y = Math.max(rail + 4.2, g - TOP - b.h)
+          } else if (b.catPole) {
+            // Postes al costado caían dentro del muro y su brazo lo atravesaba: en el hondo no van (el cable se toma
+            // de las paredes, como en un túnel)
+            if (b.y > g - 3) continue
+            deepCat.add(b.cat)
+          }
+        }
+        for (const b of L.boxes) if (b.cat && deepCat.has(b.cat)) b.h = 0
+      }
       // Postes del techo de la pasarela que caían en el hueco: se sacan (el techo sigue arriba)
       for (const b of L.boxes) if (b.cover && b.w < 0.7 && b.d < 0.7 && b.h > 1.5 && cutAt(b.x, b.z)) b.h = 0
       L.boxes = L.boxes.filter((b) => b.h > 0)
@@ -3317,7 +3340,7 @@ function catenary(L, segs, side, wires, every) {
       }
       next += every
     }
-    for (const o of wires) strip(L, sp, o, 0.05, 6.1, 0.05, '#2b2b2b')
+    for (const o of wires) strip(L, sp, o, 0.05, 6.1, 0.05, '#2b2b2b'), (L.boxes[L.boxes.length - 1].catW = true)
     acc += sp.l
   }
 }
