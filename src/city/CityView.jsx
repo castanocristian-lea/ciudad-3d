@@ -1305,6 +1305,10 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <StreetSigns signs={layout.streetSigns} />
       <Chunked items={layout.boxes} geometry={geometries.box} material={materials.plain} map={boxMap} />
       <Chunked items={layout.cyls} geometry={geometries.disc} material={materials.plain} map={cylMap} />
+      <Chunked items={layout.fxPoolBoxes || []} geometry={geometries.box} material={materials.fountainPool} map={boxMap} castShadow={false} />
+      <Chunked items={layout.fxPoolCyls || []} geometry={geometries.disc} material={materials.fountainPool} map={cylMap} castShadow={false} />
+      <Chunked items={layout.fxJets || []} geometry={geometries.disc} material={materials.fountainJet} map={cylMap} castShadow={false} />
+      <Chunked items={layout.fxFallBoxes || []} geometry={geometries.box} material={materials.fountainJet} map={boxMap} castShadow={false} />
       <Trees trees={layout.trees} />
       <Chunked items={poles} geometry={geometries.lampPole} material={materials.pole} map={poleMap} detail={1e9} />
       <Chunked items={heads} geometry={geometries.lampLantern} material={materials.lampHead} map={headMap} castShadow={false} detail={1e9} />

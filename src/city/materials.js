@@ -516,7 +516,36 @@ function surfaceMat(mat, kind) {
   return mat
 }
 
+// Agua de fuentes en movimiento (28/12 "que todas las fuentes tengan movimiento de agua"): estanques con ondas que
+// corren y brillitos; chorros y cortinas con franjas que bajan (uTime). Posición del mundo por instancia (vFwp).
+function fountainWater(m, kind) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = cityUniforms.uTime
+    sh.vertexShader = 'varying vec3 vFwp;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      #ifdef USE_INSTANCING
+        vFwp = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+      #else
+        vFwp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      #endif`)
+    const body = kind === 'pool'
+      ? `float w1 = sin(vFwp.x * 1.7 + uTime * 1.9) * sin(vFwp.z * 1.9 - uTime * 1.6);
+         float w2 = sin((vFwp.x + vFwp.z) * 3.1 + uTime * 3.3) * 0.5 + sin((vFwp.x - vFwp.z) * 4.3 - uTime * 2.7) * 0.35;
+         float w = w1 + w2;
+         diffuseColor.rgb *= 0.78 + 0.22 * w;
+         diffuseColor.rgb += vec3(0.9, 0.97, 1.0) * pow(max(0.0, w - 0.8), 2.0) * 0.6;`
+      : `float s = fract(vFwp.y * 1.4 + uTime * 2.4 + sin(vFwp.x * 5.0 + vFwp.z * 3.0) * 0.3);
+         float s2 = fract(vFwp.y * 3.1 + uTime * 4.1 + vFwp.x * 0.7);
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), 0.35 * smoothstep(0.6, 1.0, s) + 0.25 * smoothstep(0.75, 1.0, s2));
+         diffuseColor.a *= 0.55 + 0.3 * s + 0.15 * s2;`
+    sh.fragmentShader = 'uniform float uTime;\nvarying vec3 vFwp;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + body)
+  }
+  m.customProgramCacheKey = () => 'fountain-' + kind
+  return m
+}
+
 export const materials = {
+  fountainPool: fountainWater(new THREE.MeshStandardMaterial({ roughness: 0.08, metalness: 0.1, envMapIntensity: 1.3 }), 'pool'),
+  fountainJet: fountainWater(new THREE.MeshStandardMaterial({ roughness: 0.2, transparent: true, opacity: 0.85, depthWrite: false, emissive: '#5a7a8a', emissiveIntensity: 0.25 }), 'jet'),
   towers: makeWindowMaterial(),
   houses: makeWindowMaterial({ spacing: 2.2, floor: 2.8, minY: 1.1, lit: 0.6, glass: '#3a4654' }),
   shops: makeWindowMaterial({ spacing: 3.2, floor: 4.2, minY: 0.6, lit: 0.8, glass: '#33505f' }),

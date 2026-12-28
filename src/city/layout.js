@@ -1720,6 +1720,20 @@ export function buildLayout(doc) {
   addCars(L, doc, prints)
   // Plazas peatonales: sin autos adentro (estacionados ni andando)
   if (PLAZA.groups.length) L.cars = L.cars.filter((c) => !PLAZA.at(c.x, c.z, 1) || PLAZA.solidAt(c.x, c.z))  // los del estacionamiento de un local quedan
+  // Agua de fuentes: los estanques y chorros (por su color, solo los de fuentes) se dibujan aparte con agua en
+  // movimiento (CityView materials.fountainPool / fountainJet)
+  {
+    const POOL = new Set(['#5fa8d3', '#5d8fa8', '#4f8fa0', '#4f7f9a'])
+    const JET = new Set(['#d4ebf4', '#cfe8f7', '#d6ecf8', '#e8f4f8'])
+    L.fxPoolBoxes = L.boxes.filter((b) => POOL.has(b.color))
+    L.boxes = L.boxes.filter((b) => !POOL.has(b.color))
+    L.fxPoolCyls = L.cyls.filter((c) => POOL.has(c.color))
+    L.fxJets = L.cyls.filter((c) => JET.has(c.color))
+    // Cortinas que caen hechas con cajas (cascada): el celeste claro de vidriera '#cfe8f7' en cajas no es agua
+    L.fxFallBoxes = L.boxes.filter((b) => JET.has(b.color) && b.color !== '#cfe8f7')
+    L.boxes = L.boxes.filter((b) => !(JET.has(b.color) && b.color !== '#cfe8f7'))
+    L.cyls = L.cyls.filter((c) => !POOL.has(c.color) && !JET.has(c.color))
+  }
   return L
 }
 
