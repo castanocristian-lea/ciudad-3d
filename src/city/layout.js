@@ -332,6 +332,7 @@ export function buildLayout(doc) {
     // Bucle de vías: sin isla (adentro queda el terreno como está)
   }
   const atNode = {}
+  const EDGE_KIND = new Map([...deriveEdges(doc).values()].map((e) => [e.key, e.kind]))
   {
     const at = atNode
     for (const e of deriveEdges(doc).values()) {
@@ -889,9 +890,25 @@ export function buildLayout(doc) {
     const tl = pathLen(pts)
     if (ROAD_W[e.kind]) {
       // En un cruce con otras calles, separador, barandas y líneas terminan antes (no cruzan la intersección)
+      // Acceso a la autopista (28/12 "las calles tienen la barrera y no se puede entrar o salir"): si la autopista sigue
+      // derecho por la esquina y lo demás son calles comunes, el separador del medio sigue entero y la baranda/borde se
+      // corta solo del lado por donde llega cada calle (entrar y salir por la derecha, sin cruzar la mano de enfrente)
       const trimAt = (n) => {
         const os = (atNode[n] || []).filter((o) => o.key !== e.key)
-        return os.length ? Math.max(...os.map((o) => o.hw || half)) + 2 : 2
+        if (!os.length) return 2
+        const all = Math.max(...os.map((o) => o.hw || half)) + 2
+        const me = (atNode[n] || []).find((o) => o.key === e.key)
+        const hwyO = os.filter((o) => ROAD_W[EDGE_KIND.get(o.key)])
+        if (!me || hwyO.length !== 1 || me.d.x * hwyO[0].d.x + me.d.z * hwyO[0].d.z > -0.85 || os.length < 2) return all
+        // rumbo de los puntos (de a hacia b) en esta punta y su derecha (rx = tz, rz = −tx, como spans)
+        const t = n === e.a ? me.d : { x: -me.d.x, z: -me.d.z }
+        const side = { '-1': 2, 1: 2 }
+        for (const o of os) {
+          if (o === hwyO[0]) continue
+          const sd = o.d.x * t.z - o.d.z * t.x > 0 ? 1 : -1
+          side[sd] = Math.max(side[sd], (o.hw || half) + 2)
+        }
+        return { med: 2, side, all }
       }
       addHighway(L, pts, hw, e.kind, trimAt(e.a), trimAt(e.b))
       continue
@@ -2945,8 +2962,11 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
   const H = HW[kind]
   const total = pathLen(pts)
   const lw = (hw - H.med - 0.8) / H.n
-  if (total < t0 + t1 + 2) return
-  const out = spans(pts, t0, total - t1).out
+  // t0/t1: número (corte igual para todo) o { med, side: { −1, 1 }, all } (acceso: separador entero, borde por lado)
+  const T0 = typeof t0 === 'number' ? { med: t0, side: { '-1': t0, 1: t0 }, all: t0 } : t0
+  const T1 = typeof t1 === 'number' ? { med: t1, side: { '-1': t1, 1: t1 }, all: t1 } : t1
+  if (total < T0.med + T1.med + 2) return
+  const out = spans(pts, T0.med, total - T1.med).out
   for (const sp of out) {
     if (kind === 'autopista') {
       strip(L, sp, 0, 0.7, 0.04, 0.5, '#c9c5bc')
@@ -2955,13 +2975,24 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
       strip(L, sp, 0, H.med * 2, 0.04, 0.22, '#d1ccc0')
       strip(L, sp, 0, H.med * 2 - 0.4, 0.26, 0.04, '#5f8f4a')
     }
-    for (const sd of [-1, 1]) {
-      strip(L, sp, sd * (H.med + 0.3), 0.14, 0.045, 0.012, '#f1d25a')
+    for (const sd of [-1, 1]) strip(L, sp, sd * (H.med + 0.3), 0.14, 0.045, 0.012, '#f1d25a')
+  }
+  for (const sd of [-1, 1]) {
+    const a0 = T0.side[sd]
+    const a1 = T1.side[sd]
+    if (total < a0 + a1 + 1) continue
+    for (const sp of spans(pts, a0, total - a1).out) {
       strip(L, sp, sd * (hw - 0.6), 0.16, 0.045, 0.012, '#e6e3da')
-      strip(L, sp, sd * (hw - 0.15), 0.12, 0.55, 0.3, '#b8bec4')
+      // Guardarraíl en paños de ≤ 8 m (grd: las rampas de las estaciones de servicio lo cortan donde entran)
+      const n = Math.max(1, Math.ceil(sp.l / 8))
+      for (let i = 0; i < n; i++) {
+        const P = (t) => ({ x: sp.a.x + (sp.b.x - sp.a.x) * t, y: sp.a.y + (sp.b.y - sp.a.y) * t, z: sp.a.z + (sp.b.z - sp.a.z) * t })
+        strip(L, { ...sp, a: P(i / n), b: P((i + 1) / n), l: sp.l / n }, sd * (hw - 0.15), 0.12, 0.55, 0.3, '#b8bec4')
+        L.boxes[L.boxes.length - 1].grd = true
+      }
     }
   }
-  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), t0 + 2, 9, t1 + 2)
+  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), Math.max(T0.med, T0.side[sd]) + 2, 9, Math.max(T1.med, T1.side[sd]) + 2)
   // Luces en el medio (autopista) o árboles en el cantero (autovía)
   let next = 10
   let acc = 0
@@ -8182,9 +8213,12 @@ function fuelStation(rnd, p, L, id) {
       const rt = { x: -u.z, z: u.x }
       // La entrada va por el extremo de la playa que queda antes (aguas arriba) y la salida por el de después
       const fwdF = (F.x - Fo.x) * u.x + (F.z - Fo.z) * u.z
-      if ((k === 'in' && fwdF > 0) || (k === 'out' && fwdF < 0)) F = Fo
+      // Si cambia la punta de la playa, el punto de la autopista frente a ella también (antes quedaba el de la otra punta
+      // y las rampas se cruzaban en X)
+      let Rx = R
+      if ((k === 'in' && fwdF > 0) || (k === 'out' && fwdF < 0)) (Rx = { x: R.x - u.x * fwdF, z: R.z - u.z * fwdF }), (F = Fo)
       const along = (k === 'in' ? -1 : 1) * Math.max(40, Math.min(70, (dd - rn.half) * 0.6 + 30))
-      const rq = roadNear(L, R.x + u.x * along, R.z + u.z * along, true, 8)
+      const rq = roadNear(L, Rx.x + u.x * along, Rx.z + u.z * along, true, 8)
       if (!rq || rq.key !== rn.key) continue
       const Q = rq.closest
       const qy = rq.yAt(Q.x, Q.z)
@@ -8194,8 +8228,13 @@ function fuelStation(rnd, p, L, id) {
       const E0 = { x: Q.x + rt.x * (rn.half + 3), z: Q.z + rt.z * (rn.half + 3) }
       // El quiebre se corre hacia atrás (entrada) / adelante (salida) según lo lejos que esté la playa: rampa en diagonal
       const back = Math.min(30, Math.max(4, (dd - rn.half) * 0.6))
-      const E1 = { x: R.x + rt.x * (rn.half + 3) - u.x * (k === 'in' ? back : -back), z: R.z + rt.z * (rn.half + 3) - u.z * (k === 'in' ? back : -back) }
-      const J = { x: Q.x + rt.x * rn.half * 0.75 + u.x * (k === 'in' ? 8 : -8), z: Q.z + rt.z * rn.half * 0.75 + u.z * (k === 'in' ? 8 : -8) }
+      const E1 = { x: Rx.x + rt.x * (rn.half + 3) - u.x * (k === 'in' ? back : -back), z: Rx.z + rt.z * (rn.half + 3) - u.z * (k === 'in' ? back : -back) }
+      // El tránsito corre a los autos 1,6 m a la derecha del eje de la rampa (mano única): los puntos van 1,6 m a la
+      // izquierda. La rampa arranca en el carril de la mano (no en el eje de la autopista: los autos se cruzaban al
+      // separador antes de salir) y pasa por el carril de afuera.
+      const laneHw = rn.kind === 'autopista' ? 0.9 + 0.8 + ((rn.half - 1.7) / 3) * 1.5 : 2.2 + 0.8 + ((rn.half - 3) / 2) * 0.5
+      const Q0 = { x: Q.x + rt.x * (laneHw - 1.6), z: Q.z + rt.z * (laneHw - 1.6) }
+      const J = { x: Q.x + rt.x * (rn.half - 3.6) + u.x * (k === 'in' ? 14 : -14), z: Q.z + rt.z * (rn.half - 3.6) + u.z * (k === 'in' ? 14 : -14) }
       const path = k === 'in' ? [E0, E1, F] : [F, E1, E0]
       for (let j = 0; j < path.length - 1; j++) {
         const A2 = path[j]
@@ -8210,7 +8249,7 @@ function fuelStation(rnd, p, L, id) {
         L.trees = L.trees.filter((t2) => t2.keep || segDist(t2.x, t2.z, [A2, B2]) > 4.5)
         L.lamps = L.lamps.filter((l2) => l2.bare || segDist(l2.x, l2.z, [A2, B2]) > 4.2)
         // Barandas de la autopista que corta la rampa
-        L.boxes = L.boxes.filter((b) => b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || segDist(b.x, b.z, [A2, B2]) > 3.4)
+        L.boxes = L.boxes.filter((b) => (b.grd ? segDist(b.x, b.z, [A2, B2]) > 4.5 : b.keep || !(b.h < 1.2 && b.h > 0.3 && Math.min(b.w, b.d) < 0.6) || segDist(b.x, b.z, [A2, B2]) > 3.4))
       }
       // Flecha en la rampa
       {
@@ -8218,7 +8257,7 @@ function fuelStation(rnd, p, L, id) {
         const ryA = Math.atan2(F.x - E1.x, F.z - E1.z)
         L.boxes.push({ x: M.x, y: top + 0.005, z: M.z, w: 0.3, d: 2.4, h: 0.012, ry: ryA, color: '#f2f2ee', keep: true })
       }
-      ends.push({ F, Q: { x: Q.x, y: qy, z: Q.z }, key: rn.key, k, via: k === 'in' ? [J, E1] : [E1, J], flow: u })
+      ends.push({ F, Q: { x: Q.x, y: qy, z: Q.z }, Q0: { ...Q0, y: qy }, key: rn.key, k, via: k === 'in' ? [J, E1] : [E1, J], flow: u })
       continue
     }
     const reach = Math.max(0, dd - (rn.half - 0.3))
@@ -8267,9 +8306,9 @@ function fuelStation(rnd, p, L, id) {
       A = { x: I.F.x - N.x * 6, z: I.F.z - N.z * 6 }
       Bq = { x: O.F.x - N.x * 6, z: O.F.z - N.z * 6 }
     }
-    L.roads.push({ key: g('in'), pts: [I.Q, ...(I.via || []).map((q) => ({ ...q, y: yy })), { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true, flow: I.flow })
+    L.roads.push({ key: g('in'), pts: [I.Q0 || I.Q, ...(I.via || []).map((q) => ({ ...q, y: yy })), { ...I.F, y: yy }], half: 3.5, hidden: true, a: g('nin'), b: g('fi'), oneway: 1, gas: true, flow: I.flow })
     L.roads.push({ key: g('pass'), pts: [{ ...I.F, y: yy }, { ...A, y: yy }, { ...Bq, y: yy }, { ...O.F, y: yy }], half: 3.5, hidden: true, a: g('fi'), b: g('fo'), oneway: 1, gas: true, gasPass: true })
-    L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, ...(O.via || []).map((q) => ({ ...q, y: yy })), O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true, flow: O.flow })
+    L.roads.push({ key: g('out'), pts: [{ ...O.F, y: yy }, ...(O.via || []).map((q) => ({ ...q, y: yy })), O.Q0 || O.Q], half: 3.5, hidden: true, a: g('fo'), b: g('nout'), oneway: 1, gas: true, flow: O.flow })
     ;(L.gasLinks ||= []).push({ at: [[I.Q, I.key, g('nin')], [O.Q, O.key, g('nout')]] })
   } else
     for (const E of ends) L.roads.push({ key: 'gas:' + id + ':' + E.k, pts: [E.Q, { ...E.F, y: y + 0.15 }], half: 3.5, hidden: true, a: 'gas:' + id + ':' + E.k + 'a', b: 'gas:' + id + ':' + E.k + 'b', gas: true })

@@ -267,7 +267,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     for (const x of R) if (x.ok && x.r.ring) ringNode.add(x.a), ringNode.add(x.b)
     // Cruces de autopista/autovía: sin semáforo ni espera (no hay luces ahí): se incorporan mirando adelante
     const hwyNode = new Set()
-    for (const x of R) if (x.ok && (x.r.kind === 'autopista' || x.r.kind === 'autovia')) hwyNode.add(x.a), hwyNode.add(x.b)
+    const isHwy = (x) => x.r.kind === 'autopista' || x.r.kind === 'autovia'
+    for (const x of R) if (x.ok && isHwy(x)) hwyNode.add(x.a), hwyNode.add(x.b)
     // Carga del anillo cerca de cada nodo (autos del anillo a < 30 m): con el anillo lleno nadie más se mete
     const ringLoad = {}
     for (const s of st) {
@@ -499,6 +500,18 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             }
             return true
           })
+          // Acceso a autopista (la autopista sigue derecho y llega una calle común): solo se dobla a la derecha, para
+          // salir y para entrar (antes cruzaban la mano de enfrente y el separador)
+          const nH = (at[node] || []).filter((i) => isHwy(R[i])).length
+          const accessOk = (i) => {
+            const nr = R[i]
+            if (nH !== 2 || nr.r.gas || x.r.gas || isHwy(nr) === isHwy(x) && isHwy(x)) return true
+            const hi = hd(x, node, false)
+            const ho = hd(nr, node, true)
+            return ho.x * -hi.z + ho.z * hi.x > 0.3 && !(isHwy(x) === false && isHwy(nr) === false && ho.x * hi.x + ho.z * hi.z > 0.5)
+          }
+          const opts1b = opts1.filter(accessOk)
+          if (opts1b.length) opts1.splice(0, opts1.length, ...opts1b)
           const opts2 = opts1.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
           const pool = opts2.length ? opts2 : opts1.length ? opts1 : opts
           const ni = pool.length ? pool[s.seed % pool.length] : s.ri
