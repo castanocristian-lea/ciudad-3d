@@ -2504,7 +2504,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))), null, true)
+  const up = assignTramLines(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(nameTrainStations27(nameStations(snapSignals(repairTramNet(tramThroughRings(railsToStreets(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(absorbOverlaps(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -2978,6 +2978,47 @@ export function joinAt(doc, p, q) {
 
 // Ordenar todo: cada punta suelta que quedó cerca de otra esquina o de una calle se engancha ahí;
 // esquinas casi encimadas se juntan; calles encimadas se funden
+// Cruces pegados (28/12, captura 07:54: puente que llega a 12 m de un cruce de avenida que tiene otro a 25 m): dos
+// esquinas de 3+ calles (contando puentes y vías) unidas por una cuadra más corta que (medio ancho mayor de cada
+// una, sumados) × 1,3 (máx 26 m) se funden en un solo cruce, en el punto medio. Solo a nivel, sin bordes de manzana,
+// anillos de rotonda, cocheras ni estaciones. Así queda un cruce grande con sus sendas y semáforos en vez de una
+// mancha de asfalto con dos esquinas encimadas. Idempotente.
+export function mergeJunctionClusters(doc) {
+  let next = doc
+  for (let pass = 0; pass < 200; pass++) {
+    const E = [...deriveEdges(next).values()]
+    const deg = {}
+    const hw = {}
+    for (const e of E) {
+      const h = e.hw || hwKind(next.streets?.[e.key]) || (next.road || 8) / 2
+      for (const k of [e.a, e.b]) {
+        deg[k] = (deg[k] || 0) + 1
+        hw[k] = Math.max(hw[k] || 0, h)
+      }
+    }
+    const blockNodes = new Set(Object.values(next.blocks || {}).flatMap((b) => b.n))
+    const ring = new Set(Object.values(next.roundabouts || {}).flatMap((r) => [...(r.ring || []), ...(r.through || [])]))
+    let best = null
+    for (const e of E) {
+      if (e.inBlock || e.station || e.hidden || e.bridge || next.curves?.[e.key]) continue
+      const A = next.nodes[e.a]
+      const Bn = next.nodes[e.b]
+      if (!A || !Bn || A.lv || Bn.lv || A.lot || Bn.lot || String(e.a).startsWith('dep') || String(e.b).startsWith('dep')) continue
+      if (deg[e.a] < 3 || deg[e.b] < 3 || blockNodes.has(e.a) || blockNodes.has(e.b) || ring.has(e.a) || ring.has(e.b)) continue
+      const d = Math.hypot(A.x - Bn.x, A.z - Bn.z)
+      if (d >= Math.min(26, (hw[e.a] + hw[e.b]) * 1.3)) continue
+      if (!best || d < best.d) best = { d, a: e.a, b: e.b }
+    }
+    if (!best) break
+    const A = next.nodes[best.a]
+    const Bn = next.nodes[best.b]
+    const mid = { ...Bn, x: (A.x + Bn.x) / 2, z: (A.z + Bn.z) / 2, y: ((A.y || 0) + (Bn.y || 0)) / 2 }
+    next = mergeNodes(next, best.a, best.b)
+    next = { ...next, nodes: { ...next.nodes, [best.b]: mid } }
+  }
+  return next
+}
+
 export function tidyNetwork(doc) {
   let next = doc
   let count = 0

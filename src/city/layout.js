@@ -888,7 +888,11 @@ export function buildLayout(doc) {
     }
     // En una junta cerrada no van sendas peatonales cruzando (la calle se está juntando con otra)
     // En el anillo de una rotonda no van sendas ni semáforos
-    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a) }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b) })
+    // Puente de autos (no vía ni peatonal): también cuenta en el cruce (senda en su boca si ahí está a nivel, semáforos)
+    const plen = pts.reduce((s0, P, i) => (i ? s0 + Math.hypot(P.x - pts[i - 1].x, P.z - pts[i - 1].z) : 0), 0)
+    if (e.bridge && !e.rail && e.kind !== 'peatonal' && !lvA && !lvB)
+      ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a), bridge: pts, len: plen }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b), bridge: [...pts].reverse(), len: plen })
+    if (!e.bridge && !lvA && !lvB) ends.push({ node: e.a, p: pts[0], q: pts[1], hw, merge: !!e.endA || roundNode.has(e.a), len: plen, path: pts }, { node: e.b, p: pts[pts.length - 1], q: pts[pts.length - 2], hw, merge: !!e.endB || roundNode.has(e.b), len: plen, path: [...pts].reverse() })
     if (!e.inBlock && !e.bridge) {
       const l0 = L.lamps.length
       // Avenidas, bulevares (no el empedrado), autopistas y autovías: columnas modernas con brazo y LED
@@ -3041,31 +3045,64 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
   const deg = {}
   for (const e of ends) deg[e.node] = (deg[e.node] || 0) + 1
   const usedLight = new Set()
-  for (const { node, p, q, hw, merge } of ends) {
+  for (const { node, p, q: q0, hw, merge, bridge, len, path: path0 } of ends) {
+    const path = bridge || path0
     const half = hw || half0
+    let q = q0
     const big = Math.max(half, nodeR[node] || half)
     // Esquina con semáforo puesto a mano (a < ancho del cruce + 16 m): senda siempre, de cualquier época
     const mine = userLights.filter((u) => Math.hypot(u.x - p.x, u.z - p.z) < big + 16)
     for (const u of mine) usedLight.add(u)
     const forced = mine.length > 0 && deg[node] >= 2
     if (!q || (deg[node] < 3 && !forced) || merge) continue
+    // Puente: rumbo de los primeros metros; senda solo si el tablero ahí sigue a nivel (si ya sube, solo semáforo)
+    let flatBridge = true
+    if (bridge) {
+      const bg = Math.max(half, nodeR[node] || half) + 2.6
+      let acc = 0
+      for (let i = 1; i < bridge.length; i++) {
+        const l0 = Math.hypot(bridge[i].x - bridge[i - 1].x, bridge[i].z - bridge[i - 1].z)
+        if (acc + l0 >= bg + 3) {
+          q = bridge[i]
+          const t = Math.max(0, Math.min(1, (bg + 3 - acc) / (l0 || 1)))
+          flatBridge = Math.abs((bridge[i - 1].y ?? 0) + ((bridge[i].y ?? 0) - (bridge[i - 1].y ?? 0)) * t - p.y) < 0.35
+          break
+        }
+        acc += l0
+      }
+    }
     let dx = q.x - p.x
     let dz = q.z - p.z
     const l = Math.hypot(dx, dz) || 1
-    if (l < (forced ? big + 7 : big * 2 + 8)) continue
+    // Largo real de la cuadra (antes la distancia al 2.º punto: en calles muestreadas por la pendiente no había sendas)
+    if ((len ?? l) < (forced ? big + 7 : big * 2 + 8)) continue
     dx /= l
     dz /= l
     const rx = dz
     const rz = -dx
     const ry = Math.atan2(dx, dz)
     const at = big + 2.6
-    const y = p.y + 0.05
+    // Altura de la calle donde va la senda (en esquinas con las puntas levantadas la calle está más alta que el nodo)
+    let y = p.y + 0.05
+    if (path) {
+      let acc = 0
+      for (let i = 1; i < path.length; i++) {
+        const l0 = Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z)
+        if (acc + l0 >= at) {
+          const t = Math.max(0, Math.min(1, (at - acc) / (l0 || 1)))
+          y = Math.max(p.y, (path[i - 1].y ?? 0) + ((path[i].y ?? 0) - (path[i - 1].y ?? 0)) * t) + 0.05
+          break
+        }
+        acc += l0
+      }
+    }
+    if (flatBridge)
     for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
       L.boxes.push({ x: p.x + dx * at + rx * o, y, z: p.z + dz * at + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
     }
-    pedSigns(L, p.x + dx * at, p.y, p.z + dz * at, dx, dz, half)
+    if (flatBridge) pedSigns(L, p.x + dx * at, p.y, p.z + dz * at, dx, dz, half)
     // Línea de frenado del lado que llega al cruce
-    L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
+    if (flatBridge) L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
     if (forced) (L.lightNodes ||= {})[node] = true
     if (deg[node] >= 4 && !forced) {
       ;(L.lightNodes ||= {})[node] = true
