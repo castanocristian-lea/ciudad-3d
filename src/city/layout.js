@@ -1372,6 +1372,7 @@ export function buildLayout(doc) {
   removeInsideBuildings(L)
   if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L, blockedAt)
   clearPolesFromRoads(L, doc)
+  piersOffRoads(L, doc.terrain)
   tramBedRuns(L)
   clearStationPlatforms(L, doc)
   looseSidewalks(L, doc)
@@ -1533,7 +1534,21 @@ export function buildLayout(doc) {
       // Calle a nivel que cruza por encima del hueco: esos puntos son losa (deck), sin faldón hasta el fondo; se
       // densifica a 2 m para que la losa empiece justo en el borde del hueco
       for (const r of grade) {
-        if (r.hidden || !r.pts.some((q, i) => i && cutAt((q.x + r.pts[i - 1].x) / 2, (q.z + r.pts[i - 1].z) / 2))) continue
+        if (r.hidden) continue
+        // ¿Toca el hueco en algún lado? (eje y bordes cada 4 m; antes solo el medio de cada tramo y las esquinas en
+        // inglete de dos avenidas sobre la trinchera quedaban con faldón hasta el fondo)
+        {
+          const h0 = (r.half || 4) + 0.5
+          const Q = densify(r.pts, 4)
+          let touch = false
+          for (let i = 0; i < Q.length - 1 && !touch; i++) {
+            const l = Math.hypot(Q[i + 1].x - Q[i].x, Q[i + 1].z - Q[i].z) || 1
+            const nx = -(Q[i + 1].z - Q[i].z) / l
+            const nz = (Q[i + 1].x - Q[i].x) / l
+            for (const q of [Q[i], Q[i + 1]]) if (cutAt(q.x, q.z) || cutAt(q.x + nx * h0, q.z + nz * h0) || cutAt(q.x - nx * h0, q.z - nz * h0)) touch = true
+          }
+          if (!touch) continue
+        }
         const P = densify(r.pts, 2)
         let any = false
         const hh = (r.half || 4) + 0.5
@@ -1585,7 +1600,7 @@ export function buildLayout(doc) {
         }
         const inRoad = makeInRoad(L)
         const inSurf = (x, z, y) =>
-          inRoad(x, z, y, null, 0) ||
+          inRoad(x, z, y, null, 0, true) ||
           (L.discs || []).some((dc) => Math.abs(dc.y - y) < 3 && Math.hypot(x - dc.x, z - dc.z) < dc.r) ||
           (L.joinPolys || []).some((jp) => Math.abs(jp.y - y) < 3 && inPoly(jp.pts, x, z))
         // Borde A→B con normal hacia afuera o: baranda en los tramitos que dan al hueco
@@ -1906,6 +1921,47 @@ const BRIDGE = {
   medieval: { rise: (T) => Math.min(9, Math.max(3, T * 0.09)), pier: 14, pierW: 4, color: '#7d7568', rail: '#857d70' },
 }
 
+// Pilares de puente que caen sobre la calzada de otra calle (28/12, captura 22:54: columnas en la autopista): se
+// corren a lo largo del puente (±1…14 m) hasta que su huella quede libre; si no hay lugar, se sacan (el tramo es
+// un poco más largo). Corre al final, con todas las calles ya puestas.
+function piersOffRoads(L, terrain) {
+  const piers = L.boxes.filter((b) => b.pier)
+  if (!piers.length) return
+  const inRoad = makeInRoad(L)
+  const hits = (b, x, z) => {
+    const c = Math.cos(b.ry || 0)
+    const s = Math.sin(b.ry || 0)
+    for (const [u, v] of [[0, 0], [0.5, 0.5], [0.5, -0.5], [-0.5, 0.5], [-0.5, -0.5]]) {
+      const lx = u * (b.w + 1.2)
+      const lz = v * (b.d + 1.2)
+      const px = x + lx * c + lz * s
+      const pz = z - lx * s + lz * c
+      const g = Math.max(0, heightAt(terrain, px, pz))
+      if (inRoad(px, pz, g, null, 0.3)) return true
+    }
+    return false
+  }
+  const drop = new Set()
+  for (const b of piers) {
+    if (!hits(b, b.x, b.z)) continue
+    const tx = Math.sin(b.ry || 0)
+    const tz = Math.cos(b.ry || 0)
+    let ok = false
+    for (let k = 1; k <= 14 && !ok; k++)
+      for (const sg of [1, -1]) {
+        const x = b.x + tx * k * sg
+        const z = b.z + tz * k * sg
+        if (hits(b, x, z)) continue
+        b.x = x
+        b.z = z
+        ok = true
+        break
+      }
+    if (!ok) drop.add(b)
+  }
+  if (drop.size) L.boxes = L.boxes.filter((b) => !drop.has(b))
+}
+
 function bridgeProfile(pts, L, half, style, riseK = 1) {
   const S = BRIDGE[style] || BRIDGE.arco
   const p = densify(pts, 3)
@@ -1932,7 +1988,7 @@ function bridgeProfile(pts, L, half, style, riseK = 1) {
     for (let d = S.pier * 0.7; d < total - 8; d += S.pier) {
       const q = at(d)
       const w = style === 'piedra' || style === 'medieval' ? half * 2 + 1.5 : S.pierW
-      L.boxes.push({ x: q.x, y: -14, z: q.z, w, d: S.pierW, h: q.y - 1.2 + 14, ry: q.ry, color: S.color })
+      L.boxes.push({ x: q.x, y: -14, z: q.z, w, d: S.pierW, h: q.y - 1.2 + 14, ry: q.ry, color: S.color, pier: true })
     }
   }
   if (style === 'plano') {
@@ -2302,7 +2358,8 @@ function makeInRoad(L) {
         }
     }
   })
-  return (x, z, y, skip, pad = 0.3) => {
+  // flat: la calle termina recta en sus puntas (sin la media luna de la distancia al segmento)
+  return (x, z, y, skip, pad = 0.3, flat = false) => {
     for (const [ri, i] of G.get(Math.floor(x / C) + ',' + Math.floor(z / C)) || []) {
       const r = L.roads[ri]
       if (r.key === skip || (r.rail && !r.lane)) continue
@@ -2310,7 +2367,9 @@ function makeInRoad(L) {
       const b = r.pts[i + 1]
       const dx = b.x - a.x
       const dz = b.z - a.z
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)))
+      const t0 = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)
+      if (flat && (t0 < -0.001 || t0 > 1.001)) continue
+      const t = Math.max(0, Math.min(1, t0))
       const ry = (a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * t
       if (y != null && Math.abs(ry - y) > 3) continue
       if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < (r.half || 4) + pad) return r.key
