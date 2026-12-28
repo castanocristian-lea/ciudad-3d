@@ -771,6 +771,73 @@ function orientRing(out, r, V) {
   return { ...out, streets }
 }
 
+// Anillos con la lista de esquinas vieja (28/12, captura 23:16 "los autos retoman para atrás en vez de agarrar la
+// rotonda"): otros arreglos fundían esquinas del anillo y r.ring quedaba con ids que ya no estaban en el círculo →
+// orientRing no tocaba esos tramos y en una esquina los dos tramos del anillo ENTRABAN (nadie podía seguir). Se arma el
+// anillo de nuevo siguiendo los tramos reales (hw + oneway, sin tipo ni vía, puntas a 0,6–1,4 R del centro) y si es un
+// ciclo se orienta entero. Corre en upgradeDoc y al trazar.
+export function fixRingCycles(doc) {
+  let out = doc
+  for (const [rid, r] of Object.entries(doc.roundabouts || {})) {
+    const V = ROUNDABOUT[r?.variant]
+    if (!V || V.rail || !V.hw || !(r.R > 0)) continue
+    const near = (n) => {
+      const P = out.nodes[n]
+      if (!P) return false
+      const dd = Math.hypot(P.x - r.x, P.z - r.z)
+      return dd > r.R * 0.6 && dd < r.R * 1.4
+    }
+    const adj = {}
+    for (const [k, st] of Object.entries(out.streets)) {
+      if (!st.hw || !st.oneway || st.kind || st.rail || st.bridge || !near(st.a) || !near(st.b)) continue
+      ;(adj[st.a] ||= []).push([st.b, k])
+      ;(adj[st.b] ||= []).push([st.a, k])
+    }
+    const start = (r.ring || []).find((n) => adj[n]?.length === 2) || Object.keys(adj).find((n) => adj[n].length === 2)
+    if (!start) continue
+    const cyc = [start]
+    let prev = null
+    let cur = start
+    let ok = false
+    for (let i = 0; i < 64; i++) {
+      const nx = (adj[cur] || []).find(([o]) => o !== prev)
+      if (!nx || (adj[cur] || []).length !== 2) break
+      if (nx[0] === start) {
+        ok = true
+        break
+      }
+      prev = cur
+      cur = nx[0]
+      cyc.push(cur)
+    }
+    if (!ok || cyc.length < 3) continue
+    const same = cyc.length === (r.ring || []).length && cyc.every((n) => r.ring.includes(n))
+    // Sentido: contrarreloj visto de arriba, igual que orientRing, pero por el orden del ciclo (no por ángulo de a pares)
+    let area = 0
+    for (let i = 0; i < cyc.length; i++) {
+      const A = out.nodes[cyc[i]]
+      const B = out.nodes[cyc[(i + 1) % cyc.length]]
+      area += (A.x - r.x) * (B.z - r.z) - (B.x - r.x) * (A.z - r.z)
+    }
+    const order = area > 0 ? cyc : [...cyc].reverse()
+    const streets = { ...out.streets }
+    let changed = !same
+    for (let i = 0; i < order.length; i++) {
+      const a = order[i]
+      const b = order[(i + 1) % order.length]
+      const k = edgeKey(a, b)
+      if (!streets[k]) continue
+      const ow = k.split('|')[0] === a ? 1 : -1
+      if (streets[k].oneway !== ow) {
+        streets[k] = { ...streets[k], oneway: ow }
+        changed = true
+      }
+    }
+    if (changed) out = { ...out, streets, roundabouts: { ...out.roundabouts, [rid]: { ...r, ring: order } } }
+  }
+  return out
+}
+
 // Calles y avenidas que terminan cerca de una rotonda de autos (punta suelta a ≤ R + ancho + 15 m del centro,
 // apuntando hacia ella) se enganchan solas al anillo: al nodo del anillo de ese lado si está cerca, o a uno nuevo
 // que parte el tramo curvo justo ahí. Corre en upgradeDoc y después de trazar cada calle.
@@ -2253,7 +2320,7 @@ export function joinLowTracks(doc) {
       const s0 = Math.sign(lvOf(e0))
       for (const dn of [e0.a, e0.b]) {
         const P = N[dn]
-        if (deg[dn] !== 1 || !P || P.lv) continue
+        if (deg[dn] !== 1 || !P || (P.lv && Math.sign(P.lv) !== s0)) continue
         let best = null
         for (const e of low) {
           if (e === e0 || e.a === dn || e.b === dn || Math.sign(lvOf(e)) !== s0) continue
@@ -2344,9 +2411,132 @@ export function joinLowTracks(doc) {
       }
       if (did) break
     }
+    if (!did) {
+      const X = lowCrossing(out, low, lvOf)
+      if (X) {
+        out = X
+        did = true
+      }
+    }
     if (!did) break
   }
   return out
+}
+
+// Dos bajo nivel (o dos elevadas) del mismo signo y tipo que se cruzan en X sin esquina (28/12, captura 23:18) →
+// se parten los dos en el cruce y queda una esquina J con ese nivel (empalmes; muros de corrido).
+function lowCrossing(out, low, lvOf) {
+  const N = out.nodes
+  const seg = low.map((e) => ({ e, pts: sampleEdge(out, e.a, e.b) }))
+  for (let i = 0; i < seg.length; i++) {
+    for (let j = i + 1; j < seg.length; j++) {
+      const a = seg[i]
+      const b = seg[j]
+      const e1 = a.e
+      const e2 = b.e
+      if ([e1.a, e1.b].some((n) => n === e2.a || n === e2.b)) continue
+      if (Math.sign(lvOf(e1)) !== Math.sign(lvOf(e2)) || !!e1.rail !== !!e2.rail || (e1.rail && e1.rail !== e2.rail)) continue
+      for (let p = 1; p < a.pts.length; p++) {
+        for (let q = 1; q < b.pts.length; q++) {
+          const P0 = a.pts[p - 1]
+          const P1 = a.pts[p]
+          const Q0 = b.pts[q - 1]
+          const Q1 = b.pts[q]
+          const rx = P1.x - P0.x
+          const rz = P1.z - P0.z
+          const sx = Q1.x - Q0.x
+          const sz = Q1.z - Q0.z
+          const den = rx * sz - rz * sx
+          if (Math.abs(den) < 1e-6) continue
+          const u = ((Q0.x - P0.x) * sz - (Q0.z - P0.z) * sx) / den
+          const v = ((Q0.x - P0.x) * rz - (Q0.z - P0.z) * rx) / den
+          if (u < 0 || u > 1 || v < 0 || v > 1) continue
+          const t1 = (p - 1 + u) / (a.pts.length - 1)
+          const t2 = (q - 1 + v) / (b.pts.length - 1)
+          // Cerca de las puntas lo resuelve la otra regla (punta sobre el otro)
+          const L1 = edgeLen(a.pts)
+          const L2 = edgeLen(b.pts)
+          if (t1 * L1 < 6 || (1 - t1) * L1 < 6 || t2 * L2 < 6 || (1 - t2) * L2 < 6) continue
+          const lv = lvOf(e1)
+          let next = splitEdgeAtT(out, e1, t1)
+          const J1 = next.J
+          next = splitEdgeAtT(next.doc, e2, t2)
+          const J2 = next.J
+          let d2 = next.doc
+          d2 = { ...d2, nodes: { ...d2.nodes, [J1]: { ...d2.nodes[J1], lv } } }
+          d2 = mergeNodes(d2, J2, J1)
+          const streets = { ...d2.streets }
+          for (const [k, st] of Object.entries(streets)) {
+            if (!k.split('|').includes(J1) || !st.lv) continue
+            const ns = { ...st }
+            delete ns.lv
+            streets[k] = ns
+          }
+          return { ...d2, streets }
+        }
+      }
+    }
+  }
+  return null
+}
+
+function edgeLen(pts) {
+  let l = 0
+  for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+  return l
+}
+
+// Parte la cuadra e en t (0…1; curva con de Casteljau; lanes/pave/streetNames/lines) → { doc, J }
+function splitEdgeAtT(out, e, t) {
+  const N = out.nodes
+  const A = N[e.a]
+  const B = N[e.b]
+  const C = out.curves?.[e.key]
+  const old = out.streets[e.key]
+  const next = { ...out, nodes: { ...out.nodes }, streets: { ...out.streets }, curves: { ...(out.curves || {}) }, lanes: { ...(out.lanes || {}) }, pave: { ...(out.pave || {}) }, streetNames: { ...(out.streetNames || {}) } }
+  const J = `n${next.nextId}`
+  next.nextId = next.nextId + 1
+  const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k })
+  let M
+  let c1 = null
+  let c2 = null
+  if (C) {
+    c1 = lerp(A, C, t)
+    c2 = lerp(C, B, t)
+    M = lerp(c1, c2, t)
+  } else M = lerp(A, B, t)
+  next.nodes[J] = { x: M.x, y: (A.y ?? 0) + ((B.y ?? 0) - (A.y ?? 0)) * t, z: M.z }
+  delete next.streets[e.key]
+  delete next.curves[e.key]
+  const keys = []
+  for (const [p0, p1, cc] of [
+    [e.a, J, c1],
+    [J, e.b, c2],
+  ]) {
+    const k2 = edgeKey(p0, p1)
+    keys.push(k2)
+    const [x1, x2] = k2.split('|')
+    next.streets[k2] = { ...old, a: x1, b: x2 }
+    if (cc) next.curves[k2] = cc
+    for (const m of ['lanes', 'pave', 'streetNames']) if (out[m]?.[e.key]) next[m][k2] = out[m][e.key]
+  }
+  for (const m of ['lanes', 'pave', 'streetNames']) delete next[m][e.key]
+  if (out.lines) {
+    const lines = {}
+    for (const [lid, l] of Object.entries(out.lines)) {
+      const i = (l.keys || []).indexOf(e.key)
+      if (i < 0) {
+        lines[lid] = l
+        continue
+      }
+      const prev = l.keys[i - 1]
+      const nxt = l.keys[i + 1]
+      const fwd = prev ? prev.split('|').includes(e.a) : nxt ? nxt.split('|').includes(e.b) : true
+      lines[lid] = { ...l, keys: [...l.keys.slice(0, i), ...(fwd ? keys : [keys[1], keys[0]]), ...l.keys.slice(i + 1)] }
+    }
+    next.lines = lines
+  }
+  return { doc: next, J }
 }
 
 export function passUnderCrossings(doc) {
@@ -3486,7 +3676,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
