@@ -3270,15 +3270,24 @@ function makeDensity(L) {
 function unhideSigns(L) {
   const G = 16
   const grid = new Map()
-  L.boxes.forEach((b) => {
+  // Solo las celdas con carteles: se recorren las cajas una vez y se guardan las que caen cerca de alguno
+  const want = new Set()
+  for (const sg of L.signs) {
+    if (sg.euro || !sg.w || !sg.h || sg.text == null) continue
+    const r = sg.w / 2 + 2
+    for (let i = Math.floor((sg.x - r) / G); i <= Math.floor((sg.x + r) / G); i++) for (let j = Math.floor((sg.z - r) / G); j <= Math.floor((sg.z + r) / G); j++) want.add(i * 100003 + j)
+  }
+  if (!want.size) return
+  for (const b of L.boxes) {
     const r = Math.max(b.w, b.d) / 2
     for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++)
       for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
-        const k = i + ',' + j
+        const k = i * 100003 + j
+        if (!want.has(k)) continue
         if (!grid.has(k)) grid.set(k, [])
         grid.get(k).push(b)
       }
-  })
+  }
   for (const sg of L.signs) {
     if (sg.euro || !sg.w || !sg.h || sg.text == null) continue
     const nx = Math.sin(sg.ry || 0)
@@ -3293,7 +3302,7 @@ function unhideSigns(L) {
     const r = hw + 2
     for (let i = Math.floor((sg.x - r) / G); i <= Math.floor((sg.x + r) / G); i++)
       for (let j = Math.floor((sg.z - r) / G); j <= Math.floor((sg.z + r) / G); j++)
-        for (const b of grid.get(i + ',' + j) || []) {
+        for (const b of grid.get(i * 100003 + j) || []) {
           if (seen.has(b)) continue
           seen.add(b)
           if (b.y > y1 || b.y + b.h < y0 || (b.w < 0.2 && b.d < 0.2)) continue
@@ -3336,10 +3345,19 @@ function findRailCrossings(L, doc) {
     for (let i = 1; i < t.pts.length; i++) out.push([t.pts[i - 1], t.pts[i]])
     return out
   }
-  const trains = L.trainNet.tracks.map((t) => ({ t, s: segs(t) }))
+  const box = (pts) => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
+    for (const p of pts) (x0 = Math.min(x0, p.x)), (z0 = Math.min(z0, p.z)), (x1 = Math.max(x1, p.x)), (z1 = Math.max(z1, p.z))
+    return [x0, z0, x1, z1]
+  }
+  const hit = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+  const trains = L.trainNet.tracks.map((t) => ({ t, s: segs(t), bb: box(t.pts) }))
   for (const tt of L.tramNet.tracks) {
+    const tb = box(tt.pts)
+    const near = trains.filter((r) => hit(tb, r.bb))
+    if (!near.length) continue
     for (const [A, B] of segs(tt)) {
-      for (const { t: rt, s: rs } of trains) {
+      for (const { t: rt, s: rs } of near) {
         for (const [C, D] of rs) {
           const r1x = B.x - A.x
           const r1z = B.z - A.z
