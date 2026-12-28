@@ -9868,15 +9868,36 @@ const SHOPS = {
     const main = F.box(0.06, 0.94, 0.06, 0.6)
     L.shops.push({ ...main, h: 11, color: '#e4e0d8' })
     L.boxes.push({ ...main, y: main.y + 11, w: main.w * 1.01, d: main.d * 1.01, h: 1.4, color: pick(rnd, SIGN_COLORS) })
-    L.boxes.push({ ...F.box(0.06, 0.94, 0.66, 0.95), h: 0.06, color: '#4a4d52' })
-    const n = Math.floor((F.lenU * 0.88) / 3)
+    // Playa de verdad (28/12, como la del súper): asfalto oscuro, cocheras de 2,6 m pintadas, autos reales (L.cars, se
+    // manejan), entrada y salida cruzando la vereda hasta el cordón, cartel P y L.driveAreas (se entra manejando)
+    const lot = F.box(0.06, 0.94, 0.66, 0.95)
+    L.boxes.push({ ...lot, y: F.y - 0.1, h: 0.18, color: '#26272a' })
+    const n = Math.max(1, Math.floor((F.lenU * 0.88) / 2.6))
+    const rowD = Math.min(4.8, F.lenV * 0.12)
     for (const v of [0.72, 0.89]) {
-      for (let k = 0; k < n; k++) {
-        if (rnd() > 0.65) continue
-        const p = F.P(0.06 + ((k + 0.5) / n) * 0.88, v)
-        L.boxes.push({ x: p.x, y: F.y + 0.06, z: p.z, w: 1.9, d: 4.3, h: 1.4, ry: main.ry, color: pick(rnd, CAR_COLORS) })
+      for (let k = 0; k <= n; k++) {
+        const q = F.P(0.06 + (k / n) * 0.88, v)
+        L.boxes.push({ ...q, y: F.y + 0.08, w: 0.1, d: rowD, h: 0.01, ry: main.ry, color: '#ffffff' })
+        if (k === n || rnd() > 0.62) continue
+        const c = F.P(0.06 + ((k + 0.5) / n) * 0.88, v)
+        const kk = rnd()
+        L.cars.push({ ...c, y: F.y + 0.2, ry: main.ry + (rnd() < 0.5 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: kk < 0.45 ? 'sedan' : kk < 0.75 ? 'hatch' : 'suv', parked: true, lotCar: true })
       }
     }
+    for (const [u, txt] of [[0.22, 'ENTRADA'], [0.78, 'SALIDA']]) {
+      const A = F.P(u, 0.95)
+      const B2 = F.P(u, 1)
+      const l = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
+      const ux = (B2.x - A.x) / l
+      const uz = (B2.z - A.z) / l
+      const rn = roadNear(L, A.x, A.z, true, 30)
+      const dep = rn ? Math.max(0.5, Math.min(12, rn.dist - rn.half + 0.3)) : l
+      L.boxes.push({ x: A.x + (ux * dep) / 2, z: A.z + (uz * dep) / 2, y: F.y - 0.1, w: 5, d: dep, h: 0.27, ry: main.ry, color: '#26272a' })
+      L.signs.push({ x: A.x + ux * 0.6 + Math.cos(main.ry) * 3.2, z: A.z + uz * 0.6 - Math.sin(main.ry) * 3.2, y: F.y + 2.2, ry: Math.atan2(ux, uz), w: 1.3, h: 0.45, text: txt, bg: '#1e4f9a', fg: '#ffffff' })
+    }
+    { const q = F.P(0.08, 0.95); const q2 = F.P(0.08, 1); L.signs.push({ ...q, y: F.y + 3, ry: Math.atan2(q2.x - q.x, q2.z - q.z), w: 0.9, h: 0.9, text: 'P', bg: '#1e4f9a', fg: '#ffffff' }) }
+    for (const u of [0.3, 0.7]) L.lamps.push({ ...F.P(u, 0.805), y: F.y, modern: true, ry: main.ry })
+    ;(L.driveAreas ||= []).push({ x: lot.x, z: lot.z, ry: lot.ry, w: lot.w, d: lot.d + 5, y: F.y + 0.08 })
   },
   mercado(rnd, F, L) {
     const nu = lots(F.lenU, 6, 12)
