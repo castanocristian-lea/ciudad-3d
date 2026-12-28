@@ -66,6 +66,42 @@ const upMat = new THREE.MeshBasicMaterial({ map: upTex, transparent: true, depth
 const upGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0)
 const upFixMat = new THREE.MeshBasicMaterial({ color: '#fff1c8', toneMapped: false })
 const upFixGeo = new THREE.BoxGeometry(0.22, 0.08, 0.3)
+// Pozo de luz de cada farol sobre el piso (de noche): disco aditivo con degradé, cálido en faroles clásicos,
+// más blanco en columnas modernas (corrido hacia la calle, debajo del brazo)
+const lampPoolTex = (() => {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const g = c.getContext('2d')
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+  gr.addColorStop(0, 'rgba(255,255,255,1)')
+  gr.addColorStop(0.35, 'rgba(255,255,255,0.55)')
+  gr.addColorStop(0.7, 'rgba(255,255,255,0.15)')
+  gr.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = gr
+  g.fillRect(0, 0, 128, 128)
+  return new THREE.CanvasTexture(c)
+})()
+const poolGeoUp = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+const mkPool = (color) => new THREE.MeshBasicMaterial({ map: lampPoolTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 })
+const warmPool = mkPool('#ffcb8f')
+const coolPool = mkPool('#e8eeff')
+const warmPoolMap = (l) => ({ x: l.x, y: l.y + 0.04, z: l.z, sx: 13, sy: 0.01, sz: 13 })
+const coolPoolMap = (l) => ({ x: l.x + Math.sin(l.ry || 0) * 2.3, y: l.y + 0.04, z: l.z + Math.cos(l.ry || 0) * 2.3, sx: 22, sy: 0.01, sz: 22 })
+function LampPools({ warm, cool }) {
+  useFrame(() => {
+    const n = cityUniforms.uNight.value
+    warmPool.opacity = n * 0.3
+    coolPool.opacity = n * 0.24
+    warmPool.visible = coolPool.visible = n > 0.02
+  })
+  return (
+    <>
+      <Chunked items={warm} geometry={poolGeoUp} material={warmPool} map={warmPoolMap} castShadow={false} detail={900} />
+      <Chunked items={cool} geometry={poolGeoUp} material={coolPool} map={coolPoolMap} castShadow={false} detail={900} />
+    </>
+  )
+}
+
 function Uplights({ items }) {
   const planes = useRef()
   const fixes = useRef()
@@ -1185,6 +1221,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
   const heads = useMemo(() => layout.lamps.filter((l) => !l.modern && !l.led), [layout.lamps])
   const modern = useMemo(() => layout.lamps.filter((l) => l.modern), [layout.lamps])
   const leds = useMemo(() => layout.lamps.filter((l) => l.modern || l.led), [layout.lamps])
+  const warmPools = useMemo(() => layout.lamps.filter((l) => !l.bare && !l.modern), [layout.lamps])
   const discsPlain = useMemo(() => layout.discs.filter((d) => !d.pave), [layout.discs])
   const discsPaved = useMemo(() => layout.discs.filter((d) => d.pave), [layout.discs])
   return (
@@ -1213,6 +1250,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
+      <LampPools warm={warmPools} cool={modern} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />
       <Instanced items={layout.paved} geometry={geometries.box} material={materials.cobble} map={boxMap} castShadow={false} />
       <Chunked items={layout.dashes} geometry={geometries.box} material={materials.dash} map={dashMap} castShadow={false} detail={1e9} />
