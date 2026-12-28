@@ -1544,6 +1544,7 @@ export function buildLayout(doc) {
     }
     L.lamps = L.lamps.filter((l) => l.bare || l.plaza || !under(l.x, l.z, l.y))
   }
+  unhideSigns(L)
   L.trainNet = buildTrainNet(L)
   L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
@@ -3221,6 +3222,70 @@ function makeDensity(L) {
 // Cruces a nivel tranvía × tren (28/12): punto de cruce de los ejes (misma altura ± 3 m), y en cada acceso una
 // señal: tranvía a 14 m antes (a la derecha, poste con 2 luces + cartel amarillo "TREN"), tren a 45 m (mástil con
 // 2 luces + cartel de cruz). Las luces las prende railXing.XingSignals según quién ocupa el cruce.
+// Carteles tapados (28/12, captura 08:03: nombre del aeropuerto detrás de los parteluces y la viga): si una caja
+// asoma delante de la cara de un cartel (en su ancho y su alto) a menos de 2 m, el cartel se adelanta hasta quedar
+// 4 cm por delante de lo más saliente. Señales de tránsito (euro) y carteles de calle no se tocan.
+function unhideSigns(L) {
+  const G = 16
+  const grid = new Map()
+  L.boxes.forEach((b) => {
+    const r = Math.max(b.w, b.d) / 2
+    for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++)
+      for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
+        const k = i + ',' + j
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(b)
+      }
+  })
+  for (const sg of L.signs) {
+    if (sg.euro || !sg.w || !sg.h || sg.text == null) continue
+    const nx = Math.sin(sg.ry || 0)
+    const nz = Math.cos(sg.ry || 0)
+    const tx = nz
+    const tz = -nx
+    const hw = sg.w / 2 - 0.05
+    const y0 = sg.y - sg.h / 2 + 0.05
+    const y1 = sg.y + sg.h / 2 - 0.05
+    let push = 0
+    const seen = new Set()
+    const r = hw + 2
+    for (let i = Math.floor((sg.x - r) / G); i <= Math.floor((sg.x + r) / G); i++)
+      for (let j = Math.floor((sg.z - r) / G); j <= Math.floor((sg.z + r) / G); j++)
+        for (const b of grid.get(i + ',' + j) || []) {
+          if (seen.has(b)) continue
+          seen.add(b)
+          if (b.y > y1 || b.y + b.h < y0 || (b.w < 0.2 && b.d < 0.2)) continue
+          // Esquinas de la caja en el marco del cartel (u = adelante, t = a lo ancho)
+          const bx = Math.sin(b.ry || 0)
+          const bz = Math.cos(b.ry || 0)
+          let uMin = Infinity
+          let uMax = -Infinity
+          let tMin = Infinity
+          let tMax = -Infinity
+          for (const [a, c] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            const px = b.x + bz * (a * b.w) / 2 + bx * (c * b.d) / 2 - sg.x
+            const pz = b.z - bx * (a * b.w) / 2 + bz * (c * b.d) / 2 - sg.z
+            const u = px * nx + pz * nz
+            const t = px * tx + pz * tz
+            uMin = Math.min(uMin, u)
+            uMax = Math.max(uMax, u)
+            tMin = Math.min(tMin, t)
+            tMax = Math.max(tMax, t)
+          }
+          if (tMax < -hw || tMin > hw) continue
+          // Que tape de verdad: ≥ 25 % del alto y ≥ 20 % del ancho (un toldo que roza el borde no cuenta)
+          if (Math.min(y1, b.y + b.h) - Math.max(y0, b.y) < (y1 - y0) * 0.25) continue
+          if (Math.min(hw, tMax) - Math.max(-hw, tMin) < hw * 0.4 && b.w > 0.6 && b.d > 0.6) continue
+          // Asoma delante (y no es algo que ya está todo delante, lejos: un auto, otro edificio)
+          if (uMax > -0.01 && uMax < 2 && uMin < uMax - 0.01 && uMin < 0.6) push = Math.max(push, uMax + 0.04)
+        }
+    if (push > 0) {
+      sg.x += nx * push
+      sg.z += nz * push
+    }
+  }
+}
+
 function findRailCrossings(L, doc) {
   const list = []
   const signals = []
@@ -9570,7 +9635,9 @@ function airport(rnd, p, L, id) {
   for (let k = 0; k < 8; k++) B(-tw / 2 + (tw * (k + 0.5)) / 8, termZ, tw / 8 - 0.6, td + 7, th + 0.9, 0.6 + (k % 2) * 1.2, '#eef1f3')
   B(0, termZ + td / 2 + 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
   B(0, termZ - td / 2 - 0.2, tw - 6, 0.25, 1, th - 3, '#7fa6bd')
-  L.signs.push({ ...P(0, termZ + td / 2 + 0.5), y: y + th - 3, ry: p.ry, w: Math.min(tw * 0.45, 70), h: big ? 5 : 3, text: (p.name || (big ? 'AEROPUERTO INTERNACIONAL' : 'AEROPUERTO')).toUpperCase(), bg: '#12284c', fg: '#ffffff' })
+  // Nombre arriba del borde del techo (que vuela 3,5 m delante de la fachada), con dos patas
+  for (const sx of [-1, 1]) B(sx * Math.min(tw * 0.45, 70) * 0.35, termZ + td / 2 + 3.4, 0.3, 0.3, th + 0.9, (big ? 5 : 3) * 0.5 + 0.3, '#3d4650')
+  L.signs.push({ ...P(0, termZ + td / 2 + 3.62), y: y + th + 1.1 + (big ? 2.5 : 1.5), ry: p.ry, w: Math.min(tw * 0.45, 70), h: big ? 5 : 3, text: (p.name || (big ? 'AEROPUERTO INTERNACIONAL' : 'AEROPUERTO')).toUpperCase(), bg: '#12284c', fg: '#ffffff' })
   // Entradas a todo lo largo del frente: fachada vidriada con parteluces, vestíbulos de vidrio salientes con marco
   // del color del sector y cartel grande (A1, A2… B1…; sectores de hasta 5 puertas) y una columna alta con la letra
   // al principio de cada sector. El cartel del nombre queda en el medio sin puerta.
