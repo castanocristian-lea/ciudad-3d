@@ -3472,11 +3472,31 @@ function addTramJunctions(L) {
       for (const I of list) for (const sd of [-1, 1]) bufferStop(L, { x: I.P.x - I.u.x * 0.4 - I.u.z * I.o * sd, y: I.P.y, z: I.P.z - I.u.z * 0.4 + I.u.x * I.o * sd }, I.u, 'tranvia')
       continue
     }
+    // Radio de giro posible de I a J (28/12, captura 23:21: en una esquina con muchas vías salían curvas con rulos):
+    // la curva tiene que doblar con el cruce de las dos rectas ADELANTE de las dos puntas y con radio ≥ 9 m. Si una vía
+    // no tiene ninguna así, se queda con la de radio mayor (que no quede sin salida).
+    const radius = (I, J) => {
+      const v = { x: -J.u.x, z: -J.u.z }
+      const dot = I.u.x * v.x + I.u.z * v.z
+      if (dot < -0.55) return -1
+      const cr = I.u.x * v.z - I.u.z * v.x
+      if (Math.abs(cr) < 0.08) return dot > 0 ? 999 : -1
+      const wx = J.P.x - I.P.x
+      const wz = J.P.z - I.P.z
+      const sP = (wx * v.z - wz * v.x) / cr
+      const tP = (wx * I.u.z - wz * I.u.x) / cr
+      if (sP < -1 || tP < -1) return 0
+      const th = Math.acos(Math.max(-1, Math.min(1, dot)))
+      return Math.max(0, Math.min(sP, tP)) / Math.tan(th / 2)
+    }
+    const bestR = new Map(list.map((I) => [I, Math.max(...list.filter((J) => J !== I && J.ti !== I.ti).map((J) => radius(I, J)))]))
     for (const I of list)
       for (const J of list) {
         if (I === J || I.ti === J.ti) continue
         const v = { x: -J.u.x, z: -J.u.z }
         if (I.u.x * v.x + I.u.z * v.z < -0.55) continue // casi media vuelta: no
+        const rIJ = radius(I, J)
+        if (rIJ < 9 && rIJ < bestR.get(I)) continue
         // Carril de la derecha según hacia dónde se va
         const S = { x: I.P.x - I.u.z * I.o, y: I.P.y, z: I.P.z + I.u.x * I.o }
         const E = { x: J.P.x - v.z * J.o, y: J.P.y, z: J.P.z + v.x * J.o }
