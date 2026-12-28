@@ -704,8 +704,23 @@ export function buildLayout(doc) {
           L.boxes.push({ x, y: y - 0.45, z, w: 2 * hw, d: l + 0.08, h: 0.58, ry, color: '#c9c3b8', keep: true })
           for (const sd of [-1, 1]) L.boxes.push({ x: x + Math.cos(ry) * hw * sd, y: y - 0.3, z: z - Math.sin(ry) * hw * sd, w: 0.25, d: l + 0.08, h: 0.6, ry, color: '#9a958c', keep: true })
         }
-        // Semáforo peatonal / señal no: alcanza con la cebra; los autos frenan como en cualquier senda
         ;(L.zebras ||= []).push(...groundPed.hits.map((h, i) => (h ? D[i] : null)).filter(Boolean))
+        // Cartel de paso de peatones a cada lado de cada calle que cruza (como en las sendas de las esquinas)
+        const done = new Set()
+        groundPed.hits.forEach((h) => {
+          if (!h || done.has(h)) return
+          done.add(h)
+          const run = D.filter((q, i) => groundPed.hits[i] === h)
+          const cx = run.reduce((t, q) => t + q.x, 0) / run.length
+          const cz = run.reduce((t, q) => t + q.z, 0) / run.length
+          const ex = h.bx - h.ax
+          const ez = h.bz - h.az
+          const l = Math.hypot(ex, ez) || 1
+          const t = ((cx - h.ax) * ex + (cz - h.az) * ez) / (l * l)
+          const px = h.ax + ex * t
+          const pz = h.az + ez * t
+          pedSigns(L, px, run[0].y, pz, ex / l, ez / l, h.w)
+        })
       } else
       // Puente de tren: sin lomo (rampa pareja; un tren no sube una joroba medieval del 17 %)
       pts = bridgeProfile(pts, L, hw + (e.foot ? 2.6 : 0), e.bridge === true ? 'arco' : e.bridge, dryLift || e.rail === 'tren' || e.lane === 'tren' ? 0 : 1)
@@ -1473,20 +1488,47 @@ export function buildLayout(doc) {
           else L.boxes.push({ x, y: yy, z, w: R.hw * 2, d: len / k + 0.05, h: 0.12, ry, color: '#c9c3b8', keep: true })
         }
         L.walkLinks.push([{ x: E.x, y: F.y + 0.3, z: E.z }, { x: Sw.x, y: F.y + 0.3, z: Sw.z }])
+        // Carteles de peatones en el cruce de la calle de ascenso (corre a lo largo de local x)
+        {
+          const lE = loc(E)
+          const lS = loc(Sw)
+          const tt = (F.roadZ - lE.lz) / ((lS.lz - lE.lz) || 1)
+          if (tt > 0 && tt < 1) {
+            const C = T.W(lE.lx + (lS.lx - lE.lx) * tt, F.roadZ)
+            const A0 = T.W(0, 0)
+            const A1 = T.W(1, 0)
+            pedSigns(L, C.x, F.y + 0.13, C.z, A1.x - A0.x, A1.z - A0.z, 7.2)
+          }
+        }
         L.cars = L.cars.filter((c) => !c.air || segDist(c.x, c.z, [E, Sw]) > R.hw + 4)
       }
       if (!drop.size) continue
       for (const i of drop) L.boxes[i] = null
       L.airZebra = (L.airZebra || 0) + drop.size
+      const onAcc = []
+      const onAsc = []
       for (let i = 0; i < R.pts.length - 1; i++) {
         const A = R.pts[i]
         const B = R.pts[i + 1]
         const m = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }
         if (!onAirRoad(m)) continue
+        ;(Math.abs(loc(m).lx) < 7.2 ? onAcc : onAsc).push(m)
         const l = Math.hypot(B.x - A.x, B.z - A.z)
         const ry = Math.atan2(B.x - A.x, B.z - A.z)
         for (let o = -R.hw + 0.4; o <= R.hw - 0.4; o += 1.1)
           L.boxes.push({ x: m.x + Math.cos(ry) * o, y: F.p.y + 0.24, z: m.z - Math.sin(ry) * o, w: 0.55, d: l + 0.05, h: 0.03, ry, color: '#f2f2ee', keep: true })
+      }
+      // Carteles de peatones a los dos lados de cada calle del aeropuerto que cruza la pasarela
+      {
+        const T = placeFrame(F.p)
+        const A0 = T.W(0, 0)
+        for (const [ms, ax, half] of [[onAcc, [0, 1], 7.2], [onAsc, [1, 0], 8.2]]) {
+          if (!ms.length) continue
+          const cx = ms.reduce((t, q) => t + q.x, 0) / ms.length
+          const cz = ms.reduce((t, q) => t + q.z, 0) / ms.length
+          const A1 = T.W(ax[0], ax[1])
+          pedSigns(L, cx, F.p.y + 0.13, cz, A1.x - A0.x, A1.z - A0.z, half)
+        }
       }
     }
   }
