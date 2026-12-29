@@ -630,7 +630,19 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
           const opts2 = opts1.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
           const pool = opts2.length ? opts2 : opts1.length ? opts1 : opts
-          const ni = pool.length ? pool[s.seed % pool.length] : s.ri
+          let ni = pool.length ? pool[s.seed % pool.length] : s.ri
+          // Fin de una calle de mano única sin salida (ej. rampa de autopista que termina en un estacionamiento, 29/12):
+          // no pega la vuelta a contramano; "entra" (desaparece) y sigue en otra calle cualquiera de la ciudad
+          if (!pool.length && x.r.oneway) {
+            for (let g = 0; g < 20; g++) {
+              const j = (s.seed >>> 3) % R.length
+              s.seed = (s.seed * 1103515245 + 12345) >>> 0
+              if (j !== s.ri && R[j].ok && !R[j].r.oneway && !R[j].r.hidden && !R[j].r.ring && R[j].total > 30) {
+                ni = j
+                break
+              }
+            }
+          }
           const nx = R[ni]
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))
           else (s.dir = -1), (s.d = Math.max(0, nx.total - over))

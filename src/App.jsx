@@ -391,7 +391,7 @@ export default function App() {
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCars],
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCars, doc?.oneway, doc?.rampOneway, doc?.roundabouts],
   )
 
   // Estaciones chicas donde no entra el andén del tren: layout pide correrlas por la vía (una sola vez, p.platMoved)

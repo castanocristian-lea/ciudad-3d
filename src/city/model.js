@@ -3715,7 +3715,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -3961,6 +3961,70 @@ export function enlargeCrowdedRings(doc) {
 // (discontinuas entre carriles). Si el anillo queda demasiado ancho para el radio, la rotonda crece.
 const ENTRY_LANES = { calle: 2, avenida: 4, bulevar: 4, autovia: 4, autopista: 6 }
 const RING_HW = { 2: 4.5, 4: 7.5, 6: 11 }
+// Rampas de autopista con sentido (29/12, "no pueden ser ida y vuelta si entran y salen a una autopista"): calle común
+// que sale de una esquina donde la autopista/autovía sigue derecho → mano única. Del lado de la autopista donde está la
+// calle, los autos van en sentido F (mano derecha); si la calle sale hacia adelante (d·F > 0,25) es SALIDA (de la
+// autopista hacia afuera), si sale hacia atrás (< −0,25) es ENTRADA. Vale para toda la cadena de cuadras hasta la
+// próxima esquina de 3+ calles. doc.rampOneway se rehace siempre (no pisa doc.oneway ni lo puesto a mano).
+export function rampOneways(doc) {
+  const base = doc.rampOneway ? { ...doc, rampOneway: undefined } : doc
+  const E = [...deriveEdges(base).values()].filter((e) => !e.rail && e.kind !== 'peatonal')
+  const N = doc.nodes
+  const at = {}
+  for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
+  const HW = (e) => e.kind === 'autopista' || e.kind === 'autovia'
+  const far = (e, n) => (e.a === n ? e.b : e.a)
+  const dirFrom = (n, m) => {
+    const A = N[n]
+    const B2 = N[m]
+    const l = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
+    return [(B2.x - A.x) / l, (B2.z - A.z) / l]
+  }
+  const ramp = {}
+  for (const [n, list] of Object.entries(at)) {
+    const hws = list.filter(HW)
+    if (hws.length !== 2 || !N[n]) continue
+    const [h1, h2] = hws.map((e) => dirFrom(n, far(e, n)))
+    if (h1[0] * h2[0] + h1[1] * h2[1] > -0.85) continue
+    // Dirección de la autopista: de la punta de h1 a la de h2 = h = h2
+    const h = h2
+    for (const e of list) {
+      if (HW(e) || e.kind || e.oneway || e.bridge || e.hidden || doc.oneway?.[e.key]) continue
+      const d = dirFrom(n, far(e, n))
+      const right = d[0] * -h[1] + d[1] * h[0] > 0
+      const F = right ? h : [-h[0], -h[1]]
+      const dot = d[0] * F[0] + d[1] * F[1]
+      if (Math.abs(dot) < 0.25) continue
+      const out = dot > 0
+      // Cadena: sigue por esquinas de 2 calles comunes
+      let prev = n
+      let cur = e
+      for (let g = 0; g < 30 && cur; g++) {
+        const m = far(cur, prev)
+        const [k1] = cur.key.split('|')
+        // 1 = de la 1.ª esquina de la clave a la 2.ª
+        const fromFirst = out ? k1 === prev : k1 === m
+        if (ramp[cur.key] !== undefined && ramp[cur.key] !== (fromFirst ? 1 : -1)) {
+          ramp[cur.key] = 0
+          break
+        }
+        ramp[cur.key] = fromFirst ? 1 : -1
+        const nx = (at[m] || []).filter((q) => q !== cur)
+        if (nx.length !== 1 || HW(nx[0]) || nx[0].kind || nx[0].bridge) break
+        prev = m
+        cur = nx[0]
+      }
+    }
+  }
+  const rampOneway = {}
+  for (const [k, v] of Object.entries(ramp)) if (v) rampOneway[k] = v
+  const same = JSON.stringify(rampOneway) === JSON.stringify(doc.rampOneway || {})
+  if (same) return doc
+  const outDoc = { ...doc, rampOneway }
+  if (!Object.keys(rampOneway).length) delete outDoc.rampOneway
+  return outDoc
+}
+
 export function sizeRingLanes(doc) {
   let out = doc
   for (let pass = 0; pass < 2; pass++) {
@@ -4715,6 +4779,11 @@ export function deriveEdges(doc) {
   }
   // Mano única decidida por la señalización inteligente (1 = de la 1.ª esquina de la clave a la 2.ª)
   for (const [key, v] of Object.entries(doc.oneway || {})) {
+    const e = edges.get(key)
+    if (e && !e.rail && !e.oneway) e.oneway = e.a === key.split('|')[0] ? v : -v
+  }
+  // Rampas de autopista (doc.rampOneway, automático): misma convención
+  for (const [key, v] of Object.entries(doc.rampOneway || {})) {
     const e = edges.get(key)
     if (e && !e.rail && !e.oneway) e.oneway = e.a === key.split('|')[0] ? v : -v
   }

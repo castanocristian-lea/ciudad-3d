@@ -1392,6 +1392,7 @@ export function buildLayout(doc) {
   joinAirports(L, doc)
   joinParkings(L, doc)
   connectDriveAreas(L, doc)
+  joinEndsToAreas(L, doc)
   // Faroles junto a avenidas, bulevares (no empedrados), autopistas y autovías → columnas modernas con brazo hacia la
   // calle (los de borde de manzana salen de addLamps sin saber de qué calle son)
   {
@@ -8869,6 +8870,72 @@ function joinParkings(L, doc) {
 // Salidas de TODOS los estacionamientos (28/12): de cada lado de una playa (L.driveAreas) que tenga una calle visible a
 // ≤ 30 m, asfalto hasta el cordón + calle oculta de la playa a la calle (Drive maneja por geometría: así se puede salir).
 // No cruza edificios (L.hits ajenos) ni sale si la calle ya está pegada.
+// Calles del usuario que terminan junto a una playa (29/12, captura del shopping: las calles llegaban hasta la vereda
+// del estacionamiento y no se unían): punta suelta de calle visible (no vía/peatonal/puente/autopista) a ≤ 25 m de
+// cualquier L.driveAreas → asfalto del ancho de la calle hasta 1,5 m adentro de la playa (saca vereda, cordón, árboles,
+// faroles y bancos bajos del medio) + calle oculta hasta el centro de la playa (para manejar).
+function joinEndsToAreas(L, doc) {
+  const areas = (L.driveAreas || []).filter((A) => !A.noAuto && A.w > 6 && A.d > 6)
+  if (!areas.length) return
+  const deg = {}
+  for (const r of L.roads) if (r.a) for (const n of [r.a, r.b]) deg[n] = (deg[n] || 0) + 1
+  const cut = []
+  for (const r of L.roads) {
+    if (r.rail || r.hidden || r.lot || r.air || r.kind === 'peatonal' || r.kind === 'autopista' || r.kind === 'autovia' || !r.a || r.bridge) continue
+    for (const end of [0, 1]) {
+      const n = end ? r.b : r.a
+      if (deg[n] > 1) continue
+      const E = end ? r.pts[r.pts.length - 1] : r.pts[0]
+      let best = null
+      for (const A of areas) {
+        if (Math.abs(A.y - E.y) > 2.5) continue
+        const c = Math.cos(A.ry || 0)
+        const sn = Math.sin(A.ry || 0)
+        const lx = (E.x - A.x) * c - (E.z - A.z) * sn
+        const lz = (E.x - A.x) * sn + (E.z - A.z) * c
+        const ox = Math.max(0, Math.abs(lx) - A.w / 2)
+        const oz = Math.max(0, Math.abs(lz) - A.d / 2)
+        const dd = Math.hypot(ox, oz)
+        if (dd > 25 || (ox === 0 && oz === 0) || (best && best.dd <= dd)) continue
+        // Punto adentro de la playa, 1,5 m pasando el borde más cercano
+        const ix = Math.max(-A.w / 2 + 1.5, Math.min(A.w / 2 - 1.5, lx))
+        const iz = Math.max(-A.d / 2 + 1.5, Math.min(A.d / 2 - 1.5, lz))
+        const bx2 = Math.max(-A.w / 2, Math.min(A.w / 2, lx))
+        const bz2 = Math.max(-A.d / 2, Math.min(A.d / 2, lz))
+        best = { dd, A, G: { x: A.x + c * ix + sn * iz, z: A.z - sn * ix + c * iz }, Ge: { x: A.x + c * bx2 + sn * bz2, z: A.z - sn * bx2 + c * bz2 } }
+      }
+      if (!best) continue
+      const { A, G, Ge } = best
+      const half = Math.min(r.half || 4, 6)
+      // Asfalto solo hasta el borde de la playa (adentro ya es piso para manejar)
+      const l = Math.hypot(Ge.x - E.x, Ge.z - E.z) + 0.3
+      if (l < 0.5) continue
+      const ry = Math.atan2(G.x - E.x, G.z - E.z)
+      const ux = (Ge.x - E.x) / (l - 0.3 || 1)
+      const uz = (Ge.z - E.z) / (l - 0.3 || 1)
+      const k = Math.ceil(l / 4)
+      for (let i = 0; i < k; i++) {
+        const t = (i + 0.5) / k
+        const x = E.x + ux * l * t
+        const z = E.z + uz * l * t
+        const top = E.y + (A.y - E.y) * t + 0.05
+        const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
+        L.boxes.push({ x, y: Math.min(g, top) - 0.4, z, w: 2 * half, d: l / k + 0.15, h: top - Math.min(g, top) + 0.4, ry, color: '#3a3c40', keep: true, drive: true, areaJoin: true })
+      }
+      L.discs.push({ x: E.x, y: E.y + 0.02, z: E.z, r: half, pave: false })
+      cut.push({ a: E, b: Ge, w: half + 0.3 })
+      L.roads.push({ key: n + '|area:' + L.roads.length, pts: [{ x: E.x, y: E.y, z: E.z }, { x: G.x, y: A.y, z: G.z }, { x: A.x, y: A.y, z: A.z }], half, hidden: true, a: n, b: 'area:' + L.roads.length + ':c', lotJoin: true, noTraffic: true })
+      deg[n] = 2
+    }
+  }
+  if (!cut.length) return
+  const onCut = (x, z, pad = 0) => cut.some((q) => segDist(x, z, [q.a, q.b]) < q.w + pad)
+  // Lo bajo que queda en el camino (veredas, cordones, juntas, bancos, canteros) se saca; lo alto (edificios) no
+  L.boxes = L.boxes.filter((b) => b.areaJoin || b.h > 1.2 || b.w * b.d > 400 || !onCut(b.x, b.z, Math.min(b.w, b.d) / 2))
+  L.trees = L.trees.filter((t) => !onCut(t.x, t.z, 1))
+  L.lamps = L.lamps.filter((l) => l.bare || !onCut(l.x, l.z, 0.6))
+}
+
 function connectDriveAreas(L, doc) {
   const areas = L.driveAreas || []
   if (!areas.length) return
