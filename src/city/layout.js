@@ -247,7 +247,73 @@ function railsOverPaved(L) {
   }
 }
 
+// Locales en manzana que quedan sobre una calle (29/12 "los Malá grandes quedan sobre la calle"): al ponerlos el
+// margen de las esquinas se mide con la calle común (doc.road) y con el ancho de antes de estirarse (Malá grande: local
+// de 16 m + estacionamiento hasta 28 m). Acá se usa el medio ancho REAL de las calles de cada esquina (avenida,
+// bulevar, con tranvía…) y el ancho dibujado: el local se corre a lo largo de su lado y, si no entra, se angosta.
+// Vale para los ya puestos y para los nuevos.
+function fitGrownPlaces(doc) {
+  let places = null
+  const half = doc.road / 2
+  const E = new Map()
+  for (const e of deriveEdges(doc).values()) E.set(edgeKey(e.a, e.b), e)
+  const hwAt = (a, b) => {
+    const e = E.get(edgeKey(a, b))
+    return !e ? half : e.hw ? e.hw : ROAD_W[e.kind] ? ROAD_W[e.kind] / 2 : AVE_W[e.kind] ? AVE_W[e.kind] / 2 : half
+  }
+  for (const [id, p] of Object.entries(doc.places || {})) {
+    if (p.sx == null || p.sz == null || p.maxW == null) continue
+    const W = sizeOf(p).w
+    let best = null
+    for (const b of Object.values(doc.blocks || {})) {
+      if (b.loose) continue
+      for (let i = 0; i < 4; i++) {
+        const A = doc.nodes[b.n[i]]
+        const B2 = doc.nodes[b.n[(i + 1) % 4]]
+        if (!A || !B2) continue
+        const len = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
+        const tx = (B2.x - A.x) / len
+        const tz = (B2.z - A.z) / len
+        const s = (p.sx - A.x) * tx + (p.sz - A.z) * tz
+        const lat = Math.abs((p.sx - A.x) * -tz + (p.sz - A.z) * tx)
+        if (s < -1 || s > len + 1 || lat > 1.5) continue
+        if (!best || lat < best.lat) best = { lat, s, len, tx, tz, mA: hwAt(b.n[(i + 3) % 4], b.n[i]), mB: hwAt(b.n[(i + 1) % 4], b.n[(i + 2) % 4]), mF: hwAt(b.n[i], b.n[(i + 1) % 4]) }
+      }
+    }
+    if (!best) continue
+    const lo0 = best.mA + SIDEWALK_W + 0.4
+    const hi0 = best.len - best.mB - SIDEWALK_W - 0.4
+    const room = hi0 - lo0
+    let Wn = W
+    if (room < W) Wn = Math.max(3, room)
+    const lo = lo0 + Wn / 2
+    const hi = hi0 - Wn / 2
+    const s1 = lo > hi ? (lo0 + hi0) / 2 : Math.max(lo, Math.min(hi, best.s))
+    const ds = s1 - best.s
+    // Fondo: el frente queda detrás de la vereda de la calle REAL de adelante (avenida: más lejos del eje)
+    const D = sizeOf(p).d
+    const ox = p.x - p.sx
+    const oz = p.z - p.sz
+    const off = Math.hypot(ox, oz)
+    const want = best.mF + SIDEWALK_W + 0.4 + D / 2
+    const push = off > 0.5 && off < want - 0.01 && !PLACES[p.type]?.walk ? want - off : 0
+    if (Math.abs(ds) < 0.01 && Wn === W && !push) continue
+    places ||= { ...doc.places }
+    const ux = off > 0.5 ? ox / off : 0
+    const uz = off > 0.5 ? oz / off : 0
+    const q = { ...p, x: p.x + best.tx * ds + ux * push, z: p.z + best.tz * ds + uz * push, sx: p.sx + best.tx * ds, sz: p.sz + best.tz * ds }
+    if (push && p.maxD != null) {
+      const Dn = Math.max(3, p.maxD - (best.mF - half))
+      if (Dn < D) (q.d = Dn), (q.x -= (ux * (D - Dn)) / 2), (q.z -= (uz * (D - Dn)) / 2)
+    }
+    if (Wn < W) (q.w = Math.min(q.w ?? Wn, Wn)), (q.maxW = Wn)
+    places[id] = q
+  }
+  return places ? { ...doc, places } : doc
+}
+
 export function buildLayout(doc) {
+  doc = fitGrownPlaces(doc)
   const L = {
     trafficSigns: [],
     lightNodes: {},
