@@ -214,6 +214,51 @@ function Uplights({ items }) {
   )
 }
 
+// Canchas iluminadas de noche (L.fieldLights {x,y,z,w,d,ry}): plano aditivo blanco con borde suave sobre el piso de
+// la cancha, opacidad × uNight (las torres de luz de estadios y clubes)
+const fieldTex = (() => {
+  const c = document.createElement('canvas')
+  c.width = c.height = 64
+  const g = c.getContext('2d')
+  const im = g.createImageData(64, 64)
+  for (let j = 0; j < 64; j++) for (let i = 0; i < 64; i++) {
+    const u = Math.abs(i / 31.5 - 1)
+    const v = Math.abs(j / 31.5 - 1)
+    const a = Math.max(0, 1 - Math.max(0, Math.max(u, v) - 0.8) / 0.2) * (0.85 + 0.15 * (1 - Math.hypot(u, v) / 1.42))
+    const k = (j * 64 + i) * 4
+    im.data[k] = im.data[k + 1] = 255
+    im.data[k + 2] = 240
+    im.data[k + 3] = Math.round(a * 255)
+  }
+  g.putImageData(im, 0, 0)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+})()
+const fieldMat = new THREE.MeshBasicMaterial({ map: fieldTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+const fieldGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+function FieldLights({ items }) {
+  const ref = useRef()
+  useLayoutEffect(() => {
+    const o = new THREE.Object3D()
+    items.forEach((f, i) => {
+      o.position.set(f.x, f.y, f.z)
+      o.rotation.set(0, f.ry || 0, 0)
+      o.scale.set(f.w, 1, f.d)
+      o.updateMatrix()
+      ref.current?.setMatrixAt(i, o.matrix)
+      ref.current?.setColorAt(i, new THREE.Color(f.tint || '#5f9f52'))
+    })
+    if (ref.current) ref.current.instanceMatrix.needsUpdate = true
+    if (ref.current?.instanceColor) ref.current.instanceColor.needsUpdate = true
+  }, [items])
+  useFrame(() => {
+    fieldMat.opacity = cityUniforms.uNight.value * 0.55
+  })
+  if (!items.length) return null
+  return <instancedMesh key={'fl' + items.length} ref={ref} args={[fieldGeo, fieldMat, items.length]} frustumCulled={false} raycast={() => null} renderOrder={3} />
+}
+
 // Listas grandes repartidas por la ciudad: en parcelas de INST_TILE m (cada una con su esfera). Se ve igual, pero la
 // placa saltea las parcelas fuera de cámara y fuera de la sombra (antes los árboles, faroles y casas de toda la ciudad
 // se dibujaban enteros en cada cuadro, también en la pasada de sombra que cubre solo lo que se mira). Solo sin
@@ -1483,6 +1528,7 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <RoadSets roads={layout.roads} road={road} cuts={layout.cuts} />
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
+      <FieldLights items={layout.fieldLights || []} />
       <Smoke items={layout.smoke || []} />
       <LampLights lamps={layout.lamps} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />

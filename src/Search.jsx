@@ -19,6 +19,8 @@ const EXTRA = {
   puerto: 'puerto muelle crucero cruceros barco contenedores marina',
   estacionamiento: 'estacionamiento parking playa cocheras autos garage',
   servicio: 'estacion de servicio estación de servicio nafta gasolina combustible surtidor ypf shell axion cargador electrico eléctrico carga electrica tesla',
+  estadio: 'estadio estadios cancha futbol fútbol rugby atletismo tenis arena basquet básquet voley vóley beisbol béisbol tribuna deporte',
+  club: 'club clubes deportivo deporte futbol fútbol tenis natacion natación pileta hockey polideportivo gimnasio golf socios',
   hotel: 'hotel hoteles hostal hostel alojamiento hospedaje resort torre boutique art deco',
   salud: 'salud hospital salita centro de salud clinica clínica sanatorio maternidad guardia ambulancia ambulancias laboratorio consultorio medico médico odontologia dentista vacunatorio veterinaria',
   barrio: 'barrio barrios zona vecindario',

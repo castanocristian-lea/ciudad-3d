@@ -1371,6 +1371,7 @@ export function buildLayout(doc) {
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
     else if (p.type === 'hotel') hotel(rnd, p, L, id)
+    else if (p.type === 'estadio' || p.type === 'club') sportsVenue(rnd, p, L, id, doc)
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
@@ -9522,6 +9523,508 @@ const HOTEL_LOOK = {
   moderno: { body: '#86a9bf', trim: '#d9dde0', canopy: '#2b2f33', sign: '#111418', fg: '#ffffff' },
   boutique: { body: '#9a5a3d', trim: '#2b2b2b', canopy: '#1f1f1f', sign: '#1f1f1f', fg: '#e8d9b0' },
 }
+// ---------- Estadios y clubes (29/12 "sumá estadios de varios deportes y clubes") ----------
+// place estadio (spot) variantes futbol_grande / futbol_chico / rugby / atletismo / tenis / arena / beisbol y place club
+// (spot) barrio / tenis / natacion / hockey / polideportivo / golf. Todo en coordenadas locales del lugar (frente = +z).
+// Kit: cancha con líneas por deporte, tribunas escalonadas con público (franjas de colores de los dos equipos),
+// techo, fachada con puertas numeradas, torres de luz (L.lamps bare arriba = se prenden de noche), tablero, carteles,
+// alambrados, sede y gente (L.crowdAreas).
+const TEAM_COLORS = [['#1565c0', '#ffffff'], ['#c62828', '#ffffff'], ['#2e7d32', '#ffffff'], ['#fbc02d', '#1565c0'], ['#6a1b9a', '#ffffff'], ['#111111', '#ffffff'], ['#0d47a1', '#fbc02d'], ['#b71c1c', '#111111'], ['#00838f', '#ffffff'], ['#e65100', '#111111']]
+function sportsKit(rnd, p, L) {
+  const T = placeFrame(p)
+  const y = p.y
+  const B = (lx, lz, bw, bd, by, bh, c, extra, list = L.boxes) => list.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), ...(extra || {}) })
+  const C = (lx, lz, r, by, bh, c) => L.cyls.push({ ...T.W(lx, lz), y: y + by, r, h: bh, color: c })
+  const glow = (lx, lz, hy) => L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const sign = (lx, lz, by, sw, sh, text, bg, fg, face = 0) => L.signs.push({ ...T.W(lx, lz), y: y + by, ry: (p.ry || 0) + face, w: sw, h: sh, text, bg, fg })
+  // Línea pintada entre dos puntos locales (w = ancho de la línea)
+  const line = (ax, az, bx, bz, by = 0.06, w = 0.12, c = '#f4f4f0') => {
+    const l = Math.hypot(bx - ax, bz - az)
+    if (l < 0.01) return
+    const P = T.W((ax + bx) / 2, (az + bz) / 2)
+    L.boxes.push({ x: P.x, y: y + by, z: P.z, w, d: l, h: 0.02, ry: (p.ry || 0) + Math.atan2(bx - ax, bz - az), color: c, flat: true })
+  }
+  const rect = (cx, cz, w, d, by, c) => {
+    line(cx - w / 2, cz - d / 2, cx + w / 2, cz - d / 2, by, 0.12, c)
+    line(cx - w / 2, cz + d / 2, cx + w / 2, cz + d / 2, by, 0.12, c)
+    line(cx - w / 2, cz - d / 2, cx - w / 2, cz + d / 2, by, 0.12, c)
+    line(cx + w / 2, cz - d / 2, cx + w / 2, cz + d / 2, by, 0.12, c)
+  }
+  const arc = (cx, cz, r, a0, a1, by, c = '#f4f4f0', w = 0.12) => {
+    const n = Math.max(6, Math.ceil((Math.abs(a1 - a0) * r) / 1.5))
+    for (let i = 0; i < n; i++) {
+      const t0 = a0 + ((a1 - a0) * i) / n
+      const t1 = a0 + ((a1 - a0) * (i + 1)) / n
+      line(cx + Math.sin(t0) * r, cz + Math.cos(t0) * r, cx + Math.sin(t1) * r, cz + Math.cos(t1) * r, by, w, c)
+    }
+  }
+  // Pasto con franjas de corte (a lo largo de x)
+  const grass = (cx, cz, w, d, by = 0, stripe = 6) => {
+    B(cx, cz, w, d, by, 0.05, '#3f8f3a', { flat: true })
+    for (let k = 0; k * stripe < w; k += 2) B(cx - w / 2 + stripe * (k + 0.5), cz, Math.min(stripe, w - k * stripe), d, by + 0.05, 0.005, '#4a9c43', { flat: true })
+  }
+  // Arco de fútbol / hockey (palos, travesaño y red)
+  const goal = (cx, cz, face, gw, gh, by = 0.05) => {
+    for (const sd of [-1, 1]) B(cx + (sd * gw) / 2, cz, 0.12, 0.12, by, gh, '#ffffff')
+    B(cx, cz, gw + 0.12, 0.12, by + gh - 0.12, 0.12, '#ffffff')
+    B(cx, cz + face * 1, gw, 2, by, gh * 0.9, '#e8e8e8', { glass: true })
+    ;(L.glass ||= []).push(T.box(cx, cz + face * 1, gw, 2, y + by, gh * 0.9, '#ffffff'))
+    L.boxes.pop()
+  }
+  // Tribunas alrededor de un rectángulo libre (fw × fd) desde gap: filas de 0,8 m que suben 0,42 m; sides = qué lados
+  // ('n','s','e','o' = +z, −z, +x, −x); público en franjas de 3 m con los colores de los dos equipos
+  const team = TEAM_COLORS[Math.floor(rnd() * TEAM_COLORS.length)]
+  const team2 = TEAM_COLORS[(TEAM_COLORS.indexOf(team) + 3 + Math.floor(rnd() * 5)) % TEAM_COLORS.length]
+  const FANS = [team[0], team[1], team[0], team2[0], '#3a3a3a', '#5d4037', '#8d8d8d', team[0]]
+  const stands = (fw, fd, gap, rows, sides, fill = 0.75, seat = '#9ea3a8', base = 0) => {
+    const rd = 0.8
+    const rise = 0.42
+    for (const sd of sides) {
+      const alongX = sd === 'n' || sd === 's'
+      const sg = sd === 'n' || sd === 'e' ? 1 : -1
+      for (let r = 0; r < rows; r++) {
+        const off = (alongX ? fd : fw) / 2 + gap + rd * (r + 0.5)
+        const len = (alongX ? fw : fd) + 2 * (gap + rd * r) * (alongX ? 1 : 0) + (alongX ? 0 : 2 * gap)
+        const top = base + 0.6 + rise * (r + 1)
+        if (alongX) B(0, sg * off, len, rd + 0.02, base, top - base, r % 2 ? seat : '#a9aeb3')
+        else B(sg * off, 0, rd + 0.02, len, base, top - base, r % 2 ? seat : '#a9aeb3')
+        // Público
+        if (fill <= 0) continue
+        const n = Math.floor(len / 3)
+        for (let k = 0; k < n; k++) {
+          if (rnd() > fill) continue
+          const u = -len / 2 + 1.5 + k * 3
+          const c = FANS[Math.floor(rnd() * FANS.length)]
+          if (alongX) B(u, sg * (off + 0.1), 2.6, 0.45, top, 0.55 + rnd() * 0.25, c)
+          else B(sg * (off + 0.1), u, 0.45, 2.6, top, 0.55 + rnd() * 0.25, c)
+        }
+      }
+    }
+    return { outer: rows * rd + gap, top: base + 0.6 + rise * rows }
+  }
+  // Torre de luz: mástil, cabezal con focos inclinado hacia el centro, luces bare
+  const mast = (lx, lz, hh) => {
+    C(lx, lz, 0.55, 0, hh, '#b0b5ba')
+    const a = Math.atan2(-lx, -lz)
+    const P = T.W(lx, lz)
+    L.boxes.push({ x: P.x, y: y + hh, z: P.z, w: 7, d: 1, h: 3.4, ry: (p.ry || 0) + a, rx: -0.35, color: '#dfe3e6' })
+    for (const u of [-2.4, 0, 2.4]) glow(lx + Math.cos(a) * u - Math.sin(a) * 0.8, lz - Math.sin(a) * u - Math.cos(a) * 0.8, hh + 1.6)
+  }
+  // Alambrado: postes c/3 m y dos caños (se ve a través)
+  const fence = (ax, az, bx, bz, hh = 3.2, c = '#6d7f72') => {
+    const l = Math.hypot(bx - ax, bz - az)
+    const n = Math.max(1, Math.round(l / 3))
+    for (let i = 0; i <= n; i++) B(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, 0.08, 0.08, 0, hh, c)
+    const P = T.W((ax + bx) / 2, (az + bz) / 2)
+    const ry = (p.ry || 0) + Math.atan2(bx - ax, bz - az)
+    for (const hy of [hh - 0.05, 1.2]) L.boxes.push({ x: P.x, y: y + hy, z: P.z, w: 0.06, d: l, h: 0.06, ry, color: c })
+    L.glass ||= []
+    L.glass.push({ x: P.x, y: y, z: P.z, w: 0.03, d: l, h: hh, ry, color: '#ffffff' })
+  }
+  const fenceRect = (cx, cz, w, d, hh) => {
+    fence(cx - w / 2, cz - d / 2, cx + w / 2, cz - d / 2, hh)
+    fence(cx - w / 2, cz + d / 2, cx + w / 2, cz + d / 2, hh)
+    fence(cx - w / 2, cz - d / 2, cx - w / 2, cz + d / 2, hh)
+    fence(cx + w / 2, cz - d / 2, cx + w / 2, cz + d / 2, hh)
+  }
+  const crowd = (lx, lz, w, d, n, by = 0.1) => {
+    const P = T.W(lx, lz)
+    ;(L.crowdAreas ||= []).push({ x: P.x, z: P.z, w, d, ry: p.ry || 0, y: y + by, n, looks: [{ coat: team[0], pants: '#263238', p: 0.45 }, { coat: team[1], pants: '#37474f', p: 0.2 }, { coat: '#5d6d7e', pants: '#2c3e50', p: 0.35 }] })
+  }
+  const clubName = (p.name || 'Club Atlético Govinda').toUpperCase()
+  // Luz de noche sobre una cancha (CityView FieldLights)
+  const lit = (lx, lz, fw, fd, tint, by = 0.2) => {
+    const P = T.W(lx, lz)
+    ;(L.fieldLights ||= []).push({ x: P.x, y: y + by, z: P.z, w: fw, d: fd, ry: p.ry || 0, tint })
+  }
+  return { lit,  T, y, B, C, glow, sign, line, rect, arc, grass, goal, stands, mast, fence, fenceRect, crowd, team, team2, clubName }
+}
+
+// Líneas de cada deporte sobre una cancha centrada en (cx, cz), largo a lo largo de x
+function sportLines(K, kind, cx, cz, by = 0.07) {
+  const { line, rect, arc, goal, B } = K
+  if (kind === 'futbol' || kind === 'futbol5') {
+    const W = kind === 'futbol' ? 105 : 40
+    const D = kind === 'futbol' ? 68 : 25
+    rect(cx, cz, W, D, by)
+    line(cx, cz - D / 2, cx, cz + D / 2, by)
+    arc(cx, cz, kind === 'futbol' ? 9.15 : 3, 0, Math.PI * 2, by)
+    for (const sd of [-1, 1]) {
+      const gx = cx + (sd * W) / 2
+      if (kind === 'futbol') {
+        rect(gx - sd * 8.25, cz, 16.5, 40.3, by)
+        rect(gx - sd * 2.75, cz, 5.5, 18.3, by)
+        arc(gx - sd * 11, cz, 9.15, sd > 0 ? -Math.PI + 0.93 : 0.93, sd > 0 ? -0.93 : Math.PI - 0.93, by)
+      } else rect(gx - sd * 3, cz, 6, 10, by)
+      // Arco mirando a la cancha (el ancho va a lo largo de z: se dibuja con cajas sueltas)
+      const gw = kind === 'futbol' ? 7.32 : 3
+      const gh = kind === 'futbol' ? 2.44 : 2
+      for (const s2 of [-1, 1]) B(gx, cz + (s2 * gw) / 2, 0.12, 0.12, by, gh, '#ffffff')
+      B(gx, cz, 0.12, gw + 0.12, by + gh - 0.12, 0.12, '#ffffff')
+      B(gx + sd * 1, cz, 2, gw, by + gh - 0.05, 0.04, '#e6e6e6')
+      B(gx + sd * 2, cz, 0.05, gw, by, gh * 0.85, '#e6e6e6')
+    }
+    void goal
+  } else if (kind === 'rugby') {
+    rect(cx, cz, 120, 70, by)
+    for (const x of [-50, -28, 0, 28, 50]) line(cx + x, cz - 35, cx + x, cz + 35, by)
+    for (const sd of [-1, 1]) {
+      const gx = cx + sd * 50
+      for (const s2 of [-1, 1]) B(gx, cz + s2 * 2.8, 0.2, 0.2, by, 12, '#ffffff')
+      B(gx, cz, 0.18, 5.6, by + 3, 0.18, '#ffffff')
+      for (const s2 of [-1, 1]) B(gx, cz + s2 * 2.8, 0.5, 0.5, by, 1.8, K.team[0])
+    }
+  } else if (kind === 'hockey') {
+    rect(cx, cz, 91.4, 55, by)
+    for (const x of [-22.9, 0, 22.9]) line(cx + x, cz - 27.5, cx + x, cz + 27.5, by)
+    for (const sd of [-1, 1]) {
+      const gx = cx + sd * 45.7
+      arc(gx, cz, 14.63, sd > 0 ? -Math.PI : 0, sd > 0 ? 0 : Math.PI, by)
+      for (const s2 of [-1, 1]) B(gx, cz + s2 * 1.83, 0.1, 0.1, by, 2.14, '#ffffff')
+      B(gx, cz, 0.1, 3.76, by + 2.04, 0.1, '#ffffff')
+      B(gx + sd * 0.6, cz, 1.2, 3.66, by, 0.46, '#e6e6e6')
+    }
+  } else if (kind === 'tenis') {
+    rect(cx, cz, 23.77, 10.97, by)
+    for (const sd of [-1, 1]) line(cx - 11.885, cz + sd * 4.115, cx + 11.885, cz + sd * 4.115, by)
+    for (const sd of [-1, 1]) line(cx + sd * 6.4, cz - 4.115, cx + sd * 6.4, cz + 4.115, by)
+    line(cx - 6.4, cz, cx + 6.4, cz, by)
+    // Red
+    B(cx, cz, 0.06, 12.8, by, 0.95, '#f4f4f0')
+    for (const sd of [-1, 1]) B(cx, cz + sd * 6.4, 0.12, 0.12, by, 1.07, '#2e2e2e')
+  } else if (kind === 'basquet') {
+    rect(cx, cz, 28, 15, by)
+    line(cx, cz - 7.5, cx, cz + 7.5, by)
+    arc(cx, cz, 1.8, 0, Math.PI * 2, by)
+    for (const sd of [-1, 1]) {
+      const gx = cx + sd * 14
+      rect(gx - sd * 2.9, cz, 5.8, 4.9, by)
+      arc(gx - sd * 1.575, cz, 6.75, sd > 0 ? -Math.PI : 0, sd > 0 ? 0 : Math.PI, by)
+      // Aro: poste, tablero, aro
+      B(gx + sd * 1.2, cz, 0.25, 0.25, by, 3.4, '#37474f')
+      B(gx - sd * 0.1, cz, 0.06, 1.8, by + 2.9, 1.05, '#ffffff')
+      B(gx - sd * 0.45, cz, 0.45, 0.45, by + 3.05, 0.03, '#e65100')
+    }
+  }
+}
+
+function sportsVenue(rnd, p0, L, id, doc) {
+  const { w, d, h } = sizeOf(p0)
+  // Base: el predio es una plataforma apenas por encima del terreno más alto que tiene debajo (si no, en lomas el pasto
+  // asomaba por el piso); el costado baja hasta el terreno más bajo
+  let gMax = -Infinity
+  let gMin = Infinity
+  {
+    const T0 = placeFrame(p0)
+    for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
+      const q = T0.W(-w / 2 + (w * i) / 6, -d / 2 + (d * j) / 6)
+      const g = heightAt(doc.terrain, q.x, q.z)
+      gMax = Math.max(gMax, g)
+      gMin = Math.min(gMin, g)
+    }
+  }
+  const p = { ...p0, y: Math.max(p0.y, gMax) + 0.03 }
+  const K = sportsKit(rnd, p, L)
+  const { B, C, glow, sign, line, arc, grass, stands, mast, fence, fenceRect, crowd, team, clubName, lit } = K
+  const v = p.variant || (p.type === 'estadio' ? 'futbol_grande' : 'barrio')
+  const facade = (outerW, outerD, hh, col, doors) => {
+    // Muro exterior con puertas numeradas en los cuatro lados y luces
+    for (const [alongX, sg] of [[true, 1], [true, -1], [false, 1], [false, -1]]) {
+      const len = alongX ? outerW : outerD
+      const off = (alongX ? outerD : outerW) / 2
+      if (alongX) B(0, sg * off, len, 0.6, 0, hh, col)
+      else B(sg * off, 0, 0.6, len, 0, hh, col)
+      const n = Math.max(1, Math.floor(len / 40))
+      for (let k = 0; k < n && doors; k++) {
+        const u = -len / 2 + (len / n) * (k + 0.5)
+        const num = doors.n++
+        if (alongX) {
+          B(u, sg * (off + 0.05), 5, 0.6, 0, 4, '#2b2f33')
+          sign(u, sg * (off + 0.4), 4.6, 4, 0.9, 'PUERTA ' + num, team[0], team[1], sg > 0 ? 0 : Math.PI)
+          glow(u, sg * (off + 1.5), 4.4)
+        } else {
+          B(sg * (off + 0.05), u, 0.6, 5, 0, 4, '#2b2f33')
+          sign(sg * (off + 0.4), u, 4.6, 4, 0.9, 'PUERTA ' + num, team[0], team[1], sg > 0 ? Math.PI / 2 : -Math.PI / 2)
+          glow(sg * (off + 1.5), u, 4.4)
+        }
+      }
+    }
+  }
+  // Piso del predio
+  B(0, 0, w, d, Math.min(-0.25, gMin - p.y - 0.3), Math.max(0.25, p.y - gMin + 0.3), '#bdb7ab', { keep: true })
+  if (p.type === 'estadio') {
+    const name = (p.name || (v === 'arena' ? 'Arena Govinda' : 'Estadio Govinda')).toUpperCase()
+    if (v === 'arena') {
+      // Arena techada redonda: cuerpo, franja vidriada, anillo LED, cúpula baja, entradas
+      const R = Math.min(w, d) / 2 - 4
+      C(0, 0, R, 0, h - 4, '#d7d9dc')
+      C(0, 0, R + 0.2, 4.5, 3.2, '#5b7f95')
+      C(0, 0, R + 0.3, h - 7, 1.2, team[0])
+      C(0, 0, R + 1.5, h - 4, 0.8, '#eceff1')
+      C(0, 0, R * 0.8, h - 3.2, 1.6, '#cfd8dc')
+      C(0, 0, R * 0.5, h - 1.6, 1.6, '#b0bec5')
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2
+        const lx = Math.sin(a) * (R + 0.4)
+        const lz = Math.cos(a) * (R + 0.4)
+        const P = K.T.W(lx, lz)
+        L.boxes.push({ x: P.x, y: K.y, z: P.z, w: 6, d: 1.2, h: 4.2, ry: (p.ry || 0) + a, color: '#263238' })
+        L.signs.push({ x: P.x + Math.sin((p.ry || 0) + a) * 0.7, y: K.y + 5, z: P.z + Math.cos((p.ry || 0) + a) * 0.7, ry: (p.ry || 0) + a, w: 4.5, h: 0.9, text: 'PUERTA ' + (k + 1), bg: team[0], fg: team[1] })
+        L.lamps.push({ x: P.x + Math.sin((p.ry || 0) + a) * 2, y: K.y + 4.6 - 5.85, z: P.z + Math.cos((p.ry || 0) + a) * 2, bare: true })
+      }
+      sign(0, R + 2.2, h - 10, Math.min(R * 0.7, 4 + name.length * 1.3), 3, name, '#111111', '#ffffff')
+      sign(0, -R - 2.2, h - 10, Math.min(R * 0.7, 4 + name.length * 1.3), 3, name, '#111111', '#ffffff', Math.PI)
+      // Pantalla LED con el próximo evento
+      sign(R * 0.75, R * 0.75, 6, 8, 4.5, '🏀 HOY 21:00 · GOVINDA vs PRAGA', '#0b1a2a', '#ffd54f', Math.PI / 4)
+      crowd(0, R + 8, R * 1.6, 10, 18)
+      return
+    }
+    // Cancha y tribunas según el deporte
+    const FIELD = { futbol_grande: [113, 76, 'futbol'], futbol_chico: [109, 72, 'futbol'], rugby: [128, 76, 'rugby'], atletismo: [178, 98, 'atletismo'], tenis: [40, 22, 'tenis'], beisbol: [120, 120, 'beisbol'] }[v] || [113, 76, 'futbol']
+    const [fw, fd, kind] = FIELD
+    const rows = { futbol_grande: Math.floor((Math.min(w - fw, d - fd) / 2 - 6) / 0.8), futbol_chico: Math.floor((Math.min(w - fw, d - fd) / 2 - 5) / 0.8), rugby: Math.floor((Math.min(w - fw, d - fd) / 2 - 6) / 0.8), atletismo: Math.floor(((d - fd) / 2 - 6) / 0.8), tenis: Math.floor((Math.min(w - fw, d - fd) / 2 - 4) / 0.8), beisbol: 14 }[v] || 20
+    if (kind === 'atletismo') {
+      // Pista de 8 carriles (roja) con dos rectas y dos curvas, fútbol adentro
+      // Óvalo rojo: rectángulo de las rectas + dos medios círculos (cilindros que el pasto tapa adentro)
+      B(0, 0, 84.4, 2 * 46.3, 0, 0.05, '#b5452f', { flat: true })
+      for (const sx of [-1, 1]) C(sx * 42.2, 0, 46.3, 0, 0.05, '#b5452f')
+      grass(0, 0, 100, 64, 0.06)
+      sportLines(K, 'futbol', 0, 0, 0.13)
+      const R0 = 36.5
+      for (let ln = 0; ln <= 8; ln++) {
+        const r = R0 + ln * 1.22
+        line(-42.2, -r, 42.2, -r, 0.08)
+        line(-42.2, r, 42.2, r, 0.08)
+        arc(42.2, 0, r, 0, Math.PI, 0.08)
+        arc(-42.2, 0, r, Math.PI, Math.PI * 2, 0.08)
+      }
+    } else if (kind === 'beisbol') {
+      grass(0, 0, fw, fd, 0)
+      // Diamante de tierra girado 45°, bases, montículo y líneas de foul
+      const Pd = K.T.W(-fw / 2 + 32, 0)
+      L.boxes.push({ x: Pd.x, y: K.y + 0.05, z: Pd.z, w: 38, d: 38, h: 0.03, ry: (p.ry || 0) + Math.PI / 4, color: '#b98a5a', flat: true })
+      const Pg = K.T.W(-fw / 2 + 32, 0)
+      L.boxes.push({ x: Pg.x, y: K.y + 0.08, z: Pg.z, w: 24, d: 24, h: 0.02, ry: (p.ry || 0) + Math.PI / 4, color: '#3f8f3a', flat: true })
+      const home = [-fw / 2 + 32 - 19.4, 0]
+      for (const [bx, bz] of [[0, 19.4], [19.4, 0], [0, -19.4]]) B(home[0] + 19.4 + (bx - 19.4) + 0, bz, 0.4, 0.4, 0.12, 0.08, '#ffffff')
+      B(home[0], 0, 0.45, 0.45, 0.12, 0.05, '#ffffff')
+      C(home[0] + 18.4, 0, 2.7, 0.05, 0.25, '#b98a5a')
+      line(home[0], 0, home[0] + 85, 85, 0.12, 0.15)
+      line(home[0], 0, home[0] + 85, -85 , 0.12, 0.15)
+    } else {
+      grass(0, 0, fw, fd, 0, kind === 'tenis' ? 3 : 6)
+      if (kind === 'tenis') B(0, 0, 36, 18, 0.05, 0.03, '#2f6fa8', { flat: true })
+      sportLines(K, kind, 0, 0, kind === 'tenis' ? 0.1 : 0.08)
+    }
+    lit(0, 0, fw + 6, fd + 6, kind === 'tenis' ? '#4f7fa8' : kind === 'atletismo' ? '#8f7f5a' : '#5f9f52')
+    const sides = v === 'futbol_chico' ? ['n', 's', 'e', 'o'] : v === 'atletismo' ? ['n', 's'] : v === 'beisbol' ? ['o', 's', 'n'] : ['n', 's', 'e', 'o']
+    const st = stands(fw, fd, kind === 'tenis' ? 2 : 3, Math.max(6, rows), sides, v === 'futbol_grande' ? 0.85 : 0.65)
+    const ow = fw + 2 * st.outer + 2
+    const od = fd + 2 * st.outer + 2
+    // Fachada / muro de atrás de las tribunas hasta la altura del lugar
+    const fh = Math.max(st.top + 1.2, v === 'futbol_grande' || v === 'rugby' || v === 'tenis' ? h - 0.6 : st.top + 1.2)
+    facade(Math.min(w - 2, ow), Math.min(d - 2, od), fh, v === 'futbol_grande' ? '#cfd3d6' : '#b9b3a6', { n: 1 })
+    // Techo voladizo sobre las tribunas (grande, rugby, tenis)
+    if (v === 'futbol_grande' || v === 'rugby' || v === 'tenis') {
+      const rd = st.outer * 0.7
+      for (const sd of sides) {
+        const alongX = sd === 'n' || sd === 's'
+        const sg = sd === 'n' || sd === 'e' ? 1 : -1
+        const off = (alongX ? fd : fw) / 2 + st.outer - rd / 2 + 1
+        const len = (alongX ? ow : od) - 2
+        if (alongX) B(0, sg * off, len, rd, h - 1, 0.7, '#eceff1')
+        else B(sg * off, 0, rd, len, h - 1, 0.7, '#eceff1')
+        // Luces bajo el techo, mirando a la cancha
+        const n = Math.floor(len / 14)
+        for (let k = 0; k < n; k++) {
+          const u = -len / 2 + 7 + k * 14
+          if (alongX) glow(u, sg * (off - rd / 2 + 1), h - 1.4)
+          else glow(sg * (off - rd / 2 + 1), u, h - 1.4)
+        }
+      }
+    } else {
+      // Torres de luz en las cuatro esquinas
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) mast(sx * (ow / 2 - 3), sz * (od / 2 - 3), Math.max(28, st.top + 20))
+    }
+    // Tablero y carteles
+    const tz = sides.includes('e') ? 'e' : 'n'
+    if (tz === 'e') sign(fw / 2 + st.outer - 1, 0, st.top + 1.5, 16, 6, `GOVINDA  2 – 1  VISITANTE`, '#0b1a2a', '#ffd54f', -Math.PI / 2)
+    else sign(0, fd / 2 + st.outer - 1, st.top + 1.5, 16, 6, `GOVINDA  2 – 1  VISITANTE`, '#0b1a2a', '#ffd54f', Math.PI)
+    sign(0, Math.min(d - 2, od) / 2 + 0.4, fh - 3, Math.min(ow * 0.6, 4 + name.length * 1.6), 3.2, name, team[0], team[1])
+    sign(0, -Math.min(d - 2, od) / 2 - 0.4, fh - 3, Math.min(ow * 0.6, 4 + name.length * 1.6), 3.2, name, team[0], team[1], Math.PI)
+    // Publicidad al borde de la cancha
+    const ADS = ['MALÁ ARGENTA', 'YPF', 'GOVINDA TV', 'TRANSPORTES TNG', 'CERVEZA PRAGA', 'BANCO GOVINDA']
+    if (kind === 'futbol' || kind === 'rugby' || kind === 'hockey') {
+      for (const sg of [-1, 1]) for (let k = 0; k < 6; k++) sign(-fw / 2 + fw / 12 + (k * fw) / 6, sg * (fd / 2 + 1.2), 0.5, fw / 6 - 1, 0.9, ADS[(k + (sg > 0 ? 0 : 3)) % ADS.length], k % 2 ? '#0d47a1' : '#111111', '#ffffff', sg > 0 ? Math.PI : 0)
+    }
+    // Bancos de suplentes
+    if (kind !== 'tenis' && kind !== 'beisbol') for (const sx of [-1, 1]) B(sx * 12, -fd / 2 - 1.8, 8, 1.6, 0, 2.2, '#90a4ae', { glass: false })
+    // Gente afuera (hinchas yendo y viniendo)
+    crowd(0, Math.min(d - 2, od) / 2 + 8, Math.min(ow, w), 12, 22)
+    return
+  }
+  // ----- Clubes -----
+  const sede = (lx, lz, sw, sdp, sh, face = 1) => {
+    B(lx, lz, sw, sdp, 0, sh, '#efe7d6', null, L.shops)
+    B(lx, lz, sw + 0.4, sdp + 0.4, sh, 0.5, team[0])
+    B(lx, lz + face * (sdp / 2 + 1.5), sw * 0.7, 3, 3, 0.25, '#5d4037')
+    for (const sx of [-1, 1]) B(lx + sx * sw * 0.33, lz + face * (sdp / 2 + 2.8), 0.2, 0.2, 0, 3, '#5d4037')
+    sign(lx, lz + face * (sdp / 2 + 0.25), sh - 1.4, Math.min(sw * 0.95, 3 + clubName.length * 0.75), 1.3, clubName, team[0], team[1], face > 0 ? 0 : Math.PI)
+    // Escudo
+    C(lx + sw * 0.38, lz + face * (sdp / 2 + 0.1), 0.9, sh - 2.3, 0.05, team[1])
+    for (const u of [-sw * 0.25, 0, sw * 0.25]) glow(lx + u, lz + face * (sdp / 2 + 1.8), 2.9)
+    // Bandera del club
+    C(lx - sw / 2 - 1.5, lz + face * (sdp / 2 + 2), 0.07, 0, 8, '#cfd8dc')
+    L.flags ||= []
+    const P = K.T.W(lx - sw / 2 - 1.5, lz + face * (sdp / 2 + 2))
+    L.flags.push({ x: P.x, y: K.y + 6.6, z: P.z, ry: p.ry || 0, w: 2.4, h: 1.5, country: 'ar' })
+  }
+  const lights = (cx, cz, fw2, fd2, hh = 12) => {
+    lit(cx, cz, fw2, fd2, '#9a8a6a')
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const lx = cx + sx * (fw2 / 2 + 1)
+      const lz = cz + sz * (fd2 / 2 + 1)
+      C(lx, lz, 0.15, 0, hh, '#9ea3a8')
+      B(lx, lz, 1.6, 0.4, hh, 0.6, '#dfe3e6')
+      glow(lx - sx * 0.3, lz - sz * 0.3, hh - 0.2)
+    }
+  }
+  const fz = d / 2 - 7
+  if (v === 'barrio') {
+    // Fútbol 5 sintético con alambrado alto, básquet al aire libre, quincho con parrilla, sede adelante
+    B(-w / 4 + 1, -4, 42, 27, 0.05, 0.05, '#3a8f47', { flat: true })
+    sportLines(K, 'futbol5', -w / 4 + 1, -4, 0.11)
+    fenceRect(-w / 4 + 1, -4, 43, 28, 5)
+    lights(-w / 4 + 1, -4, 43, 28, 9)
+    B(w / 4 + 3, -8, 30, 17, 0.05, 0.05, '#c56a3f', { flat: true })
+    sportLines(K, 'basquet', w / 4 + 3, -8, 0.11)
+    fenceRect(w / 4 + 3, -8, 31, 18, 3)
+    lights(w / 4 + 3, -8, 31, 18, 8)
+    // Tribunita
+    stands(42, 27, 1, 4, ['s'], 0.4, '#9ea3a8')
+    // Quincho con parrilla y mesas
+    B(w / 4 + 3, fz - 4, 14, 6, 0, 0.15, '#c9c0ae')
+    B(w / 4 + 3, fz - 4, 15, 7, 3.2, 0.3, '#8d6e63')
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(w / 4 + 3 + sx * 7, fz - 4 + sz * 3, 0.25, 0.25, 0, 3.2, '#6d4c41')
+    B(w / 4 + 9, fz - 4, 1.4, 1.2, 0, 1.4, '#8d4a3a')
+    C(w / 4 + 9, fz - 4, 0.25, 1.4, 2.2, '#5d4037')
+    for (const sx of [-1, 0, 1]) B(w / 4 + 1 + sx * 3.2, fz - 4, 2.2, 0.9, 0.7, 0.08, '#a1887f')
+    glow(w / 4 + 3, fz - 4, 3)
+    sede(-w / 4 + 1, fz - 2, 24, 8, 7)
+    crowd(0, -4, w - 6, 30, 16)
+    return
+  }
+  if (v === 'tenis') {
+    for (let i = 0; i < 4; i++) {
+      const cx = -w / 2 + 10 + i * 19.5
+      const cz = -6
+      B(cx, cz, 18.3, 36, 0.05, 0.04, '#c4673b', { flat: true })
+      // la cancha va a lo largo de z
+      const Kz = { ...K, rect: (x, z, ww, dd, by) => K.rect(x, z, dd, ww, by), line: (ax, az, bx, bz, by, ww, c) => K.line(az + cx - cz, ax - cx + cz, bz + cx - cz, bx - cx + cz, by, ww, c) }
+      void Kz
+      K.rect(cx, cz, 10.97, 23.77, 0.1)
+      for (const sd of [-1, 1]) K.line(cx + sd * 4.115, cz - 11.885, cx + sd * 4.115, cz + 11.885, 0.1)
+      for (const sd of [-1, 1]) K.line(cx - 4.115, cz + sd * 6.4, cx + 4.115, cz + sd * 6.4, 0.1)
+      K.line(cx, cz - 6.4, cx, cz + 6.4, 0.1)
+      B(cx, cz, 12.8, 0.06, 0.05, 0.95, '#f4f4f0')
+      fenceRect(cx, cz, 18.3, 36, 3.5)
+      if (i % 2 === 0) lights(cx + 9.75, cz, 37.5, 36, 9)
+    }
+    sede(0, fz - 1, 26, 9, 6.5)
+    crowd(0, fz - 9, w - 8, 6, 10)
+    return
+  }
+  if (v === 'natacion') {
+    // Pileta olímpica 50 × 25 con andariveles, pileta chica, solárium, trampolín, vestuarios
+    B(-6, -6, 54, 29, 0, 0.2, '#e6e1d6')
+    B(-6, -6, 50, 25, 0.2, 0.03, '#2fa3d6')
+    for (let k = 1; k < 10; k++) B(-6, -6 - 12.5 + k * 2.5, 50, 0.12, 0.24, 0.04, k % 2 ? '#e53935' : '#fdd835')
+    for (let k = 0; k < 10; k++) B(-6 - 25 - 0.6, -6 - 12.5 + 1.25 + k * 2.5, 0.9, 0.7, 0.2, 0.75, '#ffffff')
+    B(w / 2 - 12, -10, 14, 10, 0, 0.2, '#e6e1d6')
+    B(w / 2 - 12, -10, 12, 8, 0.2, 0.03, '#4fc3f7')
+    B(-6 + 25 + 1.5, 4, 1.2, 4, 0, 3, '#eceff1')
+    B(-6 + 25 - 0.5, 4, 3.5, 0.7, 3, 0.15, '#90caf9')
+    for (let k = 0; k < 10; k++) B(-28 + k * 5, -6 - 12.5 - 3.2, 0.7, 1.9, 0.2, 0.35, '#ffffff')
+    for (let k = 0; k < 5; k++) {
+      C(-26 + k * 10, -6 - 12.5 - 5, 0.05, 0, 2.4, '#8d6e63')
+      C(-26 + k * 10, -6 - 12.5 - 5, 1.4, 2.4, 0.12, k % 2 ? team[0] : '#ffffff')
+    }
+    lights(-6, -6, 54, 29, 10)
+    sede(0, fz - 1, 30, 9, 6.5)
+    sign(-6, -6 + 15, 0.4, 12, 0.8, '50 m · 8 ANDARIVELES', '#0d47a1', '#ffffff', Math.PI)
+    crowd(-6, -6 - 12.5 - 4, 50, 5, 12)
+    return
+  }
+  if (v === 'hockey') {
+    B(0, -6, 98, 61, 0.05, 0.05, '#1e5fb4', { flat: true })
+    B(0, -6, 91.4, 55, 0.1, 0.005, '#2a6fc9', { flat: true })
+    sportLines(K, 'hockey', 0, -6, 0.13)
+    fenceRect(0, -6, 99, 62, 3)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) K.mast(sx * 46, -6 + sz * 33, 18)
+    lit(0, -6, 98, 61, '#3f6fb0')
+    stands(98, 61, 1, 6, ['n'], 0.55, '#9ea3a8')
+    sede(-28, fz + 0.5, 30, 6, 6)
+    crowd(28, fz - 1, 30, 6, 10)
+    return
+  }
+  if (v === 'polideportivo') {
+    // Gimnasio techado (nave con techo curvo) + 2 canchas al aire libre
+    const gw = 44
+    const gd = 30
+    B(-w / 2 + gw / 2 + 3, -6, gw, gd, 0, h - 3, '#dfe3e6', null, L.shops)
+    // Techo de bóveda: tablas a lo largo de un arco (radio para que cubra el fondo de la nave)
+    const A = 0.9
+    const Rv = gd / 2 / Math.sin(A)
+    const nv = 8
+    for (let k = 0; k < nv; k++) {
+      const a = -A + ((k + 0.5) / nv) * 2 * A
+      const P = K.T.W(-w / 2 + gw / 2 + 3, -6 + Math.sin(a) * Rv)
+      L.boxes.push({ x: P.x, y: K.y + h - 3 + Rv * (Math.cos(a) - Math.cos(A)) - 0.2, z: P.z, w: gw + 0.6, d: ((2 * A) / nv) * Rv + 0.15, h: 0.4, ry: p.ry || 0, rx: a, color: k % 2 ? team[0] : '#dfe3e6' })
+    }
+    sign(-w / 2 + gw / 2 + 3, -6 + gd / 2 + 0.3, h - 5.5, 18, 1.6, 'POLIDEPORTIVO', team[0], team[1])
+    B(-w / 2 + gw / 2 + 3, -6 + gd / 2 + 0.1, 6, 0.4, 0, 3.2, '#263238')
+    glow(-w / 2 + gw / 2 + 3, -6 + gd / 2 + 1.5, 3.6)
+    const cx = w / 2 - 18
+    B(cx, -14, 30, 18, 0.05, 0.05, '#3f7f9f', { flat: true })
+    sportLines(K, 'basquet', cx, -14, 0.11)
+    fenceRect(cx, -14, 31, 19, 3)
+    B(cx, 9, 22, 13, 0.05, 0.05, '#c56a3f', { flat: true })
+    K.rect(cx, 9, 18, 9, 0.11)
+    K.line(cx, 4.5, cx, 13.5, 0.11)
+    B(cx, 9, 0.06, 10, 0.05, 2.43, '#f4f4f0', { glass: false })
+    fenceRect(cx, 9, 23, 14, 3)
+    lights(cx, -14, 31, 19, 9)
+    sede(-w / 2 + gw / 2 + 3, fz + 1, 24, 6, 5.5)
+    crowd(cx, -2, 26, 6, 12)
+    return
+  }
+  if (v === 'golf') {
+    // Césped claro, calles (fairways) más claras, greens con bandera, búnkers, laguna, club house
+    B(0, 0, w, d, -0.05, 0.08, '#5aa04a', { flat: true })
+    const holes = [[-w * 0.32, -d * 0.25], [-w * 0.05, -d * 0.32], [w * 0.28, -d * 0.18], [w * 0.3, d * 0.12], [-w * 0.25, d * 0.08]]
+    let prev = [0, d / 2 - 22]
+    holes.forEach(([hx, hz], i) => {
+      const l = Math.hypot(hx - prev[0], hz - prev[1])
+      const P = K.T.W((hx + prev[0]) / 2, (hz + prev[1]) / 2)
+      L.boxes.push({ x: P.x, y: K.y + 0.03, z: P.z, w: 26, d: l, h: 0.02, ry: (p.ry || 0) + Math.atan2(hx - prev[0], hz - prev[1]), color: '#77bd5d', flat: true })
+      C(hx, hz, 11, 0.05, 0.03, '#8fd16f')
+      C(hx, hz, 0.05, 0.08, 2.4, '#ffffff')
+      B(hx + 0.4, hz, 0.8, 0.05, 1.9, 0.5, i % 2 ? '#e53935' : '#fdd835')
+      C(hx + 13, hz + 7, 4.5, 0.05, 0.03, '#e8d9a8')
+      C(hx - 9, hz - 12, 3.5, 0.05, 0.03, '#e8d9a8')
+      B(prev[0], prev[1], 6, 6, 0.06, 0.05, '#4f9a44')
+      sign(prev[0] + 4, prev[1], 0.3, 1.6, 0.9, 'HOYO ' + (i + 1), '#1b5e20', '#ffffff')
+      for (let k = 0; k < 6; k++) L.trees.push({ ...K.T.W(hx + (rnd() - 0.5) * 70, hz + (rnd() - 0.5) * 50 + 30), y: K.y, s: 0.9 + rnd() * 0.5, kind: rnd() < 0.4 ? 'conifera' : 'redondo' })
+      prev = [hx, hz]
+    })
+    C(w * 0.05, d * 0.1, 22, 0.02, 0.05, '#3d8fb8')
+    sede(0, d / 2 - 10, 30, 10, 6.5)
+    for (let k = 0; k < 4; k++) B(-10 + k * 2.2, d / 2 - 20, 1.3, 2.4, 0, 1.7, '#fafafa')
+    crowd(0, 0, w * 0.8, d * 0.7, 14)
+    return
+  }
+}
+
 function hotel(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)

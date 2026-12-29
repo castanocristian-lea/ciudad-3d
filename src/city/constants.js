@@ -49,6 +49,8 @@ export const PLACES = {
   comisaria: { label: 'Comisaría', icon: '🚓', w: 22, d: 20, h: 9 },
   salud: { label: 'Salud', icon: '🏥', w: 18, d: 14, h: 5 },
   hotel: { label: 'Hotel', icon: '🏨', w: 22, d: 24, h: 24 },
+  estadio: { label: 'Estadio', icon: '🏟️', w: 220, d: 170, h: 30, spot: true },
+  club: { label: 'Club deportivo', icon: '⚽', w: 70, d: 55, h: 8, spot: true },
   servicio: { label: 'Estación de servicio', icon: '⛽', w: 40, d: 32, h: 6 },
   bomberos: { label: 'Bomberos', icon: '🚒', w: 22, d: 24, h: 9 },
   obelisco: { label: 'Obelisco', icon: '🗼', w: 10, d: 10, h: 30, spot: true },
@@ -188,6 +190,23 @@ export const VARIANTS = {
     { id: 'mixta_chica', label: '⛽⚡ Nafta y eléctrica (chica)', w: 28, d: 24, h: 6 },
     { id: 'mixta_mediana', label: '⛽⚡ Nafta y eléctrica (mediana)', w: 44, d: 34, h: 6 },
     { id: 'mixta_grande', label: '⛽⚡ Nafta y eléctrica (grande)', w: 68, d: 48, h: 6.5 },
+  ],
+  estadio: [
+    { id: 'futbol_grande', label: '⚽ Fútbol grande (60.000, con techo)', w: 220, d: 170, h: 30 },
+    { id: 'futbol_chico', label: '⚽ Fútbol de barrio (15.000)', w: 150, d: 112, h: 14 },
+    { id: 'rugby', label: '🏉 Rugby', w: 190, d: 140, h: 22 },
+    { id: 'atletismo', label: '🏃 Atletismo (pista + fútbol)', w: 210, d: 150, h: 20 },
+    { id: 'tenis', label: '🎾 Tenis (cancha central)', w: 92, d: 80, h: 18 },
+    { id: 'arena', label: '🏀 Arena techada (básquet, vóley, shows)', w: 110, d: 110, h: 28 },
+    { id: 'beisbol', label: '⚾ Béisbol', w: 170, d: 170, h: 16 },
+  ],
+  club: [
+    { id: 'barrio', label: '⚽ Club de barrio (fútbol 5, básquet, quincho)', w: 70, d: 55, h: 8 },
+    { id: 'tenis', label: '🎾 Club de tenis (polvo de ladrillo)', w: 80, d: 62, h: 7 },
+    { id: 'natacion', label: '🏊 Club de natación (pileta olímpica)', w: 75, d: 50, h: 8 },
+    { id: 'hockey', label: '🏑 Club de hockey (sintético)', w: 115, d: 80, h: 8 },
+    { id: 'polideportivo', label: '🏐 Polideportivo (gimnasio + canchas)', w: 85, d: 62, h: 12 },
+    { id: 'golf', label: '⛳ Club de golf', w: 300, d: 200, h: 7 },
   ],
   hotel: [
     { id: 'hostal_clasico', label: '🏛 Clásico hostal (4 pisos)', w: 14, d: 18, h: 12 },
@@ -548,7 +567,7 @@ export const rowSpacing = (type, variant) => {
   if (v == null) return 0
   return typeof v === 'number' ? v : v[variant || DEFAULT_VARIANTS[type]] || Math.max(...Object.values(v))
 }
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', concesionaria: 'autos', peluqueria: 'unisex', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', concesionaria: 'autos', peluqueria: 'unisex', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', estadio: 'futbol_grande', club: 'barrio', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -675,6 +694,8 @@ export const TOOLS = [
   { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
   placeTool('estacionamiento', 'Arrastrá un rectángulo (clic = 120 m): cocheras, pasillos, faroles y autos; hacé llegar calles hasta el borde o adentro y se unen solas'),
   placeTool('servicio', 'Elegí el tipo (nafta, eléctrica o las dos) y el tamaño, y hacé clic en una manzana: mira a la calle'),
+  placeTool('estadio', 'Elegí el deporte y hacé clic donde lo quieras (queda donde hacés clic, G gira): cancha con líneas, tribunas con público, torres de luz y carteles'),
+  placeTool('club', 'Elegí el tipo de club y hacé clic donde lo quieras (G gira): canchas, sede, alambrado, luces y socios'),
   placeTool('hotel', 'Elegí tamaño y estilo y hacé clic en una manzana: hotel mirando a la calle, con marquesina, cartel y ventanas'),
   placeTool('salud', 'Elegí qué (salita, consultorios, laboratorio, ambulancias, clínica, maternidad, sanatorio, hospital…) y hacé clic en una manzana: mira a la calle'),
   placeTool('comisaria', 'Elegí el tamaño y hacé clic en una manzana (mira a la calle)'),
@@ -729,7 +750,7 @@ export const GROUPS = [
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', 'servicio', 'estacionamiento', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
-  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'hotel', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
+  { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad, deporte e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'hotel', 'comisaria', 'bomberos', 'carcel', '§Deporte', 'estadio', 'club', '§Industria', 'industria', 'parqueIndustrial'] },
   { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'shopping', 'kiosco', 'farmacia', 'peluqueria', 'concesionaria', 'banco', 'cajero', 'puesto'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'mastil', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },
