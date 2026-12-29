@@ -1178,6 +1178,8 @@ export function buildLayout(doc) {
   }
 
   // Manzanas
+  // Lotes (para que los caminos de acceso de las industrias no crucen otro lote)
+  L.__lotQuads = Object.values(doc.blocks).map((b) => b.n.map((n) => doc.nodes[n]).filter(Boolean)).filter((q) => q.length === 4)
   for (const [id, block] of Object.entries(doc.blocks)) {
     const { ring, corners } = blockRing(doc, block)
     const top = block.n.reduce((s, n) => s + doc.nodes[n].y, 0) / 4 + SIDEWALK_H
@@ -10966,15 +10968,37 @@ const industryMark = (L) => Object.fromEntries(IND_LISTS.map((k) => [k, (L[k] ||
 function industryFront(rnd, F, L, mark) {
   const C = [F.P(0, 0), F.P(1, 0), F.P(1, 1), F.P(0, 1)]
   const mid = F.P(0.5, 0.5)
+  // 29/12 "que no quede ninguna fábrica sin conectar": el frente es el lado cuya salida derecha a la calle no cruza otro
+  // lote; si ninguno la tiene (fábrica detrás de otras o lejos), el lado más cerca de una calle con salida libre y un
+  // camino de acceso (A* en grilla de 8 m esquivando lotes) hasta la calle visible más cercana (≤ 400 m).
+  const quads = (L.__lotQuads || []).filter((q) => !inQuad4(q, mid.x, mid.z))
+  const blockedAt = (x, z, pad = 1.5) => quads.some((q) => inQuad4(q, x, z, pad))
+  const clearSeg = (P, Qp) => {
+    const n = Math.ceil(Math.hypot(Qp.x - P.x, Qp.z - P.z) / 3)
+    for (let k = 0; k <= n; k++) if (blockedAt(P.x + ((Qp.x - P.x) * k) / n, P.z + ((Qp.z - P.z) * k) / n)) return false
+    return true
+  }
   let fr = null
+  let alt = null
   for (let i = 0; i < 4; i++) {
     const A = C[i]
     const B = C[(i + 1) % 4]
     const M = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 }
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    let ox = -(B.z - A.z) / l
+    let oz = (B.x - A.x) / l
+    if ((mid.x - M.x) * ox + (mid.z - M.z) * oz > 0) (ox = -ox), (oz = -oz)
+    const out = { x: M.x + ox * 6, z: M.z + oz * 6 }
+    if (blockedAt(out.x, out.z, 0)) continue
     const rn = roadNear(L, M.x, M.z, true, 120)
-    if (!rn || rn.lane === 'tren' || rn.lane === 'tranvia') continue
-    if (!fr || rn.dist < fr.rn.dist) fr = { A, B, M, rn }
+    // Bajada derecha solo si la calle está cerca (≤ 70 m); más lejos va el camino de acceso
+    if (rn && rn.dist - rn.half < 70 && rn.lane !== 'tren' && rn.lane !== 'tranvia' && clearSeg(out, rn.closest)) {
+      if (!fr || rn.dist < fr.rn.dist) fr = { A, B, M, rn }
+    }
+    const rf = roadNear(L, out.x, out.z, true, 400)
+    if (rf && rf.lane !== 'tren' && rf.lane !== 'tranvia' && (!alt || rf.dist < alt.rn.dist)) alt = { A, B, M, rn: rf, routed: true }
   }
+  if (!fr) fr = alt
   if (!fr) return
   const { A, B } = fr
   const Ls = Math.hypot(B.x - A.x, B.z - A.z)
@@ -11001,6 +11025,7 @@ function industryFront(rnd, F, L, mark) {
   const pedZ = { s0: pg - 2.5, s1: pg + 2.5, d0: 0, d1: 14 }
   if (truckZ.s1 > Ls - 3) return
   const zones = [park, truckZ, pedZ]
+  const gone = []
   // Saca lo del generador que cae en esos lugares (y el cerco viejo sobre el frente)
   const local = (x, z) => ({ s: (x - A.x) * ux + (z - A.z) * uz, d: (x - A.x) * nx + (z - A.z) * nz })
   for (const k of IND_LISTS) {
@@ -11010,6 +11035,36 @@ function industryFront(rnd, F, L, mark) {
     for (let i = mark[k] || 0; i < arr.length; i++) {
       const it = arr[i]
       const q = local(it.x, it.z)
+      // Galpón grande alineado con el frente que pisa un lugar: se recorta del lado del frente (antes se borraba entero)
+      if (k !== 'cyls' && k !== 'trees' && (it.w || 0) * (it.d || 0) >= 100) {
+        const da = (it.ry || 0) - ryIn
+        const par = Math.abs(Math.sin(da)) < 0.05
+        const per = Math.abs(Math.cos(da)) < 0.05
+        if (par || per) {
+          const es = par ? it.w : it.d
+          const ed = par ? it.d : it.w
+          const r0 = { s0: q.s - es / 2, s1: q.s + es / 2, d0: q.d - ed / 2, d1: q.d + ed / 2 }
+          const hit = zones.filter((Z) => r0.s1 > Z.s0 - 1 && r0.s0 < Z.s1 + 1 && r0.d1 > Z.d0 - 1 && r0.d0 < Z.d1 + 1)
+          if (hit.length) {
+            const nd0 = Math.max(...hit.map((Z) => Z.d1 + 3))
+            if (r0.d1 - nd0 >= 8) {
+              const nd = r0.d1 - nd0
+              const cd = (nd0 + r0.d1) / 2
+              const cq = Q(q.s, cd)
+              it.x = cq.x
+              it.z = cq.z
+              if (par) it.d = nd
+              else it.w = nd
+              keep.push(it)
+              continue
+            }
+          }
+          if (!hit.length) {
+            keep.push(it)
+            continue
+          }
+        }
+      }
       const rr = Math.min(6, Math.max(it.w || 0, it.d || 0, (it.r || 0) * 2) / 2)
       let inZone = zones.some((Z) => q.s > Z.s0 - rr && q.s < Z.s1 + rr && q.d > Z.d0 - rr - 1 && q.d < Z.d1 + rr)
       // Piezas largas (caños entre tanques, cintas): se mira todo su largo, no solo el centro
@@ -11025,8 +11080,26 @@ function industryFront(rnd, F, L, mark) {
       }
       const oldFence = k === 'boxes' && it.h >= 1.5 && it.h <= 3 && Math.min(it.w, it.d) < 0.6 && Math.abs(q.d) < 1.5
       if (!inZone && !oldFence) keep.push(it)
+      else if ((it.w || 0) * (it.d || 0) >= 100 && it.h >= 3) gone.push(it)
     }
     L[k] = keep
+  }
+  // Lo pegado a un galpón que se sacó (portones, nervios, techos, chimeneas) también se va: antes quedaban paneles y
+  // postes sueltos parados en el patio
+  if (gone.length) {
+    const near = (it) =>
+      gone.some((b) => {
+        const dx = it.x - b.x
+        const dz = it.z - b.z
+        const c = Math.cos(b.ry || 0)
+        const sn = Math.sin(b.ry || 0)
+        return Math.abs(dx * c - dz * sn) < b.w / 2 + 1.5 && Math.abs(dx * sn + dz * c) < b.d / 2 + 1.5
+      })
+    for (const k of IND_LISTS) {
+      const arr = L[k]
+      if (!arr) continue
+      L[k] = arr.filter((it, i) => i < (mark[k] || 0) || it.keep || !near(it))
+    }
   }
   // Cerco del frente en paños de 6 m con huecos en los portones
   const gaps = [[park.s0 + 2, park.s0 + 9], [pedZ.s0, pedZ.s1], [truckZ.s0 + 1, truckZ.s1 - 1]]
@@ -11041,8 +11114,47 @@ function industryFront(rnd, F, L, mark) {
     bx((s + s1) / 2, 0.3, s1 - s, 0.12, y, 2.2, '#8a8f94')
   }
   // Bajada de asfalto desde un punto del frente hasta el cordón de la calle (+ calle oculta para manejar)
+  // Camino de acceso (frente sin calle derecha): recorrido por fuera del cerco hasta la calle
+  let access = null
+  if (fr.routed) {
+    const X0 = Q(Ls / 2, -6)
+    access = routeToRoad(L, X0, blockedAt)
+    if (access) {
+      const pts = [Q(4, -6), Q(Ls - 4, -6)]
+      const W = 8
+      const seg = (P, R2) => {
+        const l = Math.hypot(R2.x - P.x, R2.z - P.z)
+        if (l < 0.5) return
+        const ry = Math.atan2(R2.x - P.x, R2.z - P.z)
+        L.boxes.push({ x: (P.x + R2.x) / 2, y: y - 0.12, z: (P.z + R2.z) / 2, w: W, d: l + W, h: 0.28, ry, color: '#3a3c40', keep: true })
+        ;(L.driveAreas ||= []).push({ x: (P.x + R2.x) / 2, z: (P.z + R2.z) / 2, ry, w: W, d: l + W, y: y + 0.1, noAuto: true })
+        L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [P, R2]) > W / 2 + 1)
+        // Faroles a un costado cada 30 m
+        for (let d = 10; d < l; d += 30) {
+          const t = d / l
+          const nx2 = -(R2.z - P.z) / l
+          const nz2 = (R2.x - P.x) / l
+          L.lamps.push({ x: P.x + (R2.x - P.x) * t + nx2 * (W / 2 + 0.8), y, z: P.z + (R2.z - P.z) * t + nz2 * (W / 2 + 0.8), modern: true, ry: Math.atan2(-nx2, -nz2) })
+        }
+      }
+      seg(pts[0], pts[1])
+      const path = access.path
+      for (let i = 0; i < path.length - 1; i++) seg(path[i], path[i + 1])
+      const last = path[path.length - 1]
+      seg(last, access.rn.closest)
+      // Cartel en la boca del camino
+      const sgp = access.rn.closest
+      L.signs.push({ x: last.x, y: y + 2.8, z: last.z, ry: Math.atan2(sgp.x - last.x, sgp.z - last.z), w: 3.6, h: 0.6, text: '🏭 ACCESO PLANTA', bg: '#f9a825', fg: '#111111' })
+    }
+  }
   const driveway = (s, w) => {
     const G = Q(s, 0)
+    if (access) {
+      const O = Q(s, -6)
+      L.boxes.push({ x: (G.x + O.x) / 2, y: y - 0.12, z: (G.z + O.z) / 2, w, d: 6, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true })
+      ;(L.driveAreas ||= []).push({ x: (G.x + O.x) / 2, z: (G.z + O.z) / 2, ry: ryIn, w, d: 7, y: y + 0.1, noAuto: true })
+      return
+    }
     const rn = roadNear(L, G.x, G.z, true, 120)
     if (!rn) return
     const dep = Math.max(0.5, Math.min(110, rn.dist - rn.half + 0.3))
@@ -11087,7 +11199,7 @@ function industryFront(rnd, F, L, mark) {
     L.signs.push({ ...sg, y: y + 2.2, ry: ryIn + Math.PI, w: 3.2, h: 0.5, text: 'INGRESO PERSONAL', bg: '#1e4f9a', fg: '#ffffff' })
     bx(pg, pedZ.d1 / 2, 3, pedZ.d1, y, 0.06, '#c9c3b8')
     L.lamps.push({ ...Q(pg + 3, 1), y })
-    const rn = roadNear(L, Q(pg, 0).x, Q(pg, 0).z, true, 120)
+    const rn = access ? null : roadNear(L, Q(pg, 0).x, Q(pg, 0).z, true, 120)
     if (rn) {
       const dep = Math.max(0.3, rn.dist - rn.half - SIDEWALK_W)
       if (dep > 0.6) bx(pg, -dep / 2, 3, dep, y - 0.45, 0.6, '#c9c3b8', { keep: true })
@@ -11127,8 +11239,17 @@ function industryFront(rnd, F, L, mark) {
     // Camino de los camiones que llegan (solo camiones, Traffic indDock): de la calle (se parte ahí, gasLinks) al
     // muelle del fondo del playón; ahí cargan 15–30 s y vuelven
     const G0 = Q(tg, 0)
-    const rnT = roadNear(L, G0.x, G0.z, true, 120)
-    if (rnT && !rnT.hidden) {
+    const rnT = access ? null : roadNear(L, G0.x, G0.z, true, 120)
+    if (access) {
+      const n = (L.__ind = (L.__ind || 0) + 1)
+      const P0 = access.rn.closest
+      const py = access.rn.yAt(P0.x, P0.z)
+      const Yd = Q(tg, Math.max(8, D - 4))
+      const path = access.path.slice().reverse().map((q) => ({ x: q.x, y: y + 0.1, z: q.z }))
+      const gk = 'ind:' + n + ':g'
+      L.roads.push({ key: 'ind:' + n + ':dock', pts: [{ x: P0.x, y: py, z: P0.z }, ...path, { ...Q(tg, -6), y: y + 0.1 }, { ...G0, y: y + 0.1 }, { ...Yd, y: y + 0.1 }], half: 3.5, hidden: true, a: gk, b: 'ind:' + n + ':end', indDock: true })
+      ;(L.gasLinks ||= []).push({ at: [[P0, access.rn.key, gk]] })
+    } else if (rnT && !rnT.hidden) {
       const n = (L.__ind = (L.__ind || 0) + 1)
       const P0 = rnT.closest
       const O = { x: G0.x - nx * Math.max(0.5, rnT.dist - rnT.half + 0.3), z: G0.z - nz * Math.max(0.5, rnT.dist - rnT.half + 0.3) }
@@ -11140,6 +11261,93 @@ function industryFront(rnd, F, L, mark) {
     }
     ;(L.indZones ||= []).push({ x: mid.x, z: mid.z, r: Math.max(Ls, deep) * 0.8 + 60 })
   }
+  // Para las luces del patio: no en estacionamiento, playón, entrada de personal ni pegadas al cerco del frente
+  return (x, z) => {
+    const q = local(x, z)
+    return q.d < 5 || zones.some((Z) => q.s > Z.s0 - 2 && q.s < Z.s1 + 2 && q.d > Z.d0 - 3 && q.d < Z.d1 + 2)
+  }
+}
+
+// Punto dentro de un cuadrilátero (convexo, cualquier sentido), con margen pad hacia afuera
+function inQuad4(q, x, z, pad = 0) {
+  let sg = 0
+  for (let i = 0; i < 4; i++) {
+    const A = q[i]
+    const B = q[(i + 1) % 4]
+    const l = Math.hypot(B.x - A.x, B.z - A.z) || 1
+    const c = ((B.x - A.x) * (z - A.z) - (B.z - A.z) * (x - A.x)) / l
+    if (Math.abs(c) <= pad) continue
+    const s = Math.sign(c)
+    if (sg && s !== sg) return false
+    sg = s
+  }
+  return true
+}
+
+// Camino de X hasta la calle visible más cercana esquivando lotes: A* en grilla de 8 m (radio 420 m); devuelve
+// { path (puntos de quiebre, desde X), rn } o null
+function routeToRoad(L, X, blockedAt) {
+  const S = 8
+  const R = 420
+  const N = Math.ceil(R / S)
+  const key = (i, j) => (i + N) * 4096 + (j + N)
+  const P = (i, j) => ({ x: X.x + i * S, z: X.z + j * S })
+  const goal = new Map()
+  const isGoal = (i, j) => {
+    const k = key(i, j)
+    if (goal.has(k)) return goal.get(k)
+    const q = P(i, j)
+    const rn = roadNear(L, q.x, q.z, true, 14)
+    const ok = rn && rn.lane !== 'tren' && rn.lane !== 'tranvia' && rn.dist < rn.half + 6 ? rn : null
+    goal.set(k, ok)
+    return ok
+  }
+  const open = [[0, 0, 0, 0]]
+  const from = new Map([[key(0, 0), null]])
+  const cost = new Map([[key(0, 0), 0]])
+  let end = null
+  let it = 0
+  while (open.length && it++ < 30000) {
+    let bi = 0
+    for (let k = 1; k < open.length; k++) if (open[k][3] < open[bi][3]) bi = k
+    const [i, j] = open[bi]
+    open.splice(bi, 1)
+    const rn = isGoal(i, j)
+    if (rn) {
+      end = { i, j, rn }
+      break
+    }
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const a = i + di
+      const b = j + dj
+      if (Math.abs(a) > N || Math.abs(b) > N) continue
+      const q = P(a, b)
+      if (blockedAt(q.x, q.z, 4.5)) continue
+      const k = key(a, b)
+      // Doblar cuesta (caminos rectos)
+      const pk = from.get(key(i, j))
+      const turn = pk && (pk[0] !== i - di || pk[1] !== j - dj) ? 1.5 : 0
+      const c = cost.get(key(i, j)) + 1 + turn
+      if (cost.has(k) && cost.get(k) <= c) continue
+      cost.set(k, c)
+      from.set(k, [i, j])
+      open.push([a, b, c, c + Math.hypot(a, b) * 0.2])
+    }
+  }
+  if (!end) return null
+  const cells = []
+  for (let c = [end.i, end.j]; c; c = from.get(key(c[0], c[1]))) cells.unshift(c)
+  // Solo los quiebres
+  const path = [P(0, 0)]
+  for (let k = 1; k < cells.length - 1; k++) {
+    const a = cells[k - 1]
+    const b = cells[k + 1]
+    if (a[0] !== b[0] && a[1] !== b[1]) path.push(P(cells[k][0], cells[k][1]))
+  }
+  path.push(P(end.i, end.j))
+  const q = path[path.length - 1]
+  const rn = roadNear(L, q.x, q.z, true, 20)
+  return rn ? { path, rn } : null
 }
 
 // Humo y detalles de industrias (28/12 "que hagan humo y cosas más reales"): chimeneas de ladrillo del generador →
@@ -11174,14 +11382,96 @@ function industrySmoke(rnd, L, mark) {
   }
 }
 
+// Fábricas más reales (29/12): en cada galpón grande (h ≥ 6, ≥ 300 m²) del generador: chapa acanalada (nervios
+// verticales c/2 m en los lados largos), franja de ventanas alta, portones enrollables con topes y alero en el lado
+// que da a la calle interna (+z local), cartel con el nombre de la empresa, pallets y un contenedor junto a los portones.
+const FIRMS = ['METALÚRGICA GOVINDA', 'LOGÍSTICA DEL SUR', 'ALIMENTOS PAMPA', 'PLÁSTICOS VLTAVA', 'TEXTIL BOHEMIA', 'QUÍMICA DEL PLATA', 'ACEROS MORAVA', 'PAPELERA CENTRAL', 'FRIGORÍFICO LA ESTANCIA', 'CERVECERÍA GOVINDA', 'VIDRIOS KRUMLOV', 'ENVASES ANDINOS']
+function industryDetail(rnd, L, mark) {
+  const sheds = []
+  for (const k of ['boxes', 'shops', 'towers']) for (let i = mark[k] || 0; i < L[k].length; i++) {
+    const b = L[k][i]
+    if (b.h >= 6 && b.w * b.d >= 300 && !b.keep && !b.rx) sheds.push(b)
+  }
+  let firm = Math.floor(rnd() * FIRMS.length)
+  for (const b0 of sheds.slice(0, 16)) {
+    // Lado largo = local x
+    const b = b0.w >= b0.d ? b0 : { ...b0, w: b0.d, d: b0.w, ry: b0.ry + Math.PI / 2 }
+    const y = b.y
+    const H = b.h
+    const dark = '#6f777d'
+    const put = (ox, oz, w, d, by, h, color, extra) => {
+      const q = shift(b, ox, oz)
+      L.boxes.push({ x: q.x, y: by, z: q.z, w, d, h, ry: b.ry, color, ...(extra || {}) })
+    }
+    // Nervios de chapa en los dos lados largos
+    for (const sd of [-1, 1]) for (let ox = -b.w / 2 + 1; ox < b.w / 2 - 0.5; ox += 2) put(ox, sd * (b.d / 2 + 0.04), 0.14, 0.08, y + 0.6, H - 0.7, dark)
+    // Franja de ventanas alta
+    for (const sd of [-1, 1]) put(0, sd * (b.d / 2 + 0.06), b.w * 0.86, 0.06, y + H - 2.2, 1.1, '#4f6b7d')
+    // Zócalo de hormigón
+    for (const sd of [-1, 1]) put(0, sd * (b.d / 2 + 0.05), b.w, 0.1, y, 0.6, '#a9a59c')
+    // Portones enrollables + topes + alero (lado +z)
+    const nD = Math.max(1, Math.min(6, Math.floor((b.w - 6) / 8)))
+    const z0 = b.d / 2 + 0.08
+    for (let k = 0; k < nD; k++) {
+      const ox = -((nD - 1) * 8) / 2 + k * 8
+      put(ox, z0, 4.2, 0.12, y, 4.6, '#9aa3a9')
+      for (let r = 1; r < 6; r++) put(ox, z0 + 0.03, 4.2, 0.03, y + r * 0.78, 0.05, '#7b848a')
+      put(ox, z0, 4.6, 0.16, y + 4.6, 0.3, '#f2b632')
+      for (const sx of [-1, 1]) put(ox + sx * 1.7, z0 + 0.2, 0.35, 0.3, y + 0.9, 0.4, '#1c1c1c')
+      L.lamps.push({ ...shift(b, ox, z0 + 0.4), y: y + 5.4 - 5.85, bare: true })
+    }
+    put(0, b.d / 2 + 1.6, Math.min(b.w - 2, nD * 8 + 2), 3.2, y + 5.3, 0.18, '#59626a')
+    // Cartel con el nombre
+    const sp = shift(b, -b.w * 0.22, b.d / 2 + 0.12)
+    L.signs.push({ x: sp.x, y: y + H - 3.4, z: sp.z, ry: b.ry, w: Math.min(14, b.w * 0.4), h: 1.2, text: FIRMS[firm++ % FIRMS.length], bg: '#ffffff', fg: '#1d3557' })
+    // Pallets y contenedor junto a los portones
+    for (let k = 0; k < 3; k++) {
+      const ox = b.w / 2 - 3 - k * 1.5
+      const n = 1 + Math.floor(rnd() * 3)
+      for (let j = 0; j < n; j++) put(ox, b.d / 2 + 5, 1.2, 1.0, y + j * 0.75, 0.14, '#a07a4e'), put(ox, b.d / 2 + 5, 1.1, 0.9, y + 0.14 + j * 0.75, 0.6, pick(rnd, ['#c9b48c', '#8d6e4f', '#d8d2c4']))
+    }
+    if (b.w > 30 && rnd() < 0.7) put(-b.w / 2 + 4, b.d / 2 + 7, 2.44, 6.06, y, 2.6, pick(rnd, ['#b3261e', '#1d5c96', '#2e7d32', '#e08a1e']))
+  }
+}
+
+// Luces de los patios (29/12 "las fábricas que tengan parking o lugares descubiertos, sumales luces"): columnas
+// modernas en grilla de ~30 m donde no hay nada construido (a ≥ 3 m de lo del generador), mirando al centro del lote
+function industryLights(rnd, F, L, mark, inFront) {
+  const solids = []
+  for (const k of ['boxes', 'shops', 'towers']) for (let i = mark[k] || 0; i < L[k].length; i++) {
+    const b = L[k][i]
+    if (b.h > 1) solids.push(b)
+  }
+  const cyl = (L.cyls || []).slice(mark.cyls || 0)
+  const free = (x, z) =>
+    !solids.some((b) => {
+      const dx = x - b.x
+      const dz = z - b.z
+      const c = Math.cos(b.ry || 0)
+      const s = Math.sin(b.ry || 0)
+      return Math.abs(dx * c - dz * s) < b.w / 2 + 3 && Math.abs(dx * s + dz * c) < b.d / 2 + 3
+    }) && !cyl.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 3)
+  const M = F.P(0.5, 0.5)
+  const nu = Math.max(2, Math.round(F.lenU / 30))
+  const nv = Math.max(2, Math.round(F.lenV / 30))
+  for (let a = 0; a <= nu; a++)
+    for (let b = 0; b <= nv; b++) {
+      const q = F.P(0.04 + (0.92 * a) / nu, 0.04 + (0.92 * b) / nv)
+      if (!free(q.x, q.z) || inFront?.(q.x, q.z)) continue
+      L.lamps.push({ x: q.x, y: F.y, z: q.z, modern: true, ry: Math.atan2(M.x - q.x, M.z - q.z), indYard: true })
+    }
+}
+
 function yard(F, L, color = '#8c8c84') {
   L.boxes.push({ ...F.box(0, 1, 0, 1), h: 0.05, color })
 }
 
+// Camión estacionado de verdad (29/12 "que no haya camiones falsos cuadrados": antes 2 cajas de colores): L.cars
+// camion parked + lotCar (se ve como el camión que circula y se puede manejar)
 function truck(rnd, L, b, ox, oz) {
   const t = shift(b, ox, oz)
-  L.boxes.push({ ...shift(t, 0, 6.2), y: b.y, w: 2.5, d: 2.6, h: 3, color: pick(rnd, CAR_COLORS) })
-  L.boxes.push({ ...t, y: b.y, w: 2.6, d: 10, h: 3.8, color: pick(rnd, ['#eeeeee', '#d0d0d0', '#b71c1c', '#1565c0']) })
+  const c = shift(t, 0, 1.2)
+  L.cars.push({ x: c.x, y: b.y + 0.1, z: c.z, ry: (b.ry || 0) + (rnd() < 0.5 ? 0 : Math.PI), kind: 'camion', color: pick(rnd, ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e']), parked: true, lotCar: true })
 }
 
 const INDUSTRY = {
@@ -12279,14 +12569,18 @@ const GENERATORS = {
     const kind = v === 'mezcla' ? pick(rnd, Object.keys(INDUSTRY)) : v
     INDUSTRY[kind](rnd, F, L)
     industrySmoke(rnd, L, mark)
-    industryFront(rnd, F, L, mark)
+    const inFront = industryFront(rnd, F, L, mark)
+    industryDetail(rnd, L, mark)
+    industryLights(rnd, F, L, mark, inFront)
   },
 
   parqueIndustrial(rnd, F, L) {
     const mark = industryMark(L)
     GENERATORS.__parqueIndustrial(rnd, F, L)
     industrySmoke(rnd, L, mark)
-    industryFront(rnd, F, L, mark)
+    const inFront = industryFront(rnd, F, L, mark)
+    industryDetail(rnd, L, mark)
+    industryLights(rnd, F, L, mark, inFront)
   },
 
   __parqueIndustrial(rnd, F, L) {

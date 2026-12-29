@@ -5211,67 +5211,111 @@ export function setName(doc, kind, id, name) {
   return { ...doc, [coll]: { ...doc[coll], [id]: { ...item, name: name || undefined, autoName: name ? false : item.autoName } } }
 }
 
-// Filas de luminarias pegadas (28/12): luminarias del mismo tipo y variante a < 3 m una de otra (fila arrastrada con
-// el paso viejo) forman un grupo; en cada grupo se ordenan a lo largo de la fila y quedan la primera y las que están a
-// ≥ rowSpacing de la última que quedó (el resto se saca). Las sueltas no se tocan. Idempotente.
+// Filas de luminarias pegadas (28/12, v2 29/12 "con tanto ida y vuelta de luces quedaron muchas pegadas, dejá una
+// tirada lógica de cada lado"): (1) de las luminarias del mismo tipo a < 4,5 m de otra más vieja (ida y vuelta = fila
+// repetida al lado) queda la más vieja; (2) las que quedan a < 0,6·paso de otra (fila con paso corto) forman un grupo;
+// el grupo se recorre en cadena (vecino más cercano desde una punta, sigue esquinas en L) y quedan las que caen cerca
+// de cada múltiplo del paso de esa variante (rowSpacing) a lo largo del recorrido. Las sueltas no se tocan. Idempotente.
 function spaceLampRows(doc) {
-  const L = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'luminaria' && p.x != null)
+  let L = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'luminaria' && p.x != null)
   if (L.length < 2) return doc
+  const idn = (id) => +String(id).replace(/\D/g, '') || 0
+  L.sort((a, b) => idn(a[0]) - idn(b[0]))
+  let places = null
+  const drop = (id) => {
+    places ||= { ...doc.places }
+    delete places[id]
+  }
+  const gridOf = (arr, C) => {
+    const g = new Map()
+    arr.forEach(([, p], i) => {
+      const k = Math.floor(p.x / C) + ',' + Math.floor(p.z / C)
+      if (!g.has(k)) g.set(k, [])
+      g.get(k).push(i)
+    })
+    return g
+  }
+  const around = (g, C, p, fn) => {
+    const gx = Math.floor(p.x / C)
+    const gz = Math.floor(p.z / C)
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of g.get(gx + a + ',' + (gz + b)) || []) fn(j)
+  }
+  // (1) Repetidas al lado
+  {
+    const C = 8
+    const kept = []
+    const g = new Map()
+    for (const e of L) {
+      const p = e[1]
+      let dup = false
+      const gx = Math.floor(p.x / C)
+      const gz = Math.floor(p.z / C)
+      for (let a = -1; a <= 1 && !dup; a++) for (let b = -1; b <= 1 && !dup; b++)
+        for (const q of g.get(gx + a + ',' + (gz + b)) || []) if ((q.variant || '') === (p.variant || '') && Math.hypot(q.x - p.x, q.z - p.z) < 4.5) dup = true
+      if (dup) {
+        drop(e[0])
+        continue
+      }
+      kept.push(e)
+      const k = gx + ',' + gz
+      if (!g.has(k)) g.set(k, [])
+      g.get(k).push(p)
+    }
+    L = kept
+  }
+  // (2) Filas con paso corto
   const par = L.map((_, i) => i)
   const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])))
-  const grid = new Map()
-  L.forEach(([, p], i) => {
-    const k = Math.floor(p.x / 4) + ',' + Math.floor(p.z / 4)
-    if (!grid.has(k)) grid.set(k, [])
-    grid.get(k).push(i)
-  })
-  L.forEach(([, p], i) => {
-    const gx = Math.floor(p.x / 4)
-    const gz = Math.floor(p.z / 4)
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++)
-      for (const j of grid.get(gx + a + ',' + (gz + b)) || []) {
-        if (j <= i) continue
-        const q = L[j][1]
-        if ((q.variant || '') === (p.variant || '') && Math.hypot(q.x - p.x, q.z - p.z) < 3) par[find(i)] = find(j)
-      }
-  })
+  const C = 20
+  const grid = gridOf(L, C)
+  L.forEach(([, p], i) =>
+    around(grid, C, p, (j) => {
+      if (j <= i) return
+      const q = L[j][1]
+      const step = Math.max(6, rowSpacing('luminaria', p.variant))
+      if ((q.variant || '') === (p.variant || '') && Math.hypot(q.x - p.x, q.z - p.z) < step * 0.6) par[find(i)] = find(j)
+    }),
+  )
   const groups = new Map()
   L.forEach((_, i) => {
     const r = find(i)
     if (!groups.has(r)) groups.set(r, [])
     groups.get(r).push(i)
   })
-  let places = null
   for (const g of groups.values()) {
     if (g.length < 2) continue
-    const pts = g.map((i) => L[i][1])
-    // Eje de la fila = de punta a punta (los dos más lejanos)
-    let A = pts[0]
-    let B = pts[0]
-    for (const p of pts) if (Math.hypot(p.x - A.x, p.z - A.z) > Math.hypot(B.x - A.x, B.z - A.z)) B = p
-    A = B
-    for (const p of pts) if (Math.hypot(p.x - B.x, p.z - B.z) > Math.hypot(A.x - B.x, A.z - B.z)) A = p
-    const ux = B.x - A.x
-    const uz = B.z - A.z
-    const ord = [...g].sort((i, j) => (L[i][1].x - A.x) * ux + (L[i][1].z - A.z) * uz - ((L[j][1].x - A.x) * ux + (L[j][1].z - A.z) * uz))
-    const step = Math.max(6, rowSpacing('luminaria', L[g[0]][1].variant))
-    // Repartidas parejo de punta a punta: n = largo / paso + 1, en cada lugar queda la más cercana
-    const len = Math.hypot(ux, uz)
+    const P = (i) => L[i][1]
+    const step = Math.max(6, rowSpacing('luminaria', P(g[0]).variant))
+    // Punta: la más lejana de cualquiera; cadena por vecino más cercano
+    const far = (from) => g.reduce((b, i) => (Math.hypot(P(i).x - P(from).x, P(i).z - P(from).z) > Math.hypot(P(b).x - P(from).x, P(b).z - P(from).z) ? i : b), g[0])
+    const start = far(far(g[0]))
+    const left = new Set(g)
+    left.delete(start)
+    const chain = [start]
+    const sAt = [0]
+    while (left.size) {
+      const c = P(chain[chain.length - 1])
+      let bi = null
+      let bd = Infinity
+      for (const i of left) {
+        const d = Math.hypot(P(i).x - c.x, P(i).z - c.z)
+        if (d < bd) (bd = d), (bi = i)
+      }
+      left.delete(bi)
+      chain.push(bi)
+      sAt.push(sAt[sAt.length - 1] + bd)
+    }
+    const len = sAt[sAt.length - 1]
     const n = Math.max(2, Math.round(len / step) + 1)
-    if (n >= ord.length) continue
-    const sOf = (i) => ((L[i][1].x - A.x) * ux + (L[i][1].z - A.z) * uz) / (len || 1)
+    if (n >= chain.length) continue
     const keep = new Set()
     for (let k = 0; k < n; k++) {
       const t = (len * k) / (n - 1)
-      let bi = null
-      for (const i of ord) if (!keep.has(i) && (bi == null || Math.abs(sOf(i) - t) < Math.abs(sOf(bi) - t))) bi = i
-      keep.add(bi)
+      let bi = 0
+      for (let m = 1; m < chain.length; m++) if (Math.abs(sAt[m] - t) < Math.abs(sAt[bi] - t)) bi = m
+      keep.add(chain[bi])
     }
-    for (const i of ord) {
-      if (keep.has(i)) continue
-      places ||= { ...doc.places }
-      delete places[L[i][0]]
-    }
+    for (const i of g) if (!keep.has(i)) drop(L[i][0])
   }
   return places ? { ...doc, places } : doc
 }
