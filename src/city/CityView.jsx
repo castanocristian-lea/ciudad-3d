@@ -823,20 +823,62 @@ function useCuts(cuts) {
     const ox = cuts?.length ? (bx0 + bx1) / 2 - side / 2 : -WORLD / 2
     const oz = cuts?.length ? (bz0 + bz1) / 2 - side / 2 : -WORLD / 2
     cutUniforms.uCutBox.value.set(ox, oz, side)
-    const k = CUT_N / side
+    // Mosaico: la grilla más fina (128…8) cuyas celdas con hueco entran en las 256 parcelas del atlas
+    const bb = (cuts || []).map((c) => {
+      const r = Math.hypot(c.w, c.d) / 2
+      return [c.x - r - ox, c.z - r - oz, c.x + r - ox, c.z + r - oz]
+    })
+    let G = 8
+    let cells = new Map()
+    for (const g of [128, 64, 32, 16, 8]) {
+      const m = new Map()
+      const ts = side / g
+      for (const [x0, z0, x1, z1] of bb)
+        for (let tz = Math.max(0, Math.floor(z0 / ts)); tz <= Math.min(g - 1, Math.floor(z1 / ts)); tz++)
+          for (let tx = Math.max(0, Math.floor(x0 / ts)); tx <= Math.min(g - 1, Math.floor(x1 / ts)); tx++) if (!m.has(tz * g + tx)) m.set(tz * g + tx, m.size)
+      if (m.size <= 256 || g === 8) {
+        G = g
+        cells = m
+        break
+      }
+    }
+    cutUniforms.uCutG.value = G
+    const idx = cutUniforms.uCutIdx.value
+    idx.image.data.fill(0)
+    for (const [cell, slot] of cells) {
+      if (slot >= 256) continue
+      const o = ((Math.floor(cell / G)) * 128 + (cell % G)) * 4
+      idx.image.data[o] = slot % 16
+      idx.image.data[o + 1] = Math.floor(slot / 16)
+      idx.image.data[o + 2] = 255
+    }
+    idx.needsUpdate = true
+    const ts = side / G
+    const TP = 256
     for (const c of cuts || []) {
       const co = Math.cos(c.ry)
       const si = Math.sin(c.ry)
       const r = Math.hypot(c.w, c.d) / 2
-      const x0 = Math.max(0, Math.floor((c.x - r - ox) * k))
-      const x1 = Math.min(CUT_N - 1, Math.ceil((c.x + r - ox) * k))
-      const z0 = Math.max(0, Math.floor((c.z - r - oz) * k))
-      const z1 = Math.min(CUT_N - 1, Math.ceil((c.z + r - oz) * k))
-      for (let iz = z0; iz <= z1; iz++)
-        for (let ix = x0; ix <= x1; ix++) {
-          const dx = (ix + 0.5) / k + ox - c.x
-          const dz = (iz + 0.5) / k + oz - c.z
-          if (Math.abs(dx * co - dz * si) < c.w / 2 && Math.abs(dx * si + dz * co) < c.d / 2) data[iz * CUT_N + ix] = 255
+      for (let tz = Math.max(0, Math.floor((c.z - r - oz) / ts - 0.01)); tz <= Math.min(G - 1, Math.floor((c.z + r - oz) / ts + 0.01)); tz++)
+        for (let tx = Math.max(0, Math.floor((c.x - r - ox) / ts - 0.01)); tx <= Math.min(G - 1, Math.floor((c.x + r - ox) / ts + 0.01)); tx++) {
+          const slot = cells.get(tz * G + tx)
+          if (slot == null || slot >= 256) continue
+          const sx0 = (slot % 16) * TP
+          const sz0 = Math.floor(slot / 16) * TP
+          // píxel p (0…255) ↔ mundo: celda + ((p − 1 + 0,5) / 254)·ts (los bordes copian lo de la celda vecina)
+          const pw = ts / (TP - 2)
+          const wx0 = ox + tx * ts
+          const wz0 = oz + tz * ts
+          const px0 = Math.max(0, Math.floor((c.x - r - wx0) / pw + 0.5))
+          const px1 = Math.min(TP - 1, Math.ceil((c.x + r - wx0) / pw + 1.5))
+          const pz0 = Math.max(0, Math.floor((c.z - r - wz0) / pw + 0.5))
+          const pz1 = Math.min(TP - 1, Math.ceil((c.z + r - wz0) / pw + 1.5))
+          for (let pz = pz0; pz <= pz1; pz++)
+            for (let px = px0; px <= px1; px++) {
+              const dx = wx0 + (px - 0.5) * pw - c.x
+              const dz = wz0 + (pz - 0.5) * pw - c.z
+              if (Math.abs(dx * co - dz * si) < c.w / 2 && Math.abs(dx * si + dz * co) < c.d / 2) data[(sz0 + pz) * CUT_N + sx0 + px] = 255
+            }
         }
     }
     tex.needsUpdate = true

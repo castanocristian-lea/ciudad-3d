@@ -1670,6 +1670,19 @@ export function buildLayout(doc) {
           q.deck = true
           any = true
         }
+        const sunkRoad = r.pts.some((q) => (q.y ?? 0) < heightAt(doc.terrain, q.x, q.z) - 2.5)
+        // Cielorraso de hormigón claro debajo de la losa + luces (29/12, captura: debajo de la autopista se veía un
+        // techo negro = la cara de abajo del asfalto en sombra)
+        for (let i = 0; i < P.length - 1; i++) {
+          const A = P[i]
+          const Bq = P[i + 1]
+          if (!A.deck || !Bq.deck || sunkRoad) continue
+          const l = Math.hypot(Bq.x - A.x, Bq.z - A.z)
+          if (l < 0.05) continue
+          const yy = ((A.y ?? 0) + (Bq.y ?? 0)) / 2
+          L.boxes.push({ x: (A.x + Bq.x) / 2, y: yy - 1.24, z: (A.z + Bq.z) / 2, w: 2 * (r.half || 4) + 0.4, d: l + 0.05, h: 0.06, ry: Math.atan2(Bq.x - A.x, Bq.z - A.z), color: '#c9c5bc', keep: true })
+          if (i % 5 === 0) for (const sd of [-0.5, 0.5]) L.lamps.push({ x: (A.x + Bq.x) / 2 + A.nx * sd * (r.half || 4), y: yy - 1.35 - 5.85, z: (A.z + Bq.z) / 2 + A.nz * sd * (r.half || 4), bare: true })
+        }
         for (const q of P) delete q.nx, delete q.nz
         if (any) r.pts = P
       }
@@ -1681,6 +1694,8 @@ export function buildLayout(doc) {
         const deckDiscs = []
         for (const dc of L.discs || []) {
           if (dc.top) continue
+          // Solo esquinas a nivel (un disco de una esquina de bajo nivel no es losa: le ponía barandas en el fondo)
+          if (dc.y < heightAt(doc.terrain, dc.x, dc.z) - 1.2) continue
           if (!ring8.some(([a, b]) => cutAt(dc.x + a * dc.r * 0.95, dc.z + b * dc.r * 0.95))) continue
           dc.top = 1.2
           deckDiscs.push(dc)
@@ -1692,6 +1707,7 @@ export function buildLayout(doc) {
           const cz = Q.reduce((a, q) => a + q[1], 0) / Q.length
           const probe = [[cx, cz], ...Q.map((q) => [q[0] * 0.95 + cx * 0.05, q[1] * 0.95 + cz * 0.05]), ...Q.map((q, i) => [(q[0] + Q[(i + 1) % Q.length][0]) / 2, (q[1] + Q[(i + 1) % Q.length][1]) / 2])]
           if (!probe.some(([x, z]) => cutAt(x, z))) continue
+          if (jp.y < heightAt(doc.terrain, cx, cz) - 1.2) continue
           jp.deck = true
           jp.cx = cx
           jp.cz = cz
@@ -3146,11 +3162,14 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
         // bajo el suelo: si no, al empezar la rampa el pasto tapaba unos metros de calle)
         L.cuts.push({ x: mx, z: mz, w: hw * 2 + 1.6, d: sl + 0.6, ry })
         for (const sd of [-1, 1]) {
-          const ox = tz * (hw + 0.5) * sd
-          const oz = -tx * (hw + 0.5) * sd
+          // Cara de adentro al ras del borde de la calzada (con 0,1 m de hueco se veía el corte del terreno en serrucho)
+          const ox = tz * (hw + 0.4) * sd
+          const oz = -tx * (hw + 0.4) * sd
           if (inOther?.(mx + ox, mz + oz)) continue
-          push({ x: mx + ox, y: my - 0.5, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4, ry, color: CONCRETE_W, keep: true, trench: g })
-          push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true, trench: g })
+          // Sin inclinar (29/12 "le falta mejora arriba"): la cima del muro va con el TERRENO, no con la rampa; inclinados,
+          // la tapa de cada pieza asomaba en escalones sobre el pasto. El pie queda bajo la calzada (0,5 m)
+          L.boxes.push({ x: mx + ox, y: my - 0.5 - Math.abs(b.y - a.y) / n, z: mz + oz, w: 0.8, d: sl + 0.05, h: g - my + 1.4 + Math.abs(b.y - a.y) / n, ry, color: CONCRETE_W, keep: true, trench: g })
+          L.boxes.push({ x: mx + ox, y: g + 0.9, z: mz + oz, w: 0.9, d: sl + 0.05, h: 0.15, ry, color: '#7d7a73', keep: true, trench: g })
         }
       } else if (under && my > g + 2.5 && under(mx, mz, 2.5)) {
         // Por arriba de una calle: tablero abierto (sin relleno ni muros), con barandas

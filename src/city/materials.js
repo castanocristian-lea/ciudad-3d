@@ -185,11 +185,16 @@ export const CUT_N = 4096
 export const cutUniforms = {
   uCut: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(CUT_N * CUT_N), CUT_N, CUT_N, THREE.RedFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t })() },
   uCutOn: { value: 0 },
+  // Mosaico (29/12, borde en serrucho junto a los muros): la máscara es un atlas de 16×16 parcelas de 256 px y
+  // uCutIdx (128×128) dice qué parcela del atlas corresponde a cada celda de una grilla G×G sobre el recuadro (b > 0 =
+  // hay hueco). Solo las celdas con trinchera usan parcela → ~0,4 m por píxel aunque las trincheras estén a km.
+  uCutIdx: { value: (() => { const t = new THREE.DataTexture(new Uint8Array(128 * 128 * 4), 128, 128, THREE.RGBAFormat); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.needsUpdate = true; return t })() },
+  uCutG: { value: 1 },
   // Recuadro que cubre la máscara (x0, z0, lado): solo la zona con trincheras → píxeles de centímetros, no de 7 m
   uCutBox: { value: new THREE.Vector3(-WORLD / 2, -WORLD / 2, WORLD) },
 }
-const CUT_GLSL = `uniform sampler2D uCut; uniform float uCutOn; uniform vec3 uCutBox;`
-const CUT_TEST = (pos) => `if (uCutOn > 0.5) { vec2 cuv = (${pos}.xz - uCutBox.xy) / uCutBox.z; if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0 && texture2D(uCut, cuv).r > 0.5) discard; }`
+const CUT_GLSL = `uniform sampler2D uCut; uniform sampler2D uCutIdx; uniform float uCutG; uniform float uCutOn; uniform vec3 uCutBox;`
+const CUT_TEST = (pos) => `if (uCutOn > 0.5) { vec2 cuv = (${pos}.xz - uCutBox.xy) / uCutBox.z; if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) { vec2 ctg = cuv * uCutG; vec2 cti = floor(ctg); vec4 cix = texture2D(uCutIdx, (cti + 0.5) / 128.0); if (cix.b > 0.5) { vec2 cau = (floor(cix.rg * 255.0 + 0.5) + (1.0 + (ctg - cti) * 254.0) / 256.0) / 16.0; if (texture2D(uCut, cau).r > 0.5) discard; } } }`
 
 // Material con ventanas dibujadas por shader según la posición en el mundo,
 // así no se estiran aunque el edificio sea alto o ancho.
@@ -344,6 +349,8 @@ function withGround(mat, kind) {
     shader.uniforms.uCut = cutUniforms.uCut
     shader.uniforms.uCutOn = cutUniforms.uCutOn
     shader.uniforms.uCutBox = cutUniforms.uCutBox
+    shader.uniforms.uCutIdx = cutUniforms.uCutIdx
+    shader.uniforms.uCutG = cutUniforms.uCutG
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;\nvarying vec3 vGNrm;')
       .replace(
@@ -467,6 +474,8 @@ function waterMat(opts) {
     shader.uniforms.uCut = cutUniforms.uCut
     shader.uniforms.uCutOn = cutUniforms.uCutOn
     shader.uniforms.uCutBox = cutUniforms.uCutBox
+    shader.uniforms.uCutIdx = cutUniforms.uCutIdx
+    shader.uniforms.uCutG = cutUniforms.uCutG
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
