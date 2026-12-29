@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KINDS, EMERGENCY, carGeos, materials } from './city/materials'
+import { CAR_KINDS, EMERGENCY, carGeos, materials, sameCar } from './city/materials'
 import { audio as getAudio, makeEngine, makeSiren } from './city/sound'
 import { NAV } from './Navigation'
 import { live } from './city/Traffic'
@@ -75,8 +75,8 @@ function buildGrid(layout, hide) {
       }
   }
   for (const key of ['towers', 'shops', 'houses']) for (const b of layout?.[key] || []) add({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y0: b.y, y1: b.y + b.h })
-  for (const b of layout?.boxes || []) if (b.h >= 0.5 || b.y > 0.5) if (b.w < 60 && b.d < 60 && (b.h >= 0.5 || (b.d > 1 && b.w < 0.2 && b.h > 0.1))) add({ x: b.x, z: b.z, w: Math.max(b.w, 0.15), d: Math.max(b.d, 0.15), ry: b.ry || 0, y0: b.y, y1: b.y + b.h })
-  for (const c of layout?.cars || []) if (c !== hide && (c.parked || c.ri === undefined)) add({ x: c.x, z: c.z, w: 1.9, d: 4.5, ry: c.ry || 0, y0: c.y, y1: c.y + 1.5 })
+  for (const b of layout?.boxes || []) if (!b.drive && (b.h >= 0.5 || b.y > 0.5)) if (b.w < 60 && b.d < 60 && (b.h >= 0.5 || (b.d > 1 && b.w < 0.2 && b.h > 0.1))) add({ x: b.x, z: b.z, w: Math.max(b.w, 0.15), d: Math.max(b.d, 0.15), ry: b.ry || 0, y0: b.y, y1: b.y + b.h })
+  for (const c of layout?.cars || []) if (!sameCar(c, hide) && (c.parked || c.ri === undefined)) add({ x: c.x, z: c.z, w: 1.9, d: 4.5, ry: c.ry || 0, y0: c.y, y1: c.y + 1.5 })
   return g
 }
 function hitsGrid(g, x, y, z, yaw) {
@@ -88,7 +88,7 @@ function hitsGrid(g, x, y, z, yaw) {
     const list = g.get(Math.floor(cx / CELL) * 100003 + Math.floor(cz / CELL))
     if (!list) continue
     for (const o of list) {
-      if (o.y1 < y + 0.35 || o.y0 > y + 1.6) continue
+      if (o.y1 < y + 0.5 || o.y0 > y + 1.6) continue
       const c = Math.cos(o.ry)
       const sn = Math.sin(o.ry)
       const dx = cx - o.x
@@ -216,7 +216,7 @@ export function Drive({ car, roads, layout, onExit }) {
     S.areas = layout?.driveAreas || []
     return S
   }, [roads, layout])
-  const grid = useMemo(() => buildGrid(layout, car?.src || car), [layout, car])
+  const grid = useMemo(() => buildGrid(layout, car?.mine ? car : car?.src || car), [layout, car])
   const spot = useRef()
   const tail = useRef()
   const tailMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#5a0d08', toneMapped: false }), [])

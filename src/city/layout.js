@@ -1435,8 +1435,8 @@ export function buildLayout(doc) {
         if (best && !l.plaza) (l.modern = true), (l.ry = Math.atan2(best.qx - l.x, best.qz - l.z))
       }
   }
-  // Faroles en trinchera: caían a hw + 1,4 = DENTRO del muro (enterrados, la calle bajo nivel quedaba a oscuras).
-  // Se corren adentro, al borde de la calzada
+  // Faroles en trinchera (29/12 pedido del usuario): los faroles automáticos de las calles (comunes, modernos y
+  // cabezas LED de autopista) que quedan abajo, en el bajo nivel, se SACAN; alumbran solo las luces de las paredes
   if (L.cuts?.length) {
     const cutAt = (x, z) => L.cuts.some((c) => {
       const dx = x - c.x
@@ -1445,17 +1445,11 @@ export function buildLayout(doc) {
       const si = Math.sin(c.ry)
       return Math.abs(dx * co - dz * si) < c.w / 2 + 2 && Math.abs(dx * si + dz * co) < c.d / 2 + 2
     })
-    for (const l of L.lamps) {
-      if (l.bare || l.y > heightAt(doc.terrain, l.x, l.z) - 0.8 || !cutAt(l.x, l.z)) continue
+    L.lamps = L.lamps.filter((l) => {
+      if ((l.bare && !l.led) || l.plaza || l.y > heightAt(doc.terrain, l.x, l.z) - 0.8 || !cutAt(l.x, l.z)) return true
       const rn = roadNear(L, l.x, l.z, true, 15)
-      if (!rn || Math.abs(rn.yAt(l.x, l.z) - l.y) > 1.5) continue
-      const Q = rn.closest
-      const dd = Math.hypot(l.x - Q.x, l.z - Q.z) || 1
-      const want = rn.half - 0.3
-      if (dd <= want) continue
-      l.x = Q.x + ((l.x - Q.x) / dd) * want
-      l.z = Q.z + ((l.z - Q.z) / dd) * want
-    }
+      return !rn || Math.abs(rn.yAt(l.x, l.z) - l.y) > 1.5
+    })
     // Luces de túnel en las paredes de la trinchera (cada 14 m, los dos lados, a 4,5 m sobre la calzada): el bajo nivel
     // de autopista quedaba oscuro (los mástiles del medio no entran bajo los cruces)
     for (const r of L.roads) {
@@ -1856,6 +1850,7 @@ export function buildLayout(doc) {
     L.lamps = L.lamps.filter((l) => l.placed || l.bare || l.plaza || !under(l.x, l.z, l.y))
   }
   unhideSigns(L)
+  lampsUnderRoofs(L)
   L.trainNet = buildTrainNet(L)
   L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
@@ -3880,6 +3875,38 @@ function makeDensity(L) {
 // Carteles tapados (28/12, captura 08:03: nombre del aeropuerto detrás de los parteluces y la viga): si una caja
 // asoma delante de la cara de un cartel (en su ancho y su alto) a menos de 2 m, el cartel se adelanta hasta quedar
 // 4 cm por delante de lo más saliente. Señales de tránsito (euro) y carteles de calle no se tocan.
+// Focos que atraviesan techos (29/12): un farol suelto (bare, linterna de 0,6 m centrada en y + 5,85) cuya linterna
+// toca la losa/techo de una caja que lo cubre se baja hasta quedar 2 cm debajo (aleros, refugios, marquesinas)
+function lampsUnderRoofs(L) {
+  const G = new Map()
+  const C = 16
+  for (const b of L.boxes) {
+    if (b.w * b.d < 0.8 || b.h > 3) continue
+    const r = Math.hypot(b.w, b.d) / 2
+    for (let i = Math.floor((b.x - r) / C); i <= Math.floor((b.x + r) / C); i++)
+      for (let j = Math.floor((b.z - r) / C); j <= Math.floor((b.z + r) / C); j++) {
+        const kq = i * 100003 + j
+        let a = G.get(kq)
+        if (!a) G.set(kq, (a = []))
+        a.push(b)
+      }
+  }
+  for (const l of L.lamps) {
+    if (!l.bare || l.led) continue
+    for (let it = 0; it < 4; it++) {
+      const cy = l.y + 5.85
+      let low = Infinity
+      for (const b of G.get(Math.floor(l.x / C) * 100003 + Math.floor(l.z / C)) || []) {
+        if (b.y > cy + 0.32 || b.y + b.h < cy - 0.3 || b.y < cy - 1.2) continue
+        if (!inRect({ ...b, ry: b.ry || 0, w: b.w + 0.4, d: b.d + 0.4 }, l.x, l.z)) continue
+        low = Math.min(low, b.y)
+      }
+      if (low === Infinity) break
+      l.y = low - 0.32 - 5.85
+    }
+  }
+}
+
 function unhideSigns(L) {
   const G = 16
   const grid = new Map()
@@ -5794,8 +5821,61 @@ function dealership(rnd, p, L, id) {
   B(0, sz, w - 0.4, sd - 0.4, 0.12, 0.04, '#eceae6')
   // Showroom: fondo y costados macizos, frente de vidrio con parantes y portón abierto en el medio
   // 0,28 m de espesor: con 0,3 o más el material les dibuja sillares de piedra
-  B(0, -d / 2 + 0.14, w, 0.28, 0, h, '#e3e1dc')
-  for (const sx of [-1, 1]) B(sx * (w / 2 - 0.14), sz, 0.28, sd, 0, h, '#e3e1dc')
+  // (29/12) Un lado que da a una calle (atrás o costado) no queda ciego: vidriera con puerta de vidrio, cartel y paso
+  // hasta la vereda. Se mira la calle más cercana a 3 m del muro hacia afuera.
+  const facesStreet = (ox, oz, nx, nz) => {
+    const P0 = T.W(ox + nx * 3, oz + nz * 3)
+    const rn = roadNear(L, P0.x, P0.z, true, 22)
+    if (!rn) return null
+    const C0 = T.W(ox, oz)
+    const c = Math.cos(p.ry || 0)
+    const sn = Math.sin(p.ry || 0)
+    const dx = rn.closest.x - C0.x
+    const dz = rn.closest.z - C0.z
+    const lx = c * dx - sn * dz
+    const lz = sn * dx + c * dz
+    return lx * nx + lz * nz > 2 ? rn : null
+  }
+  // muro de vidrio a lo largo de local x (horizontal) o z (vertical), centrado en (cx, cz), largo len
+  const glassWall = (cx, cz, len, alongX, nx, nz) => {
+    const door = 2.6
+    for (const sgn of [-1, 1]) {
+      const a = door / 2
+      const b = len / 2 - 0.2
+      const m = (a + b) / 2
+      const gx = alongX ? cx + sgn * m : cx
+      const gz = alongX ? cz : cz + sgn * m
+      ;(L.glass ||= []).push(T.box(gx, gz, alongX ? b - a : 0.06, alongX ? 0.06 : b - a, y + 0.16, h - 1.3, '#ffffff'))
+      for (let t = a; t <= b + 0.01; t += 3) B(alongX ? cx + sgn * t : cx, alongX ? cz : cz + sgn * t, alongX ? 0.12 : 0.14, alongX ? 0.14 : 0.12, 0.16, h - 1.3, '#2b2f33')
+    }
+    // Banda de color arriba, alero sobre la puerta, cartel y luz
+    B(cx, cz, alongX ? len : 0.3, alongX ? 0.3 : len, h - 1.2, 1.2, D.col)
+    B(cx + nx * 0.9, cz + nz * 0.9, alongX ? door + 1 : 1.8, alongX ? 1.8 : door + 1, 3.0, 0.12, '#2b2f33')
+    const ry = (p.ry || 0) + Math.atan2(nx, nz)
+    L.signs.push({ ...T.W(cx + nx * 0.18, cz + nz * 0.18), y: y + h - 0.6, ry, w: Math.min(len * 0.6, 4 + D.brand.length * 0.7), h: 0.9, text: D.brand, bg: D.col, fg: '#ffffff' })
+    L.signs.push({ ...T.W(cx + nx * 0.1, cz + nz * 0.1), y: y + 2.75, ry, w: 1.6, h: 0.3, text: 'ENTRADA', bg: '#ffffff', fg: '#111111' })
+    L.lamps.push({ ...T.W(cx + nx * 0.9, cz + nz * 0.9), y: y + 2.7 - 5.85, bare: true })
+    return { door: T.W(cx, cz), out: T.W(cx + nx * 3, cz + nz * 3) }
+  }
+  const sideWall = (ox, oz, nx, nz, len, alongX) => {
+    const rn = facesStreet(ox, oz, nx, nz)
+    if (!rn) {
+      B(ox, oz, alongX ? len : 0.28, alongX ? 0.28 : len, 0, h, '#e3e1dc')
+      return
+    }
+    const g = glassWall(ox, oz, len, alongX, nx, nz)
+    // Paso de baldosas de la puerta hasta la vereda + recorrido de la gente
+    const l = Math.max(0, rn.dist - rn.half - 1.2)
+    if (l > 0.4) {
+      const ux = (rn.closest.x - g.door.x) / (rn.dist || 1)
+      const uz = (rn.closest.z - g.door.z) / (rn.dist || 1)
+      L.boxes.push({ x: g.door.x + ux * (l / 2), y: y - 0.2, z: g.door.z + uz * (l / 2), w: 3, d: l, h: 0.32, ry: Math.atan2(ux, uz), color: '#c9c3b8', keep: true })
+    }
+    const ins = T.W(ox - nx * 2, oz - nz * 2)
+    ;(L.walkLinks ||= []).push([{ x: ins.x, y: y + 0.16, z: ins.z }, { x: g.door.x, y: y + 0.16, z: g.door.z }, { x: rn.closest.x - (rn.closest.x - g.door.x) * ((rn.half + 1.4) / (rn.dist || 1)), y: rn.yAt(rn.closest.x, rn.closest.z) + SIDEWALK_H, z: rn.closest.z - (rn.closest.z - g.door.z) * ((rn.half + 1.4) / (rn.dist || 1)) }])
+  }
+  sideWall(0, -d / 2 + 0.14, 0, -1, w, true)
+  for (const sx of [-1, 1]) sideWall(sx * (w / 2 - 0.14), sz, sx, 0, sd, false)
   const gate = Math.min(7, w * 0.3)
   for (const sx of [-1, 1]) {
     const a = gate / 2
@@ -8805,7 +8885,8 @@ function connectDriveAreas(L, doc) {
       for (let t = 1.5; t < l - 1; t += 1.5) {
         const x = P.x + ((Q.x - P.x) * t) / l
         const z = P.z + ((Q.z - P.z) * t) / l
-        if (nearHits.some((h) => (h.h || 0) > 0.6 && inRect({ ...h, ry: h.ry || 0 }, x, z))) return true
+        // (la huella del propio local, que contiene el punto de salida, no cuenta)
+        if (nearHits.some((h) => (h.h || 0) > 0.6 && !inRect({ ...h, ry: h.ry || 0, w: (h.w || 0) + 0.5, d: (h.d || 0) + 0.5 }, P.x, P.z) && inRect({ ...h, ry: h.ry || 0 }, x, z))) return true
       }
       return false
     }
@@ -8846,7 +8927,7 @@ function connectDriveAreas(L, doc) {
           const x = E.x + ux * t
           const z = E.z + uz * t
           const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
-          L.boxes.push({ x, y: Math.min(g, A.y) - 0.4, z, w: 6, d: gap / k + 0.15, h: Math.max(0.56, A.y - g + 0.5), ry, color: '#3a3c40', keep: true })
+          L.boxes.push({ x, y: Math.min(g, A.y) - 0.4, z, w: 6, d: gap / k + 0.15, h: Math.max(0.56, A.y - g + 0.5), ry, color: '#3a3c40', keep: true, drive: true })
         }
       }
       const S = { x: E.x - ux * 2, z: E.z - uz * 2 }
@@ -10056,12 +10137,15 @@ function station(rnd, p, L, id) {
     for (const lx of [-sw / 2, 0, sw / 2]) B(lx, 0, 0.14, 0.14, y + 0.3, 2.4, '#455a64')
     B(0, 0, sw + 0.6, d * 0.8, y + 2.7, 0.14, tram ? '#c62828' : '#f9a825')
     B(-sw / 4, 0.5, sw * 0.4, 0.4, y + 0.3, 0.45, '#6d4c41')
-    B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
+    B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3.7, '#616161')
     // Cartelito con los próximos tranvías (en vivo), de los dos lados del poste
-    if (tram) for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.45, ry: p.ry + f, w: 1.5, h: 0.9, kind: 'tram', id })
+    // Indicador para los peatones (29/12): mira a lo largo del andén (dos caras), no a la calle
+    if (tram) for (const f of [Math.PI / 2, -Math.PI / 2]) (L.boards ||= []).push({ ...T.W(w / 2 - 1.2 + Math.sign(f) * 0.06, 0), y: y + 2.45, ry: p.ry + f, w: 1.5, h: 0.9, kind: 'tram', id })
     if (tram) ticketMachine(L, T, -sw / 2 - 1.3, 0, y + 0.3, Math.PI / 2)
     for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
     for (const s of [-1, 1]) glow((s * W) / 2 - s * 1.2, 0, 3.6)
+    // Poste de esas luces (antes flotaban)
+    for (const s of [-1, 1]) B((s * W) / 2 - s * 1.2, 0, 0.12, 0.12, y + 0.3, 3.0, '#616161')
     // Sendas peatonales en las dos puntas del andén, de vereda a vereda, apoyadas en la calle (sigue la pendiente)
     const road = roadNear(L, p.x, p.z)
     if (!road || road.dist > road.half) {
@@ -10148,7 +10232,7 @@ function station(rnd, p, L, id) {
       }
     }
     const t = p.name ? p.name.toUpperCase() : tram ? 'TRAM' : 'BUS'
-    for (const s of [0, Math.PI]) L.signs.push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.7, ry: p.ry + Math.PI / 2 + s, w: Math.min(Math.max(1.4, t.length * 0.4), 6), h: 0.8, text: t, bg: tram ? '#c62828' : '#f9a825', fg: tram ? '#ffffff' : '#212121' })
+    for (const s of [0, Math.PI]) L.signs.push({ ...T.W(w / 2 - 1.2 + (s ? -0.08 : 0.08), 0), y: y + 3.5, ry: p.ry + Math.PI / 2 + s, w: Math.min(Math.max(1.4, t.length * 0.4), 6), h: 0.8, text: t, bg: tram ? '#c62828' : '#f9a825', fg: tram ? '#ffffff' : '#212121' })
   } else if (p.type === 'colectivo') {
     B(0, -d / 2 + 0.1, w, 0.1, y, 2.3, '#90caf9')
     B(0, 0, w + 0.3, d, y + 2.3, 0.15, '#455a64')
@@ -10165,11 +10249,13 @@ function station(rnd, p, L, id) {
     for (const s of [-1, 1]) B((s * w * 0.4) / 2, -d / 2 + 0.3, 0.15, 0.15, y + 0.3, 2.2, '#455a64')
     glow(0, 0, 2.45)
     glow(w / 2 - 0.5, d / 2 - 0.3, 3.2)
-    L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 + 0.05), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
+    // Poste del cartel con el nombre y de su luz (antes los dos flotaban)
+    B(w / 2 - 0.5, d / 2 - 0.3, 0.12, 0.12, y + 0.3, 2.62, '#455a64')
+    L.signs.push({ ...T.W(w / 2 - 0.5, d / 2 - 0.22), y: y + 2, ry: p.ry, w: Math.min(Math.max(1.4, (p.name || 'TRAM').length * 0.4), 6), h: 0.8, text: p.name ? p.name.toUpperCase() : 'TRAM', bg: '#c62828', fg: '#ffffff' })
     if (p.type === 'tranvia') {
-      // Cartelito con los próximos tranvías (en vivo), en un poste junto al refugio, mirando a la vía
+      // Cartelito con los próximos tranvías (en vivo), en un poste junto al refugio, mirando a lo largo de la vereda (a los peatones)
       B(-w / 2 + 0.8, d / 2 - 0.35, 0.1, 0.1, y + 0.3, 2.2, '#455a64')
-      ;(L.boards ||= []).push({ ...T.W(-w / 2 + 0.8, d / 2 - 0.3), y: y + 2.2, ry: p.ry, w: 1.5, h: 0.9, kind: 'tram', id })
+      for (const f of [Math.PI / 2, -Math.PI / 2]) (L.boards ||= []).push({ ...T.W(-w / 2 + 0.8 + Math.sign(f) * 0.06, d / 2 - 0.35), y: y + 2.2, ry: p.ry + f, w: 1.5, h: 0.9, kind: 'tram', id })
       ticketMachine(L, T, -w / 2 + 1.9, -d / 2 + 0.45, y + 0.3)
       // Andén (sin techo) hasta cubrir el tranvía entero, con borde amarillo del lado de la vía
       const W = Math.max(w, TRAM_STOP_LEN)
@@ -11451,41 +11537,68 @@ function industryFront(rnd, F, L, mark) {
         const l = Math.hypot(R2.x - P.x, R2.z - P.z)
         if (l < 0.5) return
         const ry = Math.atan2(R2.x - P.x, R2.z - P.z)
-        L.boxes.push({ x: (P.x + R2.x) / 2, y: y - 0.12, z: (P.z + R2.z) / 2, w: W, d: l + W, h: 0.28, ry, color: '#3a3c40', keep: true })
+        L.boxes.push({ x: (P.x + R2.x) / 2, y: y - 0.12, z: (P.z + R2.z) / 2, w: W, d: l + W, h: 0.28, ry, color: '#3a3c40', keep: true, drive: true })
         ;(L.driveAreas ||= []).push({ x: (P.x + R2.x) / 2, z: (P.z + R2.z) / 2, ry, w: W, d: l + W, y: y + 0.1, noAuto: true })
         L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [P, R2]) > W / 2 + 1)
-        // Faroles a un costado cada 30 m
+        // Faroles a un costado cada 30 m (no encima de una calle)
         for (let d = 10; d < l; d += 30) {
           const t = d / l
           const nx2 = -(R2.z - P.z) / l
           const nz2 = (R2.x - P.x) / l
-          L.lamps.push({ x: P.x + (R2.x - P.x) * t + nx2 * (W / 2 + 0.8), y, z: P.z + (R2.z - P.z) * t + nz2 * (W / 2 + 0.8), modern: true, ry: Math.atan2(-nx2, -nz2) })
+          const lx = P.x + (R2.x - P.x) * t + nx2 * (W / 2 + 0.8)
+          const lz = P.z + (R2.z - P.z) * t + nz2 * (W / 2 + 0.8)
+          const rq = roadNear(L, lx, lz, true, 14)
+          if (rq && rq.dist < rq.half + 2) continue
+          L.lamps.push({ x: lx, y, z: lz, modern: true, ry: Math.atan2(-nx2, -nz2) })
         }
       }
       seg(pts[0], pts[1])
       const path = access.path
       for (let i = 0; i < path.length - 1; i++) seg(path[i], path[i + 1])
       const last = path[path.length - 1]
-      seg(last, access.rn.closest)
-      // Cartel en la boca del camino
-      const sgp = access.rn.closest
-      L.signs.push({ x: last.x, y: y + 2.8, z: last.z, ry: Math.atan2(sgp.x - last.x, sgp.z - last.z), w: 3.6, h: 0.6, text: '🏭 ACCESO PLANTA', bg: '#f9a825', fg: '#111111' })
+      // Último tramo: hasta el borde de la calzada (antes iba hasta el eje: asfalto montado sobre la ruta), y la
+      // zona para manejar sí entra hasta el medio de la calle (para pasar de una a otra)
+      const C0 = access.rn.closest
+      const ul = Math.hypot(last.x - C0.x, last.z - C0.z) || 1
+      const ux = (last.x - C0.x) / ul
+      const uz = (last.z - C0.z) / ul
+      const Ed = { x: C0.x + ux * (access.rn.half - 0.2), z: C0.z + uz * (access.rn.half - 0.2) }
+      seg(last, Ed)
+      ;(L.driveAreas ||= []).push({ x: (Ed.x + C0.x) / 2, z: (Ed.z + C0.z) / 2, ry: Math.atan2(ux, uz), w: W, d: access.rn.half + 2, y: y + 0.1, noAuto: true })
+      L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [last, Ed]) > W / 2 + 0.6)
+      // Cartel en la boca del camino: al costado, sobre dos postes, mirando a la calle
+      const sx2 = -uz
+      const sz2 = ux
+      const Sg = { x: Ed.x + ux * 3 + sx2 * (W / 2 + 1.6), z: Ed.z + uz * 3 + sz2 * (W / 2 + 1.6) }
+      const sry = Math.atan2(-ux, -uz)
+      for (const o of [-1.4, 1.4]) L.boxes.push({ x: Sg.x + sx2 * o + ux * 0.08, y, z: Sg.z + sz2 * o + uz * 0.08, w: 0.1, d: 0.1, h: 3.1, ry: sry, color: '#5f6368' })
+      L.signs.push({ x: Sg.x, y: y + 2.8, z: Sg.z, ry: sry, w: 3.6, h: 0.6, text: '🏭 ACCESO PLANTA', bg: '#f9a825', fg: '#111111' })
     }
   }
-  const driveway = (s, w) => {
+  // inD = hasta dónde entra el asfalto hacia adentro (29/12: entre el portón y las cocheras quedaba una franja de
+  // vereda donde no se podía manejar → el camión no entraba ni salía). Saca los faroles de la calle que caen encima.
+  const driveway = (s, w, inD = 0) => {
     const G = Q(s, 0)
+    if (inD > 0.3) {
+      const I = Q(s, inD)
+      L.boxes.push({ x: (G.x + I.x) / 2, y: y - 0.12, z: (G.z + I.z) / 2, w, d: inD, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true, drive: true })
+      ;(L.driveAreas ||= []).push({ x: (G.x + I.x) / 2, z: (G.z + I.z) / 2, ry: ryIn, w, d: inD + 1, y: y + 0.1, noAuto: true })
+    }
+    const clearLamps = (A, B2) => (L.lamps = L.lamps.filter((l) => l.bare || segDist(l.x, l.z, [A, B2]) > w / 2 + 0.9))
     if (access) {
       const O = Q(s, -6)
-      L.boxes.push({ x: (G.x + O.x) / 2, y: y - 0.12, z: (G.z + O.z) / 2, w, d: 6, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true })
+      L.boxes.push({ x: (G.x + O.x) / 2, y: y - 0.12, z: (G.z + O.z) / 2, w, d: 6, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true, drive: true })
       ;(L.driveAreas ||= []).push({ x: (G.x + O.x) / 2, z: (G.z + O.z) / 2, ry: ryIn, w, d: 7, y: y + 0.1, noAuto: true })
+      clearLamps(G, O)
       return
     }
     const rn = roadNear(L, G.x, G.z, true, 120)
     if (!rn) return
     const dep = Math.max(0.5, Math.min(110, rn.dist - rn.half + 0.3))
     const O = { x: G.x - nx * dep, z: G.z - nz * dep }
-    L.boxes.push({ x: (G.x + O.x) / 2, y: y - 0.12, z: (G.z + O.z) / 2, w, d: dep, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true })
+    L.boxes.push({ x: (G.x + O.x) / 2, y: y - 0.12, z: (G.z + O.z) / 2, w, d: dep, h: 0.28, ry: ryIn, color: '#3a3c40', keep: true, drive: true })
     L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [G, O]) > w / 2 + 1)
+    clearLamps(G, O)
     ;(L.driveAreas ||= []).push({ x: (G.x + O.x) / 2, z: (G.z + O.z) / 2, ry: ryIn, w, d: dep + 1, y: y + 0.1, noAuto: true })
   }
   // Estacionamiento
@@ -11507,7 +11620,7 @@ function industryFront(rnd, F, L, mark) {
       }
       const qc = Q((park.s0 + park.s1) / 2, (park.d0 + park.d1) / 2)
       ;(L.driveAreas ||= []).push({ x: qc.x, z: qc.z, ry: ryIn, w: W, d: D, y: y + 0.08, noAuto: true })
-      driveway(park.s0 + 5.5, 6.5)
+      driveway(park.s0 + 5.5, 6.5, park.d0 + 0.5)
       const sp = Q(park.s0 + 10, -0.6)
       L.signs.push({ ...sp, y: y + 2.6, ry: ryIn + Math.PI, w: 1.1, h: 1.1, text: 'P', bg: '#1e4f9a', fg: '#ffffff' })
       L.boxes.push({ ...sp, y, w: 0.12, d: 0.12, h: 2.1, ry: ryIn, color: '#7d8186' })
@@ -11536,7 +11649,9 @@ function industryFront(rnd, F, L, mark) {
   // Portón de camiones: pilares, barrera, garita, playón y camiones
   {
     const W = truckZ.s1 - truckZ.s0
-    for (const sx of [-1, 1]) bx(tg + sx * (W / 2 - 0.6), 0.3, 0.6, 0.6, y, 3.2, '#cfd3d6')
+    // Pórtico: pilares de 5 m y viga a 4,6 m (pasa un camión de 3,5 m) con el cartel apoyado en la viga
+    for (const sx of [-1, 1]) bx(tg + sx * (W / 2 - 0.6), 0.3, 0.6, 0.6, y, 5.2, '#cfd3d6')
+    bx(tg, 0.3, W, 0.4, y + 4.6, 0.6, '#cfd3d6')
     // Barrera levantada a rayas
     for (let k = 0; k < 6; k++) bx(tg - W / 2 + 1.5 + k * 1.1, 0.9, 1.1, 0.12, y + 1.1, 0.12, k % 2 ? '#ffffff' : '#c62828')
     // Garita con ventana
@@ -11545,8 +11660,8 @@ function industryFront(rnd, F, L, mark) {
     bx(gs, 2.2 - 1.31, 2.0, 0.05, y + 1.1, 1.0, '#33505f')
     bx(gs, 2.2, 3.0, 3.0, y + 2.7, 0.2, '#455a64')
     L.lamps.push({ ...Q(gs, 0.6), y: y + 2.9, bare: true })
-    const sg = Q(tg, -0.4)
-    L.signs.push({ ...sg, y: y + 3.6, ry: ryIn + Math.PI, w: 4.2, h: 0.7, text: 'INGRESO CAMIONES', bg: '#f9a825', fg: '#111111' })
+    const sg = Q(tg, 0.07)
+    L.signs.push({ ...sg, y: y + 4.9, ry: ryIn + Math.PI, w: 4.2, h: 0.55, text: 'INGRESO CAMIONES', bg: '#f9a825', fg: '#111111' })
     // Playón
     const D = truckZ.d1 - truckZ.d0
     bx(tg, D / 2, W + 6, D, y, 0.07, '#4a4c50')

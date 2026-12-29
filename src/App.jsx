@@ -493,7 +493,7 @@ export default function App() {
             {layout?.boards && <Boards boards={layout.boards} doc={doc} />}
             {layout && <XingSignals data={layout.railX} trainLive={trainLive} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
-            <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.src || driving} />
+            <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.mine ? { mine: true, mineIdx: driving.mineIdx } : driving?.src || driving} />
             {net && <NetOverlay layout={layout} places={doc.places} net={net} />}
           </Editor>
         )}

@@ -696,6 +696,65 @@ export function People({ net, enabled, onSelect, look }) {
     sim.now = t
     const { lines, people, rnd } = sim
     const R = { body: body.current, head: head.current, legs: legs.current, arms: arms.current, hair: hair.current, shoes: shoes.current, hands: hands.current }
+    // Nadie atraviesa a nadie (29/12): grilla de 2 m con las posiciones del cuadro anterior (gente, autos, tranvías y
+    // trenes). Cada uno camina corrido a SU derecha (los que vienen de frente no se chocan); si alguien queda delante
+    // (< 0,9 m) se corre de costado y afloja; si es un vehículo, espera.
+    const PG = new Map()
+    for (const o of people) if (!(o.ride || o.inside || crowd.hidden === o) && o.x !== undefined) {
+      const kq = Math.floor(o.x / 2) * 100003 + Math.floor(o.z / 2)
+      let a = PG.get(kq)
+      if (!a) PG.set(kq, (a = []))
+      a.push(o)
+    }
+    if (crowd.me) {
+      const kq = Math.floor(crowd.me.x / 2) * 100003 + Math.floor(crowd.me.z / 2)
+      if (!PG.has(kq)) PG.set(kq, [])
+      PG.get(kq).push(crowd.me)
+    }
+    const VG = new Map()
+    const addV = (x, z, ry, hw, hl, y) => {
+      const kq = Math.floor(x / 8) * 100003 + Math.floor(z / 8)
+      let a = VG.get(kq)
+      if (!a) VG.set(kq, (a = []))
+      a.push({ x, z, ry, hw, hl, y })
+    }
+    for (const c of live.cars || []) addV(c.x, c.z, c.ry || 0, 1.05, 2.5, c.y)
+    for (const q of live.tramSecs || []) addV(q.x, q.z, q.ry, 1.3, 4.9, q.y)
+    for (const q of live.trainSecs || []) addV(q.x, q.z, q.ry, 1.55, 10.2, q.y)
+    const inVeh = (x, y, z) => {
+      const gx = Math.floor(x / 8)
+      const gz = Math.floor(z / 8)
+      for (let a = -2; a <= 2; a++)
+        for (let b = -2; b <= 2; b++)
+          for (const v of VG.get((gx + a) * 100003 + gz + b) || []) {
+            if (v.y !== undefined && Math.abs(v.y - y) > 2.5) continue
+            const dx = x - v.x
+            const dz = z - v.z
+            const c = Math.cos(v.ry)
+            const sn = Math.sin(v.ry)
+            if (Math.abs(dx * c - dz * sn) < v.hw + 0.35 && Math.abs(dx * sn + dz * c) < v.hl + 0.35) return true
+          }
+      return false
+    }
+    const blockedAhead = (p, x, z, ry) => {
+      const fx = Math.sin(ry)
+      const fz = Math.cos(ry)
+      const gx = Math.floor(x / 2)
+      const gz = Math.floor(z / 2)
+      let r = 0
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (const o of PG.get((gx + a) * 100003 + gz + b) || []) {
+            if (o === p || Math.abs((o.y || 0) - (p.y || 0)) > 1.5) continue
+            const dx = o.x - x
+            const dz = o.z - z
+            const al = dx * fx + dz * fz
+            if (al <= 0 || al > 0.95) continue
+            const lat = dx * fz - dz * fx
+            if (Math.abs(lat) < 0.55) r = r || (lat >= 0 ? 1 : -1)
+          }
+      return r
+    }
     for (let i = 0; i < people.length; i++) {
       const p = people[i]
       // Adentro de un local o de su casa: escondida hasta que sale por la puerta y elige otro destino
@@ -744,7 +803,31 @@ export function People({ net, enabled, onSelect, look }) {
           pickGoal(p, lines, rnd, sim.pools)
         }
         const s0 = p.s
-        p.s += p.dir * p.v * k
+        // Esquivar: delante hay alguien → se corre hacia el otro lado (hasta 1,1 m) y va más despacio; vehículo → espera
+        if (p.lo === undefined) p.lo = 0.3 + rnd() * 0.3
+        let slow = 1
+        {
+          const q0 = along(l, p.s)
+          const ry0 = q0.ry + (p.dir < 0 ? Math.PI : 0)
+          const px = q0.x + Math.cos(ry0) * -p.lo
+          const pz = q0.z - Math.sin(ry0) * -p.lo
+          const side = blockedAhead(p, px, pz, ry0)
+          if (side) {
+            p.dodge = side
+            p.dodgeT = 1.2
+            slow = 0.35
+          }
+          const nx = px + Math.sin(ry0) * 0.6
+          const nz = pz + Math.cos(ry0) * 0.6
+          if (inVeh(nx, q0.y, nz)) slow = 0
+        }
+        if (p.dodgeT > 0) {
+          p.dodgeT -= k
+          // lo > 0 = a la derecha; side 1 = el otro está a su izquierda → se corre a la derecha
+          const want = p.dodge > 0 ? 1.1 : -0.5
+          p.lo += Math.max(-1.6 * k, Math.min(1.6 * k, want - p.lo))
+        } else p.lo += Math.max(-0.4 * k, Math.min(0.4 * k, 0.4 - p.lo))
+        p.s += p.dir * p.v * k * slow
         // Bifurcación en el medio (cebra, senda): la toma si acerca más al destino que seguir
         if (l.branch.length) {
           const lo = Math.min(s0, p.s)
@@ -789,11 +872,12 @@ export function People({ net, enabled, onSelect, look }) {
           }
         }
         const q = along(l, p.s)
-        p.x = q.x
-        p.y = q.y
-        p.z = q.z
         p.ry = q.ry + (p.dir < 0 ? Math.PI : 0)
-        pose(p, q.x, q.y, q.z, p.ry, Math.sin(t * 6 * p.v + p.ph) * 0.45, i, R)
+        // Corrida a su derecha p.lo metros (derecha de quien mira hacia ry = (−cos ry, sin ry))
+        p.x = q.x - Math.cos(p.ry) * p.lo
+        p.y = q.y
+        p.z = q.z + Math.sin(p.ry) * p.lo
+        pose(p, p.x, q.y, p.z, p.ry, slow ? Math.sin(t * 6 * p.v + p.ph) * 0.45 : 0, i, R)
       } else {
         const a = net.areas[p.ai]
         let swing = 0

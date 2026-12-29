@@ -315,6 +315,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
       }
     }
     live.trainPts = pts
+    // Cajas de cada coche (para que los autos no los atraviesen)
+    live.trainSecs = trains.flatMap((tr) => (tr.secs || []).map((sc) => ({ x: sc.x, y: sc.y, z: sc.z, ry: sc.ry, w: 2.9, l: SEC })))
     // Dibujo
     const night = cityUniforms.uNight.value
     M.glass.emissiveIntensity = night * 1.3

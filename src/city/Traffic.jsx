@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { CAR_KINDS, CAR_LOD_D, DRAW_KINDS, EMERGENCY, carGeos, carGeosLo, cityUniforms, materials } from './materials'
+import { CAR_KINDS, CAR_LOD_D, DRAW_KINDS, EMERGENCY, carGeos, carGeosLo, cityUniforms, materials, sameCar } from './materials'
 import { makeSiren } from './sound'
 import { useThree } from '@react-three/fiber'
 import { signalAxis } from './layout'
@@ -240,7 +240,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     const big = Math.max(0, ...size)
     return comp.map((c) => c >= 0 && size[c] >= big * 0.25)
   }, [net])
-  const moving = useMemo(() => cars.filter((c) => c !== hide && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok && open[c.ri] && !(net.R[c.ri].signs || []).some((sg) => sg.kind === 'contramano' && sg.dir === (net.R[c.ri].r.oneway || c.side))), [cars, net, hide, open])
+  const moving = useMemo(() => cars.filter((c) => !sameCar(c, hide) && !c.parked && c.ri !== undefined && net.R[c.ri]?.ok && open[c.ri] && !(net.R[c.ri].signs || []).some((sg) => sg.kind === 'contramano' && sg.dir === (net.R[c.ri].r.oneway || c.side))), [cars, net, hide, open])
   const st = useMemo(
     () =>
       moving.map((c, i) => ({
@@ -463,6 +463,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             if (along < 1 && along > -16 && Math.abs(dx * fz - dz * fx) < 3.5) clearOut = true
           }
           const lookT = look + 12
+          s.clr = clearOut
           if (clearOut) (want = Math.max(want, 4)), (s.pushT = Math.max(s.pushT || 0, 1.5))
           else
             for (let cx = Math.floor((s.x - lookT) / TG), cx1 = Math.floor((s.x + lookT) / TG); cx <= cx1; cx++)
@@ -519,8 +520,66 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             want = 0
           } else if (Math.random() < k * 0.004) s.pause = 3 + Math.random() * 5
         }
+        // Nadie atraviesa a nadie (29/12): franja delante de la trompa (lo que va a recorrer + 0,6 m) contra la caja real de
+        // los otros autos y de los módulos de tranvía/tren. Si toca, se para aunque esté en modo destrabe (pushT/ghostT).
+        // Solo mira adelante: el que tiene al otro al costado sigue y se despeja solo. Trabado 20 s → 2 s de gracia.
+        if (want > 0 && !(s.hardFree > 0)) {
+          const fx = Math.sin(s.ry)
+          const fz = Math.cos(s.ry)
+          const K0 = CAR_KINDS[s.c.kind] || {}
+          const myL = (K0.L || 4.5) / 2
+          const m = 0.6 + Math.max(s.v, want) * k * 2 + Math.min(1.2, s.v * 0.25)
+          const cx = s.x + fx * (myL + m / 2)
+          const cz = s.z + fz * (myL + m / 2)
+          const hw = (K0.W || 1.85) / 2
+          let hit = false
+          const test = (ox, oz, ory, ow, ol) => {
+            if (Math.abs(ox - cx) + Math.abs(oz - cz) > ow + ol + hw + m) return false
+            const ax = [[fx, fz], [fz, -fx], [Math.sin(ory), Math.cos(ory)], [Math.cos(ory), -Math.sin(ory)]]
+            const ex = [m / 2, hw]
+            const eo = [ol, ow]
+            for (const [ux, uz] of ax) {
+              const d = Math.abs((ox - cx) * ux + (oz - cz) * uz)
+              const r1 = ex[0] * Math.abs(fx * ux + fz * uz) + ex[1] * Math.abs(fz * ux - fx * uz)
+              const so = Math.sin(ory)
+              const co = Math.cos(ory)
+              const r2 = eo[0] * Math.abs(so * ux + co * uz) + eo[1] * Math.abs(co * ux - so * uz)
+              if (d > r1 + r2) return false
+            }
+            return true
+          }
+          const gx = Math.floor(cx / 12)
+          const gz = Math.floor(cz / 12)
+          for (let dx = -1; dx <= 1 && !hit; dx++)
+            for (let dz = -1; dz <= 1 && !hit; dz++)
+              for (const o2 of hash[(gx + dx) * 100003 + gz + dz] || []) {
+                if (o2 === s || (o2.py !== undefined && s.py !== undefined && Math.abs(o2.py - s.py) > 3)) continue
+                const K2 = CAR_KINDS[o2.c.kind] || {}
+                if (test(o2.x, o2.z, o2.ry, (K2.W || 1.85) / 2, (K2.L || 4.5) / 2)) {
+                  hit = true
+                  break
+                }
+              }
+          // Tranvías y trenes (si el auto ya quedó encima de uno, clearOut lo deja terminar de salir)
+          if (!hit && !s.clr)
+            for (const arr of [live.tramSecs, live.trainSecs])
+              for (const q of arr || []) {
+                if (Math.abs(q.x - cx) > 16 || Math.abs(q.z - cz) > 16 || (s.py !== undefined && q.y !== undefined && Math.abs(q.y - s.py) > 3)) continue
+                if (test(q.x, q.z, q.ry, (q.w || 2.4) / 2, (q.l || 9.4) / 2)) {
+                  hit = true
+                  break
+                }
+              }
+          if (hit) {
+            want = 0
+            s.hardT = (s.hardT || 0) + k
+            if (s.hardT > 20) (s.hardFree = 2), (s.hardT = 0)
+          } else s.hardT = 0
+        }
+        if (s.hardFree > 0) s.hardFree -= k
         s.brake = want < s.v - 0.5
         s.v += Math.max(-9 * k, Math.min(3.5 * k, want - s.v))
+        if (want === 0 && s.hardT > 0) s.v = Math.min(s.v, 0.5)
         s.d += s.dir * s.v * k
         // Fin de la calle: sigue por otra que salga de esa esquina
         if (s.d > x.total || s.d < 0) {

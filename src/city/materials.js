@@ -15,6 +15,15 @@ if (!THREE.ShaderChunk.opaque_fragment.includes('cityClamp')) {
 }
 
 // Valor compartido 0 = día, 1 = noche. Lo mueve <Environment />.
+// ¿Es el auto que se está manejando? (29/12: al comprarlo, el layout se rehace y el auto pasa a ser otro objeto
+// = quedaba uno idéntico estacionado). Por identidad, por número de auto propio o por mismo lugar y tipo.
+export function sameCar(c, h) {
+  if (!h || !c) return false
+  if (c === h) return true
+  if (h.mine && c.mine) return c.mineIdx === h.mineIdx
+  if (h.dealerKey && c.dealerKey) return c.dealerKey === h.dealerKey
+  return c.x === h.x && c.z === h.z && c.kind === h.kind
+}
 export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
 
 // ---------- Luz real de los faroles (28/12, "las luces no iluminan realmente") ----------
@@ -158,8 +167,9 @@ function carLightsAtNight(m) {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         vec3 lc = vColor.rgb;
-        float head = step(0.9, lc.r) * step(0.85, lc.g) * step(lc.b, 0.88) * step(0.7, lc.b);
-        float tail = step(0.6, lc.r) * step(lc.g, 0.25) * step(lc.b, 0.25);
+        // vColor está en espacio LINEAL (three convierte los hex): #fff3cf = (1; 0,90; 0,62), #c0261d = (0,53; 0,02; 0,01)
+        float head = step(0.9, lc.r) * step(0.8, lc.g) * step(lc.b, 0.78) * step(0.5, lc.b);
+        float tail = step(0.4, lc.r) * step(lc.r, 0.9) * step(lc.g, 0.06) * step(lc.b, 0.06);
         totalEmissiveRadiance += uNight * (head * vec3(3.2, 2.9, 2.2) + tail * vec3(1.6, 0.1, 0.05));
         float fr = step(0.95, lc.r) * step(lc.g, 0.08) * step(lc.b, 0.1);
         float fb = step(0.95, lc.b) * step(lc.r, 0.08) * step(lc.g, 0.3);

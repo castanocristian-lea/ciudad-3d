@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, CAR_LOD_D, CUT_N, carGeos, carGeosLo, cityUniforms, cutUniforms, materials, geometries, setLampLights, withGround } from './materials'
+import { CAR_KIND_LIST, CAR_LOD_D, CUT_N, carGeos, carGeosLo, cityUniforms, cutUniforms, materials, geometries, sameCar, setLampLights, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
@@ -426,7 +426,7 @@ function Cars({ cars, hide }) {
     const m = new Map()
     // Los que circulan los dibuja el tránsito (Traffic); acá quedan los estacionados
     for (const c of cars) {
-      if (c === hide || !(c.parked || c.ri === undefined)) continue
+      if (sameCar(c, hide) || !(c.parked || c.ri === undefined)) continue
       const ix = Math.floor(c.x / CAR_TILE)
       const iz = Math.floor(c.z / CAR_TILE)
       const key = ix + ',' + iz
