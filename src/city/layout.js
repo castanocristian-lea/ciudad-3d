@@ -6542,6 +6542,35 @@ function waterfront(p, L, terrain) {
   // ws = lado del agua en x local (placeFrame: +x local = derecha del sentido de avance)
   const ws = sum < 0 ? 1 : -1
   const bottom = WATER_Y - 3
+  // Puentes que cruzan la costanera (29/12, "las costaneras quedan construidas sobre los puentes"): donde pasa un
+  // puente, si el tablero queda bajo (< 4,5 m sobre el paseo) la costanera se corta (el puente la tapa); si queda alto,
+  // el paseo sigue por debajo sin faroles, árboles, bancos ni bitas
+  const bridges = []
+  {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (const q of pts) (x0 = Math.min(x0, q.x)), (x1 = Math.max(x1, q.x)), (z0 = Math.min(z0, q.z)), (z1 = Math.max(z1, q.z))
+    const m = W + 40
+    for (const r of L.roads) {
+      if (!r.bridge || !r.pts || r.pts.length < 2) continue
+      if (!r.pts.some((q) => q.x > x0 - m - 400 && q.x < x1 + m + 400 && q.z > z0 - m - 400 && q.z < z1 + m + 400)) continue
+      bridges.push(r)
+    }
+  }
+  const deckAt = (x, z) => {
+    let best = null
+    for (const r of bridges) {
+      const P = r.pts
+      for (let j = 0; j < P.length - 1; j++) {
+        const dx = P[j + 1].x - P[j].x
+        const dz = P[j + 1].z - P[j].z
+        const tt = Math.max(0, Math.min(1, ((x - P[j].x) * dx + (z - P[j].z) * dz) / (dx * dx + dz * dz || 1)))
+        if (Math.hypot(P[j].x + dx * tt - x, P[j].z + dz * tt - z) > (r.half || 6) + (r.foot ? 2.6 : 0) + 0.8) continue
+        const y = (P[j].y ?? 0) + ((P[j + 1].y ?? 0) - (P[j].y ?? 0)) * tt
+        if (best === null || y < best) best = y
+      }
+    }
+    return best
+  }
   let run = 0
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
@@ -6549,16 +6578,28 @@ function waterfront(p, L, terrain) {
     const len = Math.hypot(B.x - A.x, B.z - A.z)
     if (len < 0.05) continue
     const ry = Math.atan2(B.x - A.x, B.z - A.z)
-    const n = Math.max(1, Math.ceil(len / 4))
+    const n = Math.max(1, Math.ceil(len / (bridges.length ? 2 : 4)))
     const sl = len / n
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n
       const T = placeFrame({ x: A.x + (B.x - A.x) * t, z: A.z + (B.z - A.z) * t, ry })
       const land = T.W(-ws * (W / 2 + 1), 0)
       const top = Math.max(WATER_Y + 1.3, Math.max(0, heightAt(terrain, land.x, land.z)) + 0.05)
+      let deck = null
+      if (bridges.length)
+        for (const lx of [-W / 2, 0, W / 2]) {
+          const q = T.W(lx, 0)
+          const dy = deckAt(q.x, q.z)
+          if (dy !== null && (deck === null || dy < deck)) deck = dy
+        }
+      if (deck !== null && deck - top < 4.5) {
+        L.__costaCut = (L.__costaCut || 0) + 1
+        continue
+      }
+      const under = deck !== null
       const box = (lx, w, y, h, color, d = sl + 0.06, lz = 0) => L.boxes.push({ ...T.box(lx, lz, w, d, y, h, color), keep: true })
       const at = run + sl * (k + 0.5)
-      const every = (m, o = 0) => Math.floor((at - sl / 2 + o) / m) !== Math.floor((at + sl / 2 + o) / m)
+      const every = (m, o = 0) => !under && Math.floor((at - sl / 2 + o) / m) !== Math.floor((at + sl / 2 + o) / m)
       // Cuerpo del muelle (tapa la playa) y piso
       box(0, W, bottom, top - 0.12 - bottom, S.body)
       if (S.pave) L.paved.push({ ...T.box(0, 0, W - 0.6, sl + 0.06, top - 0.12, 0.12, S.top), keep: true })
