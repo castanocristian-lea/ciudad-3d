@@ -487,7 +487,7 @@ function JoinMarks({ from, hover }) {
   )
 }
 
-export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onSel, onFly, cars, onDrive, onPerson, extend, children }) {
+export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, navigating, hoverId, setHoverId, onName, onPick, onSel, onFly, cars, onDrive, onPerson, extend, selReq, children }) {
   const docRef = useRef(doc)
   docRef.current = doc
   const drag = useRef(null)
@@ -569,6 +569,10 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   useEffect(() => {
     onSel?.(sel)
   }, [sel]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Pedido de App (EditPanel "Elegir todos los iguales"): reemplaza la selección
+  useEffect(() => {
+    if (selReq?.ids) setSel(selReq.ids)
+  }, [selReq])
   // Mientras se arrastra una esquina o curva: ciudad provisoria (se guarda al soltar)
   const [dragDoc, setDragDoc] = useState(null)
   const dragDocRef = useRef(null)

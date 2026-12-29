@@ -101,6 +101,8 @@ export function buildWalkNet(doc, layout) {
   }
   // Sendas que salen de las paradas en el medio de la calle (andén ↔ vereda)
   for (const pts of layout.walkLinks || []) lines.push({ pts, kind: 'senda' })
+  // Cebras de las esquinas y de los semáforos a mitad de cuadra: por acá se cruza la calle
+  for (const pts of layout.crossWalks || []) lines.push({ pts, kind: 'cebra' })
   // Sobre el hueco de un bajo nivel no se camina (28/12 "uno caminando flotando por el bajo nivel del tram"): las
   // veredas de la calle que cruza por arriba seguían por afuera de la baranda, en el aire. Se cortan ahí.
   {
@@ -411,6 +413,29 @@ function boardStep(sim) {
   }
 }
 
+// Distancia al destino desde el punto 12 m más adelante por esa línea y sentido
+function goalAhead(l, s, dir, p) {
+  const q = along(l, Math.max(0, Math.min(l.len, s + dir * 12)))
+  return Math.hypot(q.x - p.gx, q.z - p.gz)
+}
+// Destino nuevo: un punto de otra línea (vereda, sendero, cebra…) a 80–600 m; si no hay, cualquiera
+function pickGoal(p, lines, rnd) {
+  let g = null
+  for (let k = 0; k < 8; k++) {
+    const l = lines[Math.floor(rnd() * lines.length)]
+    if (!l || l.kind === 'cebra') continue
+    const q = along(l, rnd() * l.len)
+    const d = Math.hypot(q.x - (p.x || 0), q.z - (p.z || 0))
+    if (d > 80 && d < 600) {
+      g = q
+      break
+    }
+    if (!g) g = q
+  }
+  p.gx = g ? g.x : p.x
+  p.gz = g ? g.z : p.z
+}
+
 export function People({ net, enabled, onSelect, look }) {
   const body = useRef()
   const head = useRef()
@@ -453,7 +478,7 @@ export function People({ net, enabled, onSelect, look }) {
       const m = l.pts[Math.floor(l.pts.length / 2)]
       return net.dens && m ? net.dens(m.x, m.z) : 0.3
     }
-    const want = lines.map((l) => (l.len / (l.kind === 'vereda' ? 16 : 10)) * (0.25 + 1.75 * densOf(l)))
+    const want = lines.map((l) => (l.kind === 'cebra' ? 0 : (l.len / (l.kind === 'vereda' ? 16 : 10)) * (0.25 + 1.75 * densOf(l))))
     const tot = want.reduce((a, b) => a + b, 0)
     const MAX = Math.round(Math.min(520, Math.max(200, tot * 0.5)))
     const scale = Math.min(1, MAX / (tot || 1))
@@ -494,19 +519,35 @@ export function People({ net, enabled, onSelect, look }) {
       }
       p.x = p.y = p.z = p.ry = 0
     }
-    // Esquinas: puntas de cada línea → líneas que pasan a ≤ 3,5 m
-    for (const l of lines) l.next = [[], []]
-    for (const l of lines) {
+    // Esquinas: puntas de cada línea → líneas que pasan a ≤ 3,5 m; y al revés, en la línea que pasa queda una
+    // bifurcación (branch) en ese punto: así desde la vereda se puede tomar una cebra o una senda que sale del medio
+    for (const l of lines) (l.next = [[], []]), (l.branch = [])
+    // Grilla de 40 m con los recuadros de las líneas (antes cada punta contra todas las líneas)
+    const G = 40
+    const lg = new Map()
+    lines.forEach((l, j) => {
+      const b = { x0: l.box[0], z0: l.box[1], x1: l.box[2], z1: l.box[3] }
+      for (let gx = Math.floor((b.x0 - 4) / G); gx <= Math.floor((b.x1 + 4) / G); gx++)
+        for (let gz = Math.floor((b.z0 - 4) / G); gz <= Math.floor((b.z1 + 4) / G); gz++) {
+          const k = gx * 100003 + gz
+          if (!lg.has(k)) lg.set(k, [])
+          lg.get(k).push(j)
+        }
+    })
+    lines.forEach((l, i) => {
       for (const end of [0, 1]) {
         const E = end ? l.pts[l.pts.length - 1] : l.pts[0]
-        for (let j = 0; j < lines.length; j++) {
+        for (const j of lg.get(Math.floor(E.x / G) * 100003 + Math.floor(E.z / G)) || []) {
           const o = lines[j]
           if (o === l) continue
           const q = project(o, E.x, E.z)
-          if (q.d < 3.5) l.next[end].push({ j, s: q.s })
+          if (q.d >= 3.5) continue
+          l.next[end].push({ j, s: q.s })
+          if (q.s > 1.5 && q.s < o.len - 1.5) o.branch.push({ s: q.s, j: i, s2: end ? l.len : 0 })
         }
       }
-    }
+    })
+    for (const l of lines) l.branch.sort((a, b) => a.s - b.s)
     return { lines, people, rnd }
   }, [net])
 
@@ -606,21 +647,52 @@ export function People({ net, enabled, onSelect, look }) {
       }
       if (p.mode === 'line') {
         let l = lines[p.li]
+        // Cada persona va a algún lado (29/12 "armale un sentido a las personas"): un destino en la red (a 80–600 m);
+        // en cada esquina, cebra o senda elige lo que más la acerca (con algo de azar) y al llegar busca otro
+        if (p.gx === undefined || Math.hypot(p.x - p.gx, p.z - p.gz) < 15) pickGoal(p, lines, rnd)
+        const s0 = p.s
         p.s += p.dir * p.v * k
+        // Bifurcación en el medio (cebra, senda): la toma si acerca más al destino que seguir
+        if (l.branch.length) {
+          const lo = Math.min(s0, p.s)
+          const hi = Math.max(s0, p.s)
+          for (const b of l.branch) {
+            if (b.s < lo || b.s > hi) continue
+            const L2 = lines[b.j]
+            const d2 = b.s2 < 1 ? 1 : -1
+            const here = goalAhead(l, p.s, p.dir, p)
+            const there = goalAhead(L2, b.s2, d2, p)
+            if (there < here - 4 && rnd() < 0.85) {
+              p.li = b.j
+              p.s = b.s2
+              p.dir = d2
+              l = L2
+            }
+            break
+          }
+        }
         if (p.s < 0 || p.s > l.len) {
-          // Fin de la línea: sigue por otra que arranca ahí (o da la vuelta)
+          // Fin de la línea: sigue por la que más la acerca al destino (o da la vuelta si no hay)
           const end = p.s > l.len ? 1 : 0
           const opts = l.next[end]
-          if (opts.length && rnd() < 0.85) {
-            const o = opts[Math.floor(rnd() * opts.length)]
-            const L2 = lines[o.j]
-            p.li = o.j
-            p.s = o.s
-            p.dir = o.s < 1 ? 1 : o.s > L2.len - 1 ? -1 : rnd() < 0.5 ? 1 : -1
+          if (opts.length) {
+            let best = null
+            for (const o of opts) {
+              const L2 = lines[o.j]
+              for (const d2 of o.s < 1 ? [1] : o.s > L2.len - 1 ? [-1] : [1, -1]) {
+                const sc = goalAhead(L2, o.s, d2, p) + rnd() * 25
+                if (!best || sc < best.sc) best = { o, d2, sc }
+              }
+            }
+            const L2 = lines[best.o.j]
+            p.li = best.o.j
+            p.s = best.o.s
+            p.dir = best.d2
             l = L2
           } else {
             p.dir = -p.dir
             p.s = Math.max(0, Math.min(l.len, p.s))
+            pickGoal(p, lines, rnd)
           }
         }
         const q = along(l, p.s)

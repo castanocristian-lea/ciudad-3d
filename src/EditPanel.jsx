@@ -86,7 +86,7 @@ function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelet
 }
 const TURNS = [[-45, '⟲ 45°'], [45, '⟳ 45°'], [90, '⟳ 90°'], [180, '↻ 180°']]
 
-export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, onSelect }) {
+export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, onSelect, onSelectMany }) {
   const [levelNote, setLevelNote] = useState('')
   if (!sel) return <p className="mt-2 px-1 text-xs text-white/50">Tocá cualquier cosa (casa, manzana, local, monumento, calle, puente…) para ver todo lo que se le puede cambiar. Arrastrándola la movés.</p>
   const label = 'mt-3 px-1 text-[11px] uppercase tracking-wide text-white/50'
@@ -205,6 +205,30 @@ export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, 
     const each = (fn) => apply((d) => group.reduce((acc, id) => (acc.places?.[id] ? fn(acc, id, acc.places[id]) : acc), d))
     return (
       <div className="px-1">
+        {onSelectMany && !line && !PLACES[q.type]?.zone && (
+          <div className="mb-1 flex flex-wrap items-center gap-1">
+            <span className="px-1 text-xs text-white/60">Elegir todos los iguales:</span>
+            {[
+              ['a 100 m', 100],
+              ['a 300 m', 300],
+              ['en la ciudad', Infinity],
+            ].map(([t, r]) => (
+              <button
+                key={t}
+                className="rounded bg-white/10 px-2 py-0.5 text-xs hover:bg-white/20"
+                title="Mismo tipo y modelo que este; después girar, cambiar o borrar vale para todos"
+                onClick={() => {
+                  const ids = Object.entries(doc.places)
+                    .filter(([, o]) => o.type === q.type && (o.variant || '') === (q.variant || '') && Math.hypot(o.x - q.x, o.z - q.z) <= r)
+                    .map(([id]) => id)
+                  onSelectMany([sel.id, ...ids.filter((id) => id !== sel.id)])
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
         {group.length > 1 && (
           <p className="mb-1 rounded bg-sky-500/20 px-2 py-1 text-xs text-sky-200">
             {group.length} elegidos: girar, cambiar y borrar se aplican a todos (cada uno gira en su lugar). Arrastrar uno mueve todos. ⌘/Shift + clic suma o saca; Esc suelta.

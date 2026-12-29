@@ -3780,6 +3780,13 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
     for (let o = -half + 0.7; o <= half - 0.6; o += 1.1) {
       L.boxes.push({ x: p.x + dx * at + rx * o, y, z: p.z + dz * at + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
     }
+    // Recorrido de la gente: de vereda a vereda por la senda (People cruza solo por acá)
+    {
+      const cx = p.x + dx * at
+      const cz = p.z + dz * at
+      const o = half + 1.4
+      ;(L.crossWalks ||= []).push([{ x: cx - rx * o, y: y + 0.12, z: cz - rz * o }, { x: cx + rx * o, y: y + 0.12, z: cz + rz * o }])
+    }
     if (flatBridge) pedSigns(L, p.x + dx * at, p.y, p.z + dz * at, dx, dz, half)
     // Línea de frenado del lado que llega al cruce
     if (flatBridge) L.boxes.push({ x: p.x + dx * (at + 2.2) + rx * half * 0.5, y, z: p.z + dz * (at + 2.2) + rz * half * 0.5, w: half - 0.4, d: 0.35, h: 0.03, ry, color: '#f2f0e8' })
@@ -3825,6 +3832,7 @@ function addCrossings(L, ends, half0, nodeEra, nodeR = {}, userLights = []) {
     const ry = Math.atan2(dx, dz)
     for (let o = -best.hw + 0.7; o <= best.hw - 0.6; o += 1.1) L.boxes.push({ x: best.x + rx * o, y: best.y + 0.05, z: best.z + rz * o, w: 0.55, d: 3.2, h: 0.03, ry, color: '#f2f0e8' })
     pedSigns(L, best.x, best.y, best.z, dx, dz, best.hw)
+    ;(L.crossWalks ||= []).push([{ x: best.x - rx * (best.hw + 1.4), y: best.y + 0.17, z: best.z - rz * (best.hw + 1.4) }, { x: best.x + rx * (best.hw + 1.4), y: best.y + 0.17, z: best.z + rz * (best.hw + 1.4) }])
   }
 }
 
