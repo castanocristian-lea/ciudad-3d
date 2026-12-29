@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './railcar.js'
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
-import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR } from './cabin.js'
+import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
 import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
@@ -473,7 +473,12 @@ export function TrainDrive({ train, onExit }) {
   const yaw = useRef(0)
   const inner = useRef(null)
   const cabRef = useRef(null)
-  const roomParts = useMemo(() => trainInteriorParts(SEC), [])
+  // En cada estación suben y bajan pasajeros (paxSeed cambia quién va sentado; el asiento del usuario queda libre)
+  const [paxSeed, setPaxSeed] = useState(0)
+  const mineRef = useRef(null)
+  const roomParts = useMemo(() => trainInteriorParts(SEC, paxSeed, mineRef.current), [paxSeed])
+  const riderR = useRef(null)
+  if (!riderR.current) riderR.current = riderStart(roomParts, TRAIN_EYE)
   const cabParts = useMemo(() => trainCabParts(SEC), [])
   const sound = useMemo(() => makeTramSound(), [train])
   useEffect(() => () => sound.stop(), [sound])
@@ -533,6 +538,7 @@ export function TrainDrive({ train, onExit }) {
       if (e.code === 'KeyC') view.current = view.current === 'adentro' ? 'afuera' : 'adentro'
       if (e.code === 'KeyP') trainLive.ctl.mode = trainLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
       const rider = trainLive.ctl.mode === 'pasajero'
+      if (rider && (e.code === 'Enter' || e.code === 'KeyE')) riderR.current.act = true
       if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) trainLive.ctl.pref = trainLive.ctl.pref === 1 ? 0 : 1
       if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) trainLive.ctl.pref = trainLive.ctl.pref === -1 ? 0 : -1
       if (!rider && e.code === 'KeyR' && Math.abs(train.v) < 0.3) reverse()
@@ -563,10 +569,6 @@ export function TrainDrive({ train, onExit }) {
       trainLive.driven = train
       train.pause = 0
     }
-    if (rider) {
-      if (K.has('ArrowLeft') || K.has('KeyA')) yaw.current = Math.min(1.9, yaw.current + 1.4 * k)
-      if (K.has('ArrowRight') || K.has('KeyD')) yaw.current = Math.max(-1.9, yaw.current - 1.4 * k)
-    }
     // Anuncios
     {
       const A = ann.current
@@ -585,6 +587,12 @@ export function TrainDrive({ train, onExit }) {
       } else if (!train.endAt && A.endSaid && Math.abs(train.v) > 1) A.endSaid = false
       if (here && here.name !== A.here) {
         A.here = here.name
+        if (rider) {
+          const R = riderR.current
+          const st = R.seat != null ? roomParts.walk.seats[R.seat] : null
+          mineRef.current = st ? { x: st.x, z: st.z } : null
+          setTimeout(() => setPaxSeed((v) => v + 1), 4000)
+        }
         A.next = here.name
         say(/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`)
       } else if (!here && next && next.name !== A.next && Math.abs(train.v) > 2 && !train.endAt) {
@@ -640,11 +648,14 @@ export function TrainDrive({ train, onExit }) {
     } else if (view.current === 'adentro') {
       // Sentado en el asiento de la ventana (adentro del coche, ojos a la altura de la ventana): mira adelante o al
       // costado con ← →
-      const a = s0.ry + yaw.current
-      // Asiento libre: ventana, x local +1,15, mirando adelante (z local 0,55)
-      px = s0.x + fz * TRAIN_EYE.x + fx * TRAIN_EYE.z
-      py = s0.y + TRAIN_EYE.y
-      pz = s0.z - fx * TRAIN_EYE.x + fz * TRAIN_EYE.z
+      // Sentado o caminando por el coche (riderStep); en una puerta, detenido, se baja
+      const E = riderStep(riderR.current, roomParts, K, k, Math.abs(train.v) < 0.05 && ((train.pause || 0) > 0.5 || train.endAt))
+      C.hint = riderR.current.hint
+      if (E.exit) return onExit()
+      const a = s0.ry + E.yaw
+      px = s0.x + fz * E.x + fx * E.z
+      py = s0.y + E.y
+      pz = s0.z - fx * E.x + fz * E.z
       lx = px + Math.sin(a) * 20
       ly = py - 0.35
       lz = pz + Math.cos(a) * 20
@@ -738,8 +749,8 @@ export function TrainHud({ onExit }) {
         <div className="text-xs leading-5 text-white/80">
           {rider ? (
             <>
-              <div>Vas sentado de pasajero</div>
-              <div className="text-white/55">← → mirar por la ventana · C cámara · P manejar · Esc bajarse</div>
+              <div>Vas de pasajero{c.hint ? ' · ' : ''}<b className="text-sky-300">{c.hint}</b></div>
+              <div className="text-white/55">W caminar · A/D girar · Enter sentarte o bajar en la puerta · C cámara · P manejar · Esc bajarse</div>
             </>
           ) : (
             <>

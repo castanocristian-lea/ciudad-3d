@@ -84,6 +84,11 @@ function mats() {
     dash: S({ color: '#33363b', roughness: 0.65 }),
     glass: new THREE.MeshPhysicalMaterial({ color: '#d7ecf4', transparent: true, opacity: 0.1, roughness: 0.04, metalness: 0, depthWrite: false, side: THREE.DoubleSide }),
     shade: new THREE.MeshStandardMaterial({ color: '#1d2a33', transparent: true, opacity: 0.55, depthWrite: false }),
+    yellow: S({ color: '#f2c318', roughness: 0.5 }),
+    carpet: S({ color: '#3a3550', roughness: 1 }),
+    bag1: S({ color: '#2b2f3a', roughness: 0.6 }),
+    bag2: S({ color: '#8a2d3b', roughness: 0.6 }),
+    bag3: S({ color: '#4a6a8a', roughness: 0.6 }),
   }
   return MATS
 }
@@ -274,6 +279,109 @@ function StopScreen({ position, rotation, width = 1.1, text }) {
   return h('mesh', { position, rotation, raycast: () => null }, h('planeGeometry', { args: [width, width * (96 / 512)] }), h('meshBasicMaterial', { map: tex, toneMapped: false }))
 }
 
+// Afiche/cartel del interior (publicidad, avisos): canvas dibujado una vez
+function Poster({ position, rotation, w, h: hh, bg, fg, lines }) {
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = 256
+    c.height = Math.round((256 * hh) / w)
+    const x = c.getContext('2d')
+    x.fillStyle = bg
+    x.fillRect(0, 0, c.width, c.height)
+    x.fillStyle = fg
+    x.textAlign = 'center'
+    const n = lines.length
+    lines.forEach((t, i) => {
+      const big = i === 0
+      x.font = `bold ${big ? 30 : 20}px sans-serif`
+      x.fillText(t, c.width / 2, ((i + 1) * c.height) / (n + 1) + (big ? 8 : 6), c.width - 16)
+    })
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    return t
+  }, [w, hh, bg, fg, lines])
+  return h('mesh', { position, rotation, raycast: () => null }, h('planeGeometry', { args: [w, hh] }), h('meshStandardMaterial', { map: tex, roughness: 0.6 }))
+}
+const ADS = [
+  { bg: '#74acdf', fg: '#ffffff', lines: ['MALÁ ARGENTA', 'Empanadas argentinas', '6 = precio de 4 · sábados'] },
+  { bg: '#1d1d1f', fg: '#ffffff', lines: ['SHOPPING GOVINDA', '120 locales · cines', 'Patio de comidas'] },
+  { bg: '#c62828', fg: '#ffffff', lines: ['GOVINDA MOTORS', 'Tu 0 km', 'financiado'] },
+  { bg: '#f2c318', fg: '#1d1d1f', lines: ['TNG', 'Validá tu boleto', 'al subir'] },
+  { bg: '#2e7d32', fg: '#ffffff', lines: ['PLAZA PRAGA', 'Mercado de los sábados', '10 a 18 h'] },
+  { bg: '#ffffff', fg: '#1d5c96', lines: ['Cediendo el asiento', 'ayudás a quien', 'más lo necesita'] },
+]
+
+// ---------- Pasajero que camina adentro (29/12) ----------
+// parts.walk = { F, aisle (medio pasillo), end (±z), doors [[z0, z1]], doorW (medio ancho del vestíbulo), seats
+// [{x, z, y (ojos), face (0 = mirando adelante, π = atrás), taken}] }. R = { seat | null, x, z, yaw, look, act }.
+// Sentado: ← → mira, W/↑ se levanta. Parado: W/S camina, A/D o ← → gira; Enter/E se sienta en el asiento libre
+// más cercano o, en una puerta con el vehículo detenido, baja.
+export function riderStart(parts, eye) {
+  const S = parts.walk.seats
+  let best = 0
+  S.forEach((s, i) => {
+    if (s.taken) return
+    if (Math.hypot(s.x - eye.x, s.z - eye.z) < Math.hypot(S[best].x - eye.x, S[best].z - eye.z) || S[best].taken) best = i
+  })
+  return { seat: best, x: 0, z: 0, yaw: 0, look: 0, act: false, hint: '' }
+}
+export function riderStep(R, parts, K, k, stopped) {
+  const W = parts.walk
+  const act = R.act
+  R.act = false
+  const left = K.has('ArrowLeft') || K.has('KeyA')
+  const right = K.has('ArrowRight') || K.has('KeyD')
+  const fwd = K.has('ArrowUp') || K.has('KeyW')
+  const back = K.has('ArrowDown') || K.has('KeyS')
+  if (R.seat != null) {
+    const s = W.seats[R.seat]
+    if (left) R.look = Math.min(1.9, R.look + 1.4 * k)
+    if (right) R.look = Math.max(-1.9, R.look - 1.4 * k)
+    if (fwd && !R.hold) {
+      // Se levanta: queda en el pasillo junto al asiento, mirando hacia donde miraba
+      R.seat = null
+      R.x = 0
+      R.z = s.z
+      R.yaw = s.face + R.look
+      R.hold = true
+    }
+    if (!fwd) R.hold = false
+    R.hint = 'W / ↑ levantarte y caminar · ← → mirar'
+    return { x: s.x, y: s.y, z: s.z - (s.face ? -0.1 : 0.1), yaw: s.face + R.look }
+  }
+  if (!fwd) R.hold = false
+  if (left) R.yaw += 1.8 * k
+  if (right) R.yaw -= 1.8 * k
+  const inDoor = (z) => W.doors.some(([a, b]) => z > a - 0.15 && z < b + 0.15)
+  const ok = (x, z) => Math.abs(z) < W.end && (Math.abs(x) < W.aisle || (inDoor(z) && Math.abs(x) < W.doorW))
+  const mv = (fwd && !R.hold ? 1.3 : 0) - (back ? 1 : 0)
+  if (mv) {
+    const nx = R.x + Math.sin(R.yaw) * mv * k
+    const nz = R.z + Math.cos(R.yaw) * mv * k
+    if (ok(nx, nz)) (R.x = nx), (R.z = nz)
+    else if (ok(R.x, nz)) R.z = nz
+    else if (ok(nx, R.z)) R.x = nx
+  }
+  let near = -1
+  W.seats.forEach((s, i) => {
+    if (s.taken) return
+    const d = Math.hypot(s.x - R.x, s.z - R.z)
+    if (d < 1.1 && (near < 0 || d < Math.hypot(W.seats[near].x - R.x, W.seats[near].z - R.z))) near = i
+  })
+  const door = inDoor(R.z)
+  if (door && stopped) {
+    R.hint = '⏎ Enter: bajar acá'
+    if (act) return { exit: true }
+  } else if (near >= 0) {
+    R.hint = '⏎ Enter: sentarte'
+    if (act) {
+      R.seat = near
+      R.look = 0
+    }
+  } else R.hint = door ? 'Esperá que pare para bajar' : 'W/S caminar · A/D girar · Enter sentarte o bajar'
+  return { x: R.x, y: W.F + 1.62, z: R.z, yaw: R.yaw }
+}
+
 // ---------- Tranvía ----------
 // Módulo de 9,4 m con piso bajo; puerta doble en z = −SEC/4 (como afuera)
 export const TRAM_FLOOR = 0.45
@@ -323,7 +431,8 @@ function tramShell(SEC, z0, z1, door) {
   return L
 }
 
-export function tramInteriorParts(SEC) {
+// seed cambia quién va sentado (en cada parada suben y bajan); mine = asiento del usuario (queda libre)
+export function tramInteriorParts(SEC, seed = 0, mine = null) {
   const L = []
   const b = (...a) => L.push(a)
   const F = TRAM_FLOOR
@@ -364,20 +473,44 @@ export function tramInteriorParts(SEC) {
     b('wall', 0, 2.82, (sz * H) / 2, 1.5, 0.36, 0.05)
     b('rubber', 0, F + 0.01, (sz * H) / 2, 1.5, 0.02, 0.3)
   }
-  // Pasajeros: sentados (algunos con el celular) y dos o tres parados en la puerta
+  // Detalles (29/12): validadoras amarillas y borde amarillo en la puerta, matafuegos, cesto, cámara en el techo,
+  // zona para sillas de ruedas con barra
+  for (const sx of [-1, 1]) {
+    b('yellow', sx * 0.85, F + 0.005, (door[0] + door[1]) / 2, 0.5, 0.01, door[1] - door[0])
+    b('yellow', sx * 0.4, F + 1.1, door[1] + 0.32, 0.18, 0.3, 0.12)
+    b('screen', sx * 0.4, F + 1.2, door[1] + 0.25, 0.12, 0.08, 0.01)
+  }
+  b('red', -1.05, F + 0.35, H / 2 - 0.35, 0.16, 0.5, 0.16, 0, 'cyl')
+  b('frame', 1.02, F + 0.3, H / 2 - 0.35, 0.28, 0.6, 0.28)
+  b('frame', 0, 2.93, -H / 2 + 0.5, 0.16, 0.1, 0.16, 0, 'cyl')
+  b('steel', -1.02, F + 0.85, (door[0] + door[1]) / 2 - 1.5, 0.04, 0.04, 1.2)
+  // Pasajeros: sentados (algunos con el celular) y dos o tres parados en la puerta. Asientos: dos lugares por
+  // banco (x 0,45 y 0,9); los libres los puede usar el usuario
   const pax = []
+  const spots = []
   let i = 0
   for (const st of seats) {
     i++
-    const user = st.sx === 1 && Math.abs(st.z - TRAM_EYE.z - 0.13) < 0.3
-    if (user || (i * 37) % 10 < 4) continue
-    pax.push({ x: st.sx * (i % 2 ? 0.45 : 0.9), y: F, z: st.z + 0.04, ry: 0, pose: 'sit', seat: st.sy + 0.05, phone: i % 4 === 1, seed: i })
+    const px = (i + seed) % 2 ? 0.45 : 0.9
+    const user = mine ? Math.abs(st.sx * px - mine.x) < 0.2 && Math.abs(st.z - mine.z) < 0.2 : st.sx === 1 && Math.abs(st.z - TRAM_EYE.z - 0.13) < 0.3
+    const busy = !user && (i * 37 + seed * 61) % 10 >= 4
+    for (const ix of [0.45, 0.9]) spots.push({ x: st.sx * ix, z: st.z, y: st.sy + 0.8, face: 0, taken: busy && ix === px })
+    if (!busy) continue
+    pax.push({ x: st.sx * px, y: F, z: st.z + 0.04, ry: 0, pose: 'sit', seat: st.sy + 0.05, phone: i % 4 === 1, seed: i })
   }
   const dz = (door[0] + door[1]) / 2
   pax.push({ x: 0.15, y: F, z: dz - 0.4, ry: 2.6, pose: 'stand', hold: 2.4, holdSide: 1, seed: 91 })
   pax.push({ x: -0.55, y: F, z: dz + 0.3, ry: -1.2, pose: 'stand', phone: true, seed: 92 })
   pax.push({ x: 0.5, y: F, z: 2.3, ry: 3.0, pose: 'stand', hold: 2.4, holdSide: -1, seed: 93 })
-  return { list: L, pax }
+  // Publicidad sobre las ventanas (franja de arriba), mirando adentro
+  const posters = []
+  let a = 0
+  for (const sx of [-1, 1])
+    for (const z of [-H / 2 + 1.2, 1.4, H / 2 - 1.2]) {
+      const ad = ADS[a++ % ADS.length]
+      posters.push({ position: [sx * 1.14, 2.84, z], rotation: [0, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0], w: 0.9, h: 0.26, ...ad })
+    }
+  return { list: L, pax, posters, walk: { F, aisle: 0.2, end: H / 2 - 0.35, doors: [door], doorW: 1.0, seats: spots } }
 }
 
 export function tramCabParts(SEC) {
@@ -482,7 +615,7 @@ function trainShell(z0, z1, doors) {
   return L
 }
 
-export function trainInteriorParts(SEC) {
+export function trainInteriorParts(SEC, seed = 0, mine = null) {
   const L = []
   const b = (...a) => L.push(a)
   const F = TRAIN_FLOOR
@@ -518,21 +651,47 @@ export function trainInteriorParts(SEC) {
     b('glass', 0, F + 1.05, (sz * H) / 2, 0.96, 2.0, 0.03)
     b('frame', 0, F + 1.05, (sz * H) / 2 - sz * 0.03, 0.04, 0.5, 0.02)
   }
-  // Pasajeros
+  // Detalles (29/12): alfombra en el pasillo, borde amarillo en las puertas, valijas y bolsos en el portaequipajes,
+  // matafuegos, cestos, baño en una punta con su cartel
+  b('carpet', 0, F + 0.004, 0, 0.7, 0.01, H - 0.6)
+  for (const [d0, d1] of doors) for (const sx of [-1, 1]) b('yellow', sx * 1.15, F + 0.006, (d0 + d1) / 2, 0.45, 0.012, d1 - d0)
+  for (let z = -H / 2 + 1.5, j = 0; z < H / 2 - 1; z += 2.1, j++) {
+    if (doors.some(([d0, d1]) => z > d0 - 0.6 && z < d1 + 0.6) || j % 3 === 2) continue
+    const sx = j % 2 ? 1 : -1
+    b(['bag1', 'bag2', 'bag3'][j % 3], sx * 1.2, F + 2.24, z, 0.36, 0.28 + (j % 2) * 0.1, 0.55)
+  }
+  for (const [d0] of doors) {
+    b('red', 1.3, F + 0.32, d0 - 0.4, 0.15, 0.48, 0.15, 0, 'cyl')
+    b('frame', -1.25, F + 0.32, d0 - 0.4, 0.26, 0.6, 0.26)
+  }
+  b('wallDark', 0.95, F + 1.2, H / 2 - 0.7, 0.9, 2.4, 1.2)
+  b('frame', 0.47, F + 1.05, H / 2 - 0.7, 0.04, 2.0, 0.85)
+  // Pasajeros (los lugares libres los puede usar el usuario)
   const pax = []
+  const spots = []
   let i = 0
   for (const st of seats) {
     for (const ix of [0.62, 1.12]) {
       i++
       const x = st.sx * ix
-      const user = Math.abs(x - TRAIN_EYE.x) < 0.2 && Math.abs(st.z - TRAIN_EYE.z) < 0.2
-      if (user || (i * 53) % 10 < 4) continue
+      const me = mine || TRAIN_EYE
+      const user = Math.abs(x - me.x) < 0.2 && Math.abs(st.z - me.z) < 0.2
+      const busy = !user && (i * 53 + seed * 37) % 10 >= 4
+      spots.push({ x, z: st.z, y: F + 1.2, face: st.face > 0 ? 0 : Math.PI, taken: busy })
+      if (!busy) continue
       pax.push({ x, y: F, z: st.z + st.face * 0.05, ry: st.face > 0 ? 0 : Math.PI, pose: 'sit', seat: F + 0.55, phone: i % 5 === 2, seed: i + 300 })
     }
   }
   pax.push({ x: 0.2, y: F, z: SEC / 4 + 0.2, ry: -2.2, pose: 'stand', hold: F + 2.0, holdSide: -1, seed: 401 })
   pax.push({ x: -0.3, y: F, z: -SEC / 4 - 0.1, ry: 0.9, pose: 'stand', phone: true, seed: 402 })
-  return { list: L, pax }
+  const posters = [{ position: [0.95, F + 2.0, H / 2 - 1.32], rotation: [0, Math.PI, 0], w: 0.5, h: 0.3, bg: '#1d5c96', fg: '#ffffff', lines: ['WC', '♿ libre'] }]
+  let a = 0
+  for (const [d0, d1] of doors)
+    for (const e of [d0 - 0.28, d1 + 0.28]) {
+      const ad = ADS[a++ % ADS.length]
+      posters.push({ position: [-1.0, F + 1.65, e + (e < d0 ? -0.02 : 0.02)], rotation: [0, e < d0 ? Math.PI : 0, 0], w: 0.6, h: 0.42, ...ad })
+    }
+  return { list: L, pax, posters, walk: { F, aisle: 0.36, end: H / 2 - 0.35, doors, doorW: 1.25, seats: spots } }
 }
 
 export function trainCabParts(SEC) {
@@ -583,6 +742,7 @@ export function RailRoom({ ref, parts, light, screens = [], text }) {
     { ref, visible: false },
     h(Pieces, { list: parts.list }),
     h(Passengers, { list: parts.pax }),
+    ...(parts.posters || []).map((p, i) => h(Poster, { key: 'p' + i, ...p })),
     ...screens.map((s, i) => h(StopScreen, { key: 's' + i, ...s, text })),
     light && h('pointLight', { position: light, intensity: 3.5, distance: 12, decay: 1.6, color: '#fff4e4' }),
   )

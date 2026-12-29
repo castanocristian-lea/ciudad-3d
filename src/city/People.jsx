@@ -195,7 +195,23 @@ export function buildWalkNet(doc, layout) {
         c.push(b)
       }
   }
-  return { lines, bands, areas, floors, block, gy, dens: layout?.densAt }
+  // Destinos de verdad (29/12): locales (puerta = frente del lugar), paradas/estaciones (medio del andén), plazas y
+  // una muestra de casas/edificios (casa de cada uno). People los proyecta a la línea más cercana.
+  const SHOPS = new Set(['mala', 'restaurante', 'bar', 'disco', 'kiosco', 'farmacia', 'peluqueria', 'supermercado', 'shopping', 'banco', 'cajero', 'cine', 'teatro', 'hotel', 'salud', 'concesionaria', 'servicio', 'comisaria', 'puesto'])
+  const dests = []
+  for (const h of layout?.hits || []) {
+    const p = doc.places?.[h.id]
+    if (!p) continue
+    const kind = SHOPS.has(p.type) ? 'shop' : p.type === 'tren' || p.type === 'tranvia' ? 'stop' : p.type === 'parque' ? 'park' : null
+    if (!kind) continue
+    const c = kind === 'stop' ? layout.platCenter?.[h.id] || h : h
+    const f = kind === 'shop' ? (h.d || 0) / 2 + 1.5 : 0
+    dests.push({ kind, id: h.id, x: c.x + Math.sin(h.ry || 0) * f, z: c.z + Math.cos(h.ry || 0) * f })
+  }
+  const homes = [...(layout?.houses || []), ...(layout?.towers || [])]
+  const hs = Math.max(1, Math.floor(homes.length / 700))
+  for (let i = 0; i < homes.length; i += hs) dests.push({ kind: 'home', x: homes[i].x, z: homes[i].z })
+  return { lines, bands, areas, floors, block, gy, dens: layout?.densAt, dests }
 }
 
 const inRect = (a, x, z, m = 0) => {
@@ -303,7 +319,7 @@ export function personAt(ray, maxT = Infinity) {
   const dv = ray.direction
   let best = null
   for (const p of crowd.people) {
-    if (p === crowd.hidden || p.ride) continue
+    if (p === crowd.hidden || p.ride || p.inside) continue
     const vx = p.x - o.x
     const vy = p.y + 1 - o.y
     const vz = p.z - o.z
@@ -392,6 +408,8 @@ function boardStep(sim) {
         })
       }
       p.ride = null
+      p.gx = undefined
+      p.goal = null
       if (best) {
         p.mode = 'line'
         p.li = best.li
@@ -402,9 +420,14 @@ function boardStep(sim) {
     // Suben
     let n = riders.get(v) || 0
     for (const p of people) {
-      if (n >= cap || p.ride || p.mode !== 'line' || p === crowd.hidden) continue
-      if (!v.secs.some((sc) => Math.hypot(sc.x - p.x, sc.z - p.z) < 11 && Math.abs((sc.y ?? p.y) - p.y) < 4)) continue
-      if (rnd() > 0.35) continue
+      if (n >= cap || p.ride || p.mode !== 'line' || p === crowd.hidden || p.inside) continue
+      // Los que esperan en la parada suben casi todos; alguno que pasa por al lado, de vez en cuando
+      const waiting = p.waitUntil > sim.now
+      const r = waiting ? 16 : 11
+      if (!v.secs.some((sc) => Math.hypot(sc.x - p.x, sc.z - p.z) < r && Math.abs((sc.y ?? p.y) - p.y) < 4)) continue
+      if (rnd() > (waiting ? 0.9 : 0.08)) continue
+      p.waitUntil = 0
+      p.goal = null
       p.ride = v
       p.rideFrom = here
       n++
@@ -418,22 +441,41 @@ function goalAhead(l, s, dir, p) {
   const q = along(l, Math.max(0, Math.min(l.len, s + dir * 12)))
   return Math.hypot(q.x - p.gx, q.z - p.gz)
 }
-// Destino nuevo: un punto de otra línea (vereda, sendero, cebra…) a 80–600 m; si no hay, cualquiera
-function pickGoal(p, lines, rnd) {
+// Destino nuevo (29/12): un lugar de verdad a 80–900 m — local (38 %), su casa (30 %), parada o estación para viajar
+// (20 %), plaza o un punto cualquiera de la red; si no hay, un punto de otra línea a 80–600 m
+function pickGoal(p, lines, rnd, pools) {
+  p.goal = null
+  // Al arrancar todavía no tiene x,z (0,0): se mide desde su lugar en la línea
+  const here = p.mode === 'line' && lines[p.li] ? along(lines[p.li], p.s) : p
+  if (pools) {
+    const r = rnd()
+    const kind = r < 0.38 ? 'shop' : r < 0.68 ? 'home' : r < 0.88 ? 'stop' : 'park'
+    const pool = pools[kind]
+    for (let k = 0; pool?.length && k < 14; k++) {
+      const d = pool[Math.floor(rnd() * pool.length)]
+      const dd = Math.hypot(d.gx - here.x, d.gz - here.z)
+      if (dd > 80 && dd < 900) {
+        p.goal = d
+        p.gx = d.gx
+        p.gz = d.gz
+        return
+      }
+    }
+  }
   let g = null
   for (let k = 0; k < 8; k++) {
     const l = lines[Math.floor(rnd() * lines.length)]
     if (!l || l.kind === 'cebra') continue
     const q = along(l, rnd() * l.len)
-    const d = Math.hypot(q.x - (p.x || 0), q.z - (p.z || 0))
+    const d = Math.hypot(q.x - here.x, q.z - here.z)
     if (d > 80 && d < 600) {
       g = q
       break
     }
     if (!g) g = q
   }
-  p.gx = g ? g.x : p.x
-  p.gz = g ? g.z : p.z
+  p.gx = g ? g.x : here.x
+  p.gz = g ? g.z : here.z
 }
 
 export function People({ net, enabled, onSelect, look }) {
@@ -548,11 +590,30 @@ export function People({ net, enabled, onSelect, look }) {
       }
     })
     for (const l of lines) l.branch.sort((a, b) => a.s - b.s)
-    return { lines, people, rnd }
+    // Destinos: cada uno a su punto de la red más cercano (casas y locales ≤ 30 m, paradas ≤ 45 m); por tipo
+    const pools = { shop: [], home: [], stop: [], park: [] }
+    for (const d of net.dests || []) {
+      let best = null
+      const gx0 = Math.floor(d.x / G)
+      const gz0 = Math.floor(d.z / G)
+      for (let gx = gx0 - 1; gx <= gx0 + 1; gx++)
+        for (let gz = gz0 - 1; gz <= gz0 + 1; gz++)
+          for (const j of lg.get(gx * 100003 + gz) || []) {
+            if (lines[j].kind === 'cebra') continue
+            const q = project(lines[j], d.x, d.z)
+            if (!best || q.d < best.d) best = { j, s: q.s, d: q.d }
+          }
+      if (!best || best.d > (d.kind === 'stop' ? 45 : d.kind === 'park' ? 60 : 30)) continue
+      const q = along(lines[best.j], best.s)
+      pools[d.kind].push({ ...d, li: best.j, s: best.s, gx: q.x, gz: q.z })
+    }
+    return { lines, people, rnd, pools, now: 0 }
   }, [net])
 
   useEffect(() => {
     crowd.people = sim ? sim.people : []
+    crowd.pools = sim?.pools
+    crowd.sim = sim
   }, [sim])
 
   // Colores por instancia
@@ -632,11 +693,17 @@ export function People({ net, enabled, onSelect, look }) {
       boardStep(sim)
     }
     const t = state.clock.elapsedTime
+    sim.now = t
     const { lines, people, rnd } = sim
     const R = { body: body.current, head: head.current, legs: legs.current, arms: arms.current, hair: hair.current, shoes: shoes.current, hands: hands.current }
     for (let i = 0; i < people.length; i++) {
       const p = people[i]
-      if (crowd.hidden === p || p.ride) {
+      // Adentro de un local o de su casa: escondida hasta que sale por la puerta y elige otro destino
+      if (p.inside && t >= p.inside) {
+        p.inside = 0
+        pickGoal(p, lines, rnd, sim.pools)
+      }
+      if (crowd.hidden === p || p.ride || p.inside) {
         dummy.position.set(0, -500, 0)
         dummy.scale.set(0.001, 0.001, 0.001)
         dummy.updateMatrix()
@@ -649,7 +716,33 @@ export function People({ net, enabled, onSelect, look }) {
         let l = lines[p.li]
         // Cada persona va a algún lado (29/12 "armale un sentido a las personas"): un destino en la red (a 80–600 m);
         // en cada esquina, cebra o senda elige lo que más la acerca (con algo de azar) y al llegar busca otro
-        if (p.gx === undefined || Math.hypot(p.x - p.gx, p.z - p.gz) < 15) pickGoal(p, lines, rnd)
+        if (p.gx === undefined) pickGoal(p, lines, rnd, sim.pools)
+        else if (Math.hypot(p.x - p.gx, p.z - p.gz) < (p.goal ? 5 : 15)) {
+          const g = p.goal
+          if (!g) pickGoal(p, lines, rnd, sim.pools)
+          else if (g.kind === 'shop' || g.kind === 'home') {
+            // Entra (20 s–2 min a un local, 40 s–2,5 min a su casa)
+            p.inside = t + (g.kind === 'shop' ? 20 + rnd() * 100 : 40 + rnd() * 110)
+            p.goal = null
+            p.gx = undefined
+          } else if (g.kind === 'stop') {
+            // Espera el tranvía/tren (si en 1,5–4 min no pasa, se va a otro lado)
+            p.waitUntil = t + 90 + rnd() * 150
+            p.goal = null
+          } else pickGoal(p, lines, rnd, sim.pools)
+        }
+        if (p.waitUntil) {
+          if (t < p.waitUntil) {
+            const q = along(l, p.s)
+            p.x = q.x
+            p.y = q.y
+            p.z = q.z
+            pose(p, q.x, q.y, q.z, p.ry || 0, 0, i, R)
+            continue
+          }
+          p.waitUntil = 0
+          pickGoal(p, lines, rnd, sim.pools)
+        }
         const s0 = p.s
         p.s += p.dir * p.v * k
         // Bifurcación en el medio (cebra, senda): la toma si acerca más al destino que seguir
@@ -692,7 +785,7 @@ export function People({ net, enabled, onSelect, look }) {
           } else {
             p.dir = -p.dir
             p.s = Math.max(0, Math.min(l.len, p.s))
-            pickGoal(p, lines, rnd)
+            pickGoal(p, lines, rnd, sim.pools)
           }
         }
         const q = along(l, p.s)

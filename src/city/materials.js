@@ -900,6 +900,8 @@ export const CAR_KINDS = {
   policia: { L: 4.6, W: 1.84, wy: 0.33, wx: 1.4, pts: [[-2.3, 0.3], [2.3, 0.3], [2.3, 0.74], [1.28, 0.95], [0.56, 1.42], [-0.88, 1.42], [-1.58, 1.0], [-2.3, 0.92]], A: 3, B: 4, C: 5, D: 6, extra: 'policia' },
   ambulancia: { L: 5.6, W: 2.1, wy: 0.4, wx: 1.85, pts: [[-2.8, 0.4], [2.8, 0.4], [2.8, 1.0], [2.45, 1.3], [1.8, 2.25], [-2.75, 2.45], [-2.8, 2.25], [-2.8, 1.0]], A: 3, B: 4, C: 5, D: 6, extra: 'ambulancia' },
   moto: { L: 2.1, W: 0.8, moto: true },
+  // Moto estacionada (sin conductor): Cars la usa para toda moto parada (concesionarias, estacionamientos)
+  motoP: { L: 2.1, W: 0.8, moto: true, noRider: true },
   // Autobomba: cabina roja y caja con escalera
   bomberos: { L: 8.2, W: 2.5, wy: 0.52, wx: 3.0, pts: [[-4.1, 0.55], [4.1, 0.55], [4.1, 1.5], [3.85, 2.55], [2.7, 2.7], [2.6, 3.0], [-4.1, 3.0], [-4.1, 1.2]], A: 2, B: 3, C: 4, D: 2, extra: 'bomberos' },
 }
@@ -916,7 +918,7 @@ function painted(g, color) {
   return g.index ? g.toNonIndexed() : g
 }
 // Moto con su conductor (casco y campera); el color de la moto va en el cuerpo
-function motoGeometries() {
+function motoGeometries(lo, rider = true) {
   const body = mergeGeometries([
     new THREE.BoxGeometry(0.9, 0.32, 0.34).translate(0.15, 0.78, 0),
     new THREE.BoxGeometry(0.55, 0.22, 0.3).translate(0.65, 0.95, 0).rotateZ(0),
@@ -933,13 +935,15 @@ function motoGeometries() {
   parts.push(painted(new THREE.BoxGeometry(0.06, 0.1, 0.14).translate(-0.82, 0.86, 0), '#c0261d'))
   parts.push(painted(new THREE.BoxGeometry(0.6, 0.1, 0.32).translate(-0.15, 0.98, 0), '#1b1c1e'))
   // Conductor
-  parts.push(painted(new THREE.BoxGeometry(0.34, 0.62, 0.42).translate(-0.12, 1.32, 0), '#2d3a4a'))
-  parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, 0.17), '#2d3a4a'))
-  parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, -0.17), '#2d3a4a'))
-  parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, 0.2), '#22262b'))
-  parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, -0.2), '#22262b'))
-  parts.push(painted(new THREE.SphereGeometry(0.17, 12, 8).translate(-0.08, 1.8, 0), '#d9dde1'))
-  parts.push(painted(new THREE.BoxGeometry(0.06, 0.1, 0.24).translate(0.08, 1.8, 0), '#1d2731'))
+  if (rider) {
+    parts.push(painted(new THREE.BoxGeometry(0.34, 0.62, 0.42).translate(-0.12, 1.32, 0), '#2d3a4a'))
+    parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, 0.17), '#2d3a4a'))
+    parts.push(painted(new THREE.BoxGeometry(0.5, 0.14, 0.14).translate(0.3, 1.42, -0.17), '#2d3a4a'))
+    parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, 0.2), '#22262b'))
+    parts.push(painted(new THREE.BoxGeometry(0.5, 0.16, 0.16).translate(0.1, 0.95, -0.2), '#22262b'))
+    parts.push(painted(new THREE.SphereGeometry(0.17, 12, 8).translate(-0.08, 1.8, 0), '#d9dde1'))
+    parts.push(painted(new THREE.BoxGeometry(0.06, 0.1, 0.24).translate(0.08, 1.8, 0), '#1d2731'))
+  }
   const detail = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))
   for (const g of [body, detail]) {
     g.rotateY(-Math.PI / 2)
@@ -984,7 +988,7 @@ function carGeometries(kind, lit, lo = false) {
   const RED = lit ? '#ff0a12' : '#5e1418'
   const BLUE = lit ? '#0a3cff' : '#1b2a5e'
   const K = CAR_KINDS[kind]
-  if (K.moto) return motoGeometries(lo)
+  if (K.moto) return motoGeometries(lo, !K.noRider)
   const P = K.pts
   const big = ['van', 'ambulancia', 'camion', 'bomberos'].includes(kind)
   const y0 = P[0][1]

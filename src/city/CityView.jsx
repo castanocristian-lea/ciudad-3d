@@ -432,7 +432,7 @@ function Cars({ cars, hide }) {
       const key = ix + ',' + iz
       let t = m.get(key)
       if (!t) m.set(key, (t = { key, x0: ix * CAR_TILE, z0: iz * CAR_TILE, items: Object.fromEntries(CAR_KIND_LIST.map((k) => [k, []])) }))
-      ;(t.items[c.kind] || t.items.sedan).push(c)
+      ;(t.items[c.kind === 'moto' ? 'motoP' : c.kind] || t.items.sedan).push(c)
     }
     return [...m.values()]
   }, [cars, hide])

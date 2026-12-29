@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
 import { xing, xingsOn } from './railXing.js'
-import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE } from './cabin.js'
+import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, riderStart, riderStep } from './cabin.js'
 import { lineColor, lineSignTexture, logoTexture } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
@@ -732,7 +732,13 @@ export function TramDrive({ tram, onExit }) {
   const yaw = useRef(0)
   const inner = useRef(null)
   const cabRef = useRef(null)
-  const roomParts = useMemo(() => tramInteriorParts(SEC), [])
+  // En cada estación suben y bajan pasajeros (paxSeed cambia quién va sentado; el asiento del usuario queda libre)
+  const [paxSeed, setPaxSeed] = useState(0)
+  const mineRef = useRef(null)
+  const roomParts = useMemo(() => tramInteriorParts(SEC, paxSeed, mineRef.current), [paxSeed])
+  // De pasajero se camina adentro del módulo del medio (riderStep): asiento, pasillo, puerta
+  const riderR = useRef(null)
+  if (!riderR.current) riderR.current = riderStart(roomParts, TRAM_EYE)
   const cabParts = useMemo(() => tramCabParts(SEC), [])
   const sound = useMemo(() => makeTramSound(), [tram])
   useEffect(() => () => sound.stop(), [sound])
@@ -784,6 +790,7 @@ export function TramDrive({ tram, onExit }) {
       // P = pasar de manejar a ir sentado (y al revés)
       if (e.code === 'KeyP') tramLive.ctl.mode = tramLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
       const rider = tramLive.ctl.mode === 'pasajero'
+      if (rider && (e.code === 'Enter' || e.code === 'KeyE')) riderR.current.act = true
       if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) tramLive.ctl.pref = tramLive.ctl.pref === 1 ? 0 : 1
       if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) tramLive.ctl.pref = tramLive.ctl.pref === -1 ? 0 : -1
       if (!rider && e.code === 'KeyR' && Math.abs(tram.v) < 0.3) {
@@ -821,10 +828,6 @@ export function TramDrive({ tram, onExit }) {
       tram.pause = 0
     }
     // Mirar para los costados sentado (← →)
-    if (rider) {
-      if (K.has('ArrowLeft') || K.has('KeyA')) yaw.current = Math.min(1.9, yaw.current + 1.4 * k)
-      if (K.has('ArrowRight') || K.has('KeyD')) yaw.current = Math.max(-1.9, yaw.current - 1.4 * k)
-    }
     // Anuncios: próxima estación / estación / terminal (manejando o de pasajero)
     {
       const A = ann.current
@@ -837,6 +840,12 @@ export function TramDrive({ tram, onExit }) {
       } else if (!tram.endAt && A.endSaid && Math.abs(tram.v) > 1) A.endSaid = false
       if (here && here !== A.here) {
         A.here = here
+        if (rider) {
+          const R = riderR.current
+          const st = R.seat != null ? roomParts.walk.seats[R.seat] : null
+          mineRef.current = st ? { x: st.x, z: st.z } : null
+          setTimeout(() => setPaxSeed((v) => v + 1), 4000)
+        }
         A.last = here
         A.next = here
         announce(/^(estaci[oó]n|parada)\b/i.test(here) ? `${here}.` : `Estación ${here}.`)
@@ -865,11 +874,14 @@ export function TramDrive({ tram, onExit }) {
       const fx = Math.sin(m.ry)
       const fz = Math.cos(m.ry)
       if (view.current === 'adentro') {
-        // Sentado del lado izquierdo, mirando hacia adelante (o por la ventana con ← →)
-        const px = m.x + fz * TRAM_EYE.x + fx * TRAM_EYE.z
-        const pz = m.z - fx * TRAM_EYE.x + fz * TRAM_EYE.z
-        const py = m.y + TRAM_EYE.y
-        const a = m.ry + yaw.current
+        // Sentado o caminando por el módulo (riderStep); en la puerta, detenido, se baja
+        const E = riderStep(riderR.current, roomParts, K, k, Math.abs(tram.v) < 0.05 && ((tram.pause || 0) > 0.5 || tram.endAt))
+        tramLive.ctl.hint = riderR.current.hint
+        if (E.exit) return onExit()
+        const px = m.x + fz * E.x + fx * E.z
+        const pz = m.z - fx * E.x + fz * E.z
+        const py = m.y + E.y
+        const a = m.ry + E.yaw
         camera.position.set(px, py, pz)
         camera.lookAt(px + Math.sin(a) * 10, py - 0.25, pz + Math.cos(a) * 10)
       } else {
@@ -1000,8 +1012,8 @@ export function TramHud({ onExit }) {
             <div className="text-[10px] uppercase tracking-wide text-white/60">km/h</div>
           </div>
           <div className="text-xs leading-5 text-white/80">
-            <div>Vas sentado de pasajero</div>
-            <div className="text-white/55">← → mirar por la ventana · C cámara · P manejar · Esc bajarse</div>
+            <div>Vas de pasajero{c.hint ? ' · ' : ''}<b className="text-sky-300">{c.hint}</b></div>
+            <div className="text-white/55">W caminar · A/D girar · Enter sentarte o bajar en la puerta · C cámara · P manejar · Esc bajarse</div>
           </div>
           {modes}
           <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
