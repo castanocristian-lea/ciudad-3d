@@ -1518,13 +1518,44 @@ export function buildLayout(doc) {
     for (const o of doc.__joins || []) if (!o.road && !o.plaza && o.pts?.length > 1) walks.push({ pts: o.pts, hw: o.hw || 1.5 })
     // Calles a nivel (también las uniones ocultas: aeropuerto, playas, estaciones de servicio) que cruzan el muro
     const grade = L.roads.filter((r) => !r.rail && r.kind !== 'peatonal' && !r.bridge && r.pts.length > 1)
-    const onGradeRoad = (b) => grade.some((r) => {
+    // Índice por celdas de 48 m de calles y uniones (29/12 edición lenta: antes cada muro × todas las calles)
+    const segGrid = (list, padOf) => {
+      const g = new Map()
+      for (const r of list) {
+        const pad = padOf(r)
+        for (let i = 0; i < r.pts.length - 1; i++) {
+          const A = r.pts[i]
+          const B2 = r.pts[i + 1]
+          for (let a = Math.floor((Math.min(A.x, B2.x) - pad) / 48); a <= Math.floor((Math.max(A.x, B2.x) + pad) / 48); a++)
+            for (let b = Math.floor((Math.min(A.z, B2.z) - pad) / 48); b <= Math.floor((Math.max(A.z, B2.z) + pad) / 48); b++) {
+              const k = a * 100000 + b
+              const c = g.get(k)
+              if (!c) g.set(k, [r])
+              else if (c[c.length - 1] !== r) c.push(r)
+            }
+        }
+      }
+      return (x, z) => g.get(Math.floor(x / 48) * 100000 + Math.floor(z / 48)) || []
+    }
+    const gradeAt = segGrid(grade, (r) => (r.half || 4) + 1)
+    const walksAt = segGrid(walks, (w) => w.hw + 1)
+    const onGradeRoad = (b) => gradeAt(b.x, b.z).some((r) => {
       if (segDist(b.x, b.z, r.pts) >= (r.half || 4)) return false
       const rn = r.pts.reduce((m, q) => (Math.hypot(q.x - b.x, q.z - b.z) < m.d ? { d: Math.hypot(q.x - b.x, q.z - b.z), y: q.y } : m), { d: 1e9, y: 0 })
       return Math.abs(rn.y - b.trench) < 0.8
     })
     if (L.boxes.some((b) => b.trench !== undefined)) {
-      const cutAt = (x, z) => (L.cuts || []).some((c) => {
+      const CG = new Map()
+      for (const c of L.cuts || []) {
+        const r = Math.hypot(c.w, c.d) / 2
+        for (let a = Math.floor((c.x - r) / 48); a <= Math.floor((c.x + r) / 48); a++)
+          for (let b = Math.floor((c.z - r) / 48); b <= Math.floor((c.z + r) / 48); b++) {
+            const k = a * 100000 + b
+            if (!CG.has(k)) CG.set(k, [])
+            CG.get(k).push(c)
+          }
+      }
+      const cutAt = (x, z) => (CG.get(Math.floor(x / 48) * 100000 + Math.floor(z / 48)) || []).some((c) => {
         const dx = x - c.x
         const dz = z - c.z
         const co = Math.cos(c.ry)
@@ -1533,7 +1564,7 @@ export function buildLayout(doc) {
       })
       for (const b of L.boxes) {
         if (b.trench === undefined) continue
-        if (!walks.some((w) => segDist(b.x, b.z, w.pts) < w.hw + 0.6) && !onGradeRoad(b)) continue
+        if (!walksAt(b.x, b.z).some((w) => segDist(b.x, b.z, w.pts) < w.hw + 0.6) && !onGradeRoad(b)) continue
         // El muro llega solo hasta el piso; la tapa de arriba se saca
         if (b.h < 0.3) b.h = 0
         else b.h = Math.max(0.1, b.trench - 0.05 - b.y)
@@ -11534,8 +11565,26 @@ function industryFront(rnd, F, L, mark) {
   // 29/12 "que no quede ninguna fábrica sin conectar": el frente es el lado cuya salida derecha a la calle no cruza otro
   // lote; si ninguno la tiene (fábrica detrás de otras o lejos), el lado más cerca de una calle con salida libre y un
   // camino de acceso (A* en grilla de 8 m esquivando lotes) hasta la calle visible más cercana (≤ 400 m).
-  const quads = (L.__lotQuads || []).filter((q) => !inQuad4(q, mid.x, mid.z))
-  const blockedAt = (x, z, pad = 1.5) => quads.some((q) => inQuad4(q, x, z, pad))
+  // Índice por celdas de 32 m (29/12 "la edición está lenta": antes cada consulta recorría todos los lotes)
+  const QG = (L.__lotQuadGrid ||= (() => {
+    const g = new Map()
+    for (const q of L.__lotQuads || []) {
+      const xs = q.map((p) => p.x)
+      const zs = q.map((p) => p.z)
+      for (let i = Math.floor((Math.min(...xs) - 6) / 32); i <= Math.floor((Math.max(...xs) + 6) / 32); i++)
+        for (let j = Math.floor((Math.min(...zs) - 6) / 32); j <= Math.floor((Math.max(...zs) + 6) / 32); j++) {
+          const k = i * 100000 + j
+          if (!g.has(k)) g.set(k, [])
+          g.get(k).push(q)
+        }
+    }
+    return g
+  })())
+  const self = new Set((QG.get(Math.floor(mid.x / 32) * 100000 + Math.floor(mid.z / 32)) || []).filter((q) => inQuad4(q, mid.x, mid.z)))
+  const blockedAt = (x, z, pad = 1.5) => {
+    const c = QG.get(Math.floor(x / 32) * 100000 + Math.floor(z / 32))
+    return !!c && c.some((q) => !self.has(q) && inQuad4(q, x, z, pad))
+  }
   const clearSeg = (P, Qp) => {
     const n = Math.ceil(Math.hypot(Qp.x - P.x, Qp.z - P.z) / 3)
     for (let k = 0; k <= n; k++) if (blockedAt(P.x + ((Qp.x - P.x) * k) / n, P.z + ((Qp.z - P.z) * k) / n)) return false
@@ -11894,16 +11943,44 @@ function routeToRoad(L, X, blockedAt) {
     goal.set(k, ok)
     return ok
   }
+  // Montículo binario (antes lista con búsqueda lineal del mínimo = cuadrático)
   const open = [[0, 0, 0, 0]]
+  const push = (e) => {
+    open.push(e)
+    for (let k = open.length - 1; k > 0; ) {
+      const p = (k - 1) >> 1
+      if (open[p][3] <= open[k][3]) break
+      ;[open[p], open[k]] = [open[k], open[p]]
+      k = p
+    }
+  }
+  const pop = () => {
+    const top = open[0]
+    const last = open.pop()
+    if (open.length) {
+      open[0] = last
+      for (let k = 0; ; ) {
+        const a = 2 * k + 1
+        const b = a + 1
+        let m = k
+        if (a < open.length && open[a][3] < open[m][3]) m = a
+        if (b < open.length && open[b][3] < open[m][3]) m = b
+        if (m === k) break
+        ;[open[m], open[k]] = [open[k], open[m]]
+        k = m
+      }
+    }
+    return top
+  }
   const from = new Map([[key(0, 0), null]])
   const cost = new Map([[key(0, 0), 0]])
+  const done = new Set()
   let end = null
   let it = 0
   while (open.length && it++ < 30000) {
-    let bi = 0
-    for (let k = 1; k < open.length; k++) if (open[k][3] < open[bi][3]) bi = k
-    const [i, j] = open[bi]
-    open.splice(bi, 1)
+    const [i, j] = pop()
+    if (done.has(key(i, j))) continue
+    done.add(key(i, j))
     const rn = isGoal(i, j)
     if (rn) {
       end = { i, j, rn }
@@ -11923,7 +12000,7 @@ function routeToRoad(L, X, blockedAt) {
       if (cost.has(k) && cost.get(k) <= c) continue
       cost.set(k, c)
       from.set(k, [i, j])
-      open.push([a, b, c, c + Math.hypot(a, b) * 0.2])
+      push([a, b, c, c + Math.hypot(a, b) * 0.2])
     }
   }
   if (!end) return null
