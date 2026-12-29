@@ -9,7 +9,7 @@ import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverse
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
-import { airportSignTexture, lineColor, lineSignTexture, logoTexture, planeSideTexture } from './transit'
+import { airportSignTexture, lineColor, lineSignTexture, logoTexture, makeNextPool, planeSideTexture } from './transit'
 
 // Trenes de Transportes Nacionales Govinda: corren por layout.trainNet siguiendo su línea (doc.lines kind 'tren'),
 // paran en las estaciones (rápido: solo en las centrales; local y regional: en todas), en la cabecera esperan y
@@ -340,14 +340,19 @@ export function Trains({ trainNet, lines, stations = [] }) {
       m.instanceMatrix.needsUpdate = true
       if (m.instanceColor) m.instanceColor.needsUpdate = true
     }
+    trainNextPool.update(trains, state.camera.position, state.clock.elapsedTime, (tr) => ({ num: net.lines[tr.line]?.num || 0, name: trainStops(tr, net).next?.name || '' }))
     trains.forEach((tr, i) => {
       const g = decals.current[i]
       if (!g || !tr.secs) return
-      const [front, back, l1, l2, ...planes] = g.children
+      const [front, back, l1, l2, s1, s2, s3, s4, ...planes] = g.children
       const num = net.lines[tr.line]?.num || 0
       const air = isAirLine(net.lines[tr.line])
-      const sk = (air ? 'a' : '') + num
-      for (const m of [front, back]) if (m.userData.num !== sk) (m.material = signMat(num, air)), (m.userData.num = sk)
+      // Cerca de la cámara: cartel con la próxima estación (adelante, atrás y arriba de las ventanas de los coches 2 y 4)
+      const dyn = tr.__slot != null ? trainNextPool.slots[tr.__slot].mat : null
+      for (const m of [front, back]) {
+        const want = dyn || signMat(num, air)
+        if (m.material !== want) m.material = want
+      }
       const put = (m, s, x, y, z, rot) => {
         m.position.set(s.x, s.y, s.z)
         m.rotation.set(0, s.ry, 0)
@@ -356,6 +361,14 @@ export function Trains({ trainNet, lines, stations = [] }) {
         m.translateZ(z)
         m.rotateY(rot)
       }
+      const sides = [s1, s2, s3, s4]
+      sides.forEach((m, j) => {
+        m.visible = !!dyn && !(trainLive.inside && tr === trainLive.ridden && j < 2)
+        if (!dyn) return
+        m.material = dyn
+        const sd = j & 1 ? -1 : 1
+        put(m, tr.secs[j < 2 ? 1 : 3], sd * 1.462, 3.78, 4.5, (sd * Math.PI) / 2)
+      })
       // Cartel de línea arriba del parabrisas, sobre la trompa inclinada
       put(front, tr.secs[0], 0, 3.96, SEC / 2 + 0.76, 0)
       front.rotateX(-0.507)
@@ -402,6 +415,9 @@ export function Trains({ trainNet, lines, stations = [] }) {
           <mesh geometry={decalGeo} material={signMat(0)} scale={[1.8, 0.36, 1]} raycast={() => null} />
           <mesh geometry={decalGeo} material={logoMat} scale={[6, 1.12, 1]} raycast={() => null} />
           <mesh geometry={decalGeo} material={logoMat} scale={[6, 1.12, 1]} raycast={() => null} />
+          {[0, 1, 2, 3].map((j) => (
+            <mesh key={'n' + j} geometry={decalGeo} material={signMat(0)} scale={[2.6, 0.36, 1]} visible={false} raycast={() => null} />
+          ))}
           {[0, 1, 2, 3, 4, 5].map((j) => (
             // Costado derecho (j par): la cara mira a +x y su +x va hacia atrás → avión mirando a la izquierda
             <mesh key={j} geometry={decalGeo} material={planeMats[j & 1 ? 0 : 1]} scale={[8, 2, 1]} visible={false} raycast={() => null} />
@@ -412,6 +428,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
   )
 }
 const decalGeo = new THREE.PlaneGeometry(1, 1)
+const trainNextPool = makeNextPool(10)
 const signMats = new Map()
 const signMat = (num, air) => {
   const k = (air ? 'a' : '') + num
@@ -539,6 +556,7 @@ export function TrainDrive({ train, onExit }) {
       if (e.code === 'KeyP') trainLive.ctl.mode = trainLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
       const rider = trainLive.ctl.mode === 'pasajero'
       if (rider && (e.code === 'Enter' || e.code === 'KeyE')) riderR.current.act = true
+      if (rider && e.code === 'KeyT') riderR.current.buy = true
       if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) trainLive.ctl.pref = trainLive.ctl.pref === 1 ? 0 : 1
       if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) trainLive.ctl.pref = trainLive.ctl.pref === -1 ? 0 : -1
       if (!rider && e.code === 'KeyR' && Math.abs(train.v) < 0.3) reverse()

@@ -92,6 +92,7 @@ import { NetButton, NetOverlay } from './city/NetFilter'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import DriveThru from './DriveThru'
+import TicketMachines from './TicketMachines'
 import { People, buildWalkNet, crowd } from './city/People'
 import { TramDrive, TramHud, Trams, tramLive } from './city/Trams'
 import { TrainDrive, TrainHud, Trains, trainLive } from './city/Trains'
@@ -571,6 +572,7 @@ export default function App() {
           }}
         />
       ))}
+      <TicketMachines layout={layout} walking={walking} getDoc={() => docNowRef.current} setDoc={setDoc} />
       {driving && !driving.tram && !driving.train && <DriveThru layout={layout} getDoc={() => docNowRef.current} setDoc={setDoc} />}
       {!driving && doc?.myCars?.length > 0 && layout && (
         <button

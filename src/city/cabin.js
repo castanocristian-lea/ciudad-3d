@@ -369,6 +369,9 @@ export function riderStep(R, parts, K, k, stopped) {
     if (d < 1.1 && (near < 0 || d < Math.hypot(W.seats[near].x - R.x, W.seats[near].z - R.z))) near = i
   })
   const door = inDoor(R.z)
+  const mach = (W.machines || []).some((m) => Math.hypot(m.x - R.x, m.z - R.z) < 1.0)
+  if (mach && R.buy) window.dispatchEvent(new CustomEvent('ciudad-boleto'))
+  R.buy = false
   if (door && stopped) {
     R.hint = '⏎ Enter: bajar acá'
     if (act) return { exit: true }
@@ -379,6 +382,7 @@ export function riderStep(R, parts, K, k, stopped) {
       R.look = 0
     }
   } else R.hint = door ? 'Esperá que pare para bajar' : 'W/S caminar · A/D girar · Enter sentarte o bajar'
+  if (mach) R.hint = 'T: comprar boleto · ' + R.hint
   return { x: R.x, y: W.F + 1.62, z: R.z, yaw: R.yaw }
 }
 
@@ -484,6 +488,10 @@ export function tramInteriorParts(SEC, seed = 0, mine = null) {
   b('frame', 1.02, F + 0.3, H / 2 - 0.35, 0.28, 0.6, 0.28)
   b('frame', 0, 2.93, -H / 2 + 0.5, 0.16, 0.1, 0.16, 0, 'cyl')
   b('steel', -1.02, F + 0.85, (door[0] + door[1]) / 2 - 1.5, 0.04, 0.04, 1.2)
+  // Máquina de boletos junto a la puerta (mira al pasillo)
+  b('yellow', 0.98, F + 0.8, door[1] + 0.3, 0.34, 1.6, 0.58)
+  b('screen', 0.8, F + 1.25, door[1] + 0.3, 0.02, 0.3, 0.4)
+  b('frame', 0.8, F + 0.85, door[1] + 0.3, 0.03, 0.12, 0.3)
   // Pasajeros: sentados (algunos con el celular) y dos o tres parados en la puerta. Asientos: dos lugares por
   // banco (x 0,45 y 0,9); los libres los puede usar el usuario
   const pax = []
@@ -510,7 +518,7 @@ export function tramInteriorParts(SEC, seed = 0, mine = null) {
       const ad = ADS[a++ % ADS.length]
       posters.push({ position: [sx * 1.14, 2.84, z], rotation: [0, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0], w: 0.9, h: 0.26, ...ad })
     }
-  return { list: L, pax, posters, walk: { F, aisle: 0.2, end: H / 2 - 0.35, doors: [door], doorW: 1.0, seats: spots } }
+  return { list: L, pax, posters, walk: { F, aisle: 0.2, end: H / 2 - 0.35, doors: [door], doorW: 1.0, seats: spots, machines: [{ x: 0.55, z: door[1] + 0.3 }] } }
 }
 
 export function tramCabParts(SEC) {
@@ -665,6 +673,9 @@ export function trainInteriorParts(SEC, seed = 0, mine = null) {
     b('frame', -1.25, F + 0.32, d0 - 0.4, 0.26, 0.6, 0.26)
   }
   b('wallDark', 0.95, F + 1.2, H / 2 - 0.7, 0.9, 2.4, 1.2)
+  // Máquina de boletos en la otra punta del coche (mira al pasillo)
+  b('yellow', -0.95, F + 0.8, -H / 2 + 0.28, 0.62, 1.6, 0.34)
+  b('screen', -0.95, F + 1.25, -H / 2 + 0.46, 0.4, 0.3, 0.02)
   b('frame', 0.47, F + 1.05, H / 2 - 0.7, 0.04, 2.0, 0.85)
   // Pasajeros (los lugares libres los puede usar el usuario)
   const pax = []
@@ -691,7 +702,7 @@ export function trainInteriorParts(SEC, seed = 0, mine = null) {
       const ad = ADS[a++ % ADS.length]
       posters.push({ position: [-1.0, F + 1.65, e + (e < d0 ? -0.02 : 0.02)], rotation: [0, e < d0 ? Math.PI : 0, 0], w: 0.6, h: 0.42, ...ad })
     }
-  return { list: L, pax, posters, walk: { F, aisle: 0.36, end: H / 2 - 0.35, doors, doorW: 1.25, seats: spots } }
+  return { list: L, pax, posters, walk: { F, aisle: 0.36, end: H / 2 - 0.35, doors, doorW: 1.25, seats: spots, machines: [{ x: -0.5, z: -H / 2 + 0.6 }] } }
 }
 
 export function trainCabParts(SEC) {

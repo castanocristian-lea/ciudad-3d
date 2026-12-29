@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, riderStart, riderStep } from './cabin.js'
-import { lineColor, lineSignTexture, logoTexture } from './transit'
+import { lineColor, lineSignTexture, logoTexture, makeNextPool } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
@@ -638,15 +638,22 @@ const signMat = (num) => {
   return signMats.get(num)
 }
 const logoMat = new THREE.MeshStandardMaterial({ map: logoTexture(), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })
+const tramNext = makeNextPool(12)
 function TramDecals({ trams, net }) {
   const refs = useRef([])
-  useFrame(() => {
+  useFrame(({ camera, clock }) => {
+    // Próxima estación en los carteles de los tranvías cercanos (adelante, atrás y arriba de las ventanas)
+    tramNext.update(trams, camera.position, clock.elapsedTime, (tr) => ({ num: net.lines[tr.line]?.num || 0, name: stopsAround(tr, net).next?.name || '' }))
     trams.forEach((tr, i) => {
       const g = refs.current[i]
       if (!g || !tr.secs) return
-      const [front, back, l1, l2] = g.children
+      const [front, back, l1, l2, s1, s2] = g.children
       const num = net.lines[tr.line]?.num || 0
-      for (const m of [front, back]) if (m.userData.num !== num) (m.material = signMat(num)), (m.userData.num = num)
+      const dyn = tr.__slot != null ? tramNext.slots[tr.__slot].mat : null
+      for (const m of [front, back]) {
+        const want = dyn || signMat(num)
+        if (m.material !== want) m.material = want
+      }
       const put = (m, s, x, y, z, rot) => {
         m.position.set(s.x, s.y, s.z)
         m.rotation.set(0, s.ry, 0)
@@ -666,6 +673,13 @@ function TramDecals({ trams, net }) {
       l1.visible = l2.visible = !hide
       put(l1, mid, 1.262, 0.95, 0, Math.PI / 2)
       put(l2, mid, -1.262, 0.95, 0, -Math.PI / 2)
+      // Costados: cartel arriba de las ventanas del módulo del medio
+      s1.visible = s2.visible = !!dyn && !hide
+      if (dyn) {
+        s1.material = s2.material = dyn
+        put(s1, mid, 1.265, 2.86, -1.2, Math.PI / 2)
+        put(s2, mid, -1.265, 2.86, -1.2, -Math.PI / 2)
+      }
     })
   })
   return trams.map((tr, i) => (
@@ -679,6 +693,8 @@ function TramDecals({ trams, net }) {
       <mesh geometry={decalGeo} material={signMat(0)} scale={[1.5, 0.3, 1]} raycast={() => null} />
       <mesh geometry={decalGeo} material={logoMat} scale={[4.6, 0.86, 1]} raycast={() => null} />
       <mesh geometry={decalGeo} material={logoMat} scale={[4.6, 0.86, 1]} raycast={() => null} />
+      <mesh geometry={decalGeo} material={signMat(0)} scale={[2.4, 0.36, 1]} visible={false} raycast={() => null} />
+      <mesh geometry={decalGeo} material={signMat(0)} scale={[2.4, 0.36, 1]} visible={false} raycast={() => null} />
     </group>
   ))
 }
@@ -791,6 +807,7 @@ export function TramDrive({ tram, onExit }) {
       if (e.code === 'KeyP') tramLive.ctl.mode = tramLive.ctl.mode === 'pasajero' ? 'manejar' : 'pasajero'
       const rider = tramLive.ctl.mode === 'pasajero'
       if (rider && (e.code === 'Enter' || e.code === 'KeyE')) riderR.current.act = true
+      if (rider && e.code === 'KeyT') riderR.current.buy = true
       if (!rider && (e.code === 'ArrowLeft' || e.code === 'KeyA')) tramLive.ctl.pref = tramLive.ctl.pref === 1 ? 0 : 1
       if (!rider && (e.code === 'ArrowRight' || e.code === 'KeyD')) tramLive.ctl.pref = tramLive.ctl.pref === -1 ? 0 : -1
       if (!rider && e.code === 'KeyR' && Math.abs(tram.v) < 0.3) {

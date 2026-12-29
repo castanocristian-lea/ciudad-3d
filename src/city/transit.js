@@ -176,3 +176,66 @@ export function logoTexture() {
   logo.anisotropy = 8
   return logo
 }
+
+// Carteles LED de "próxima estación" (29/12): un grupo fijo de n texturas que se reparte cada medio segundo entre
+// los vehículos más cercanos a la cámara (v.__slot). Cada cartel = cuadrito con el número del color de la línea +
+// "▸ Próxima estación" en ámbar; se redibuja solo si cambió el texto. Lo usan tranvías y trenes (adelante, atrás y
+// costados); después colectivos, subtes y barcos.
+export function makeNextPool(n = 12) {
+  const slots = []
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('canvas')
+    c.width = 640
+    c.height = 96
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    slots.push({ c, t, mat: new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), key: null, v: null })
+  }
+  let last = 0
+  const draw = (s, num, name) => {
+    const key = num + '|' + name
+    if (s.key === key) return
+    s.key = key
+    const g = s.c.getContext('2d')
+    g.fillStyle = '#060606'
+    g.fillRect(0, 0, 640, 96)
+    g.fillStyle = lineColor(num)
+    g.fillRect(8, 10, 76, 76)
+    g.fillStyle = '#fff'
+    g.font = 'bold 50px system-ui, sans-serif'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText(num ? String(num) : '·', 46, 50)
+    g.textAlign = 'left'
+    g.fillStyle = '#ffa31a'
+    const txt = name ? '▸ ' + name : num ? `LÍNEA ${num}` : 'GOVINDA'
+    let fs = 54
+    g.font = `bold ${fs}px "Courier New", monospace`
+    while (fs > 26 && g.measureText(txt).width > 530) g.font = `bold ${(fs -= 2)}px "Courier New", monospace`
+    g.fillText(txt, 100, 52, 530)
+    s.t.needsUpdate = true
+  }
+  return {
+    slots,
+    // list = vehículos con secs; info(v) = { num, name } (name = próxima estación o '')
+    update(list, cam, now, info) {
+      if (now - last < 0.5) return
+      last = now
+      const near = []
+      for (const v of list) {
+        v.__slot = null
+        const s = v.secs?.[0]
+        if (!s) continue
+        const d = Math.hypot(s.x - cam.x, s.z - cam.z)
+        if (d < 320) near.push({ v, d })
+      }
+      near.sort((a, b) => a.d - b.d)
+      near.slice(0, n).forEach(({ v }, i) => {
+        v.__slot = i
+        const { num, name } = info(v)
+        draw(slots[i], num, name)
+      })
+    },
+  }
+}

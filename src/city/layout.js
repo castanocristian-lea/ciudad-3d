@@ -4981,6 +4981,23 @@ function malaShop(rnd, p, L, id) {
   addPlaceMeta(L, id, p, T, W, d, h)
 }
 
+// Máquina de boletos de Transportes Nacionales Govinda (29/12): mueble amarillo con pantalla, teclado, ranura y
+// cartel; mira a local +z (+ ry0). L.ticketMachines = dónde están (caminando, tecla T compra: TicketMachines.jsx)
+function ticketMachine(L, T, lx, lz, y, ry0 = 0) {
+  const R = T.ry + ry0
+  const c = Math.cos(ry0)
+  const s = Math.sin(ry0)
+  const at = (fx, fz) => T.W(lx + fx * c + fz * s, lz - fx * s + fz * c)
+  L.boxes.push({ ...T.box(lx, lz, 0.8, 0.5, y, 1.7, '#f2c318'), ry: R })
+  L.boxes.push({ ...T.box(lx, lz, 0.84, 0.54, y + 1.7, 0.25, '#1d1d1f'), ry: R })
+  L.signs.push({ ...at(0, 0.27), y: y + 1.82, ry: R, w: 0.78, h: 0.2, text: 'BOLETOS · TNG', bg: '#1d1d1f', fg: '#f2c318' })
+  L.signs.push({ ...at(0, 0.26), y: y + 1.38, ry: R, w: 0.5, h: 0.34, text: '', bg: '#2a6ea8', fg: '#2a6ea8' })
+  L.boxes.push({ ...T.box(lx, lz, 0.4, 0.62, y + 0.98, 0.16, '#3a3f44'), ry: R })
+  L.boxes.push({ ...T.box(lx, lz, 0.3, 0.56, y + 0.45, 0.08, '#111111'), ry: R })
+  const P = at(0, 0.9)
+  ;(L.ticketMachines ||= []).push({ x: P.x, z: P.z, y })
+}
+
 // Cajero automático: mueble con pantalla y teclado, cartel azul arriba
 function atmMachine(L, T, lx, lz, y, ry0 = 0) {
   L.boxes.push({ ...T.box(lx, lz, 1.0, 0.7, y, 1.75, '#5f6870'), ry: T.ry + ry0 })
@@ -9899,6 +9916,7 @@ function station(rnd, p, L, id) {
     B(0, zc + fd * 0.18, Math.min(16, w * 0.3), 2.4, y + 0.15, 1.2, '#6d4c41')
     B(0, zc + fd * 0.18, Math.min(16, w * 0.3), 0.1, y + 1.35, 1.6, '#9fc4d6')
     L.signs.push({ ...T.W(0, zc + fd * 0.18 + 1.25), y: y + 3.4, ry: p.ry, w: 5, h: 0.9, text: 'BOLETERÍA', bg: '#1f3a5f', fg: '#ffffff' })
+    for (const sx of [-1, 1]) for (const k of [0, 1]) ticketMachine(L, T, sx * (Math.min(16, w * 0.3) / 2 + 1.4 + k * 1.2), zc + fd * 0.18 + 0.5, y + 0.15)
     const nAnd = Math.max(1, Math.floor((w - 8) / 7) + 1)
     B(0, z0 + 2, Math.min(14, w * 0.3), 0.3, y + 5.2, 2.6, '#111')
     // Tablero de salidas EN VIVO (city/Boards.jsx): próximos trenes, hora, destino y andén
@@ -9955,12 +9973,14 @@ function station(rnd, p, L, id) {
     for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
     L.signs.push({ ...T.W(0, -d / 2 + 5.15), y: y + 2.4, ry: p.ry, w: 1.8, h: 0.6, text: (p.name || 'ESTACIÓN').toUpperCase().slice(0, 22), bg: '#1f3a5f', fg: '#ffffff' })
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
+    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, y + 0.8, Math.PI)
     return
   } else if (p.type === 'tren') {
     longPlatform(B, glow, L, T, p, w, d, y, id)
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
     for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
+    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, y + 0.8, Math.PI)
     B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
     for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
     B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
@@ -10039,6 +10059,7 @@ function station(rnd, p, L, id) {
     B(w / 2 - 1.2, 0, 0.14, 0.14, y + 0.3, 3, '#616161')
     // Cartelito con los próximos tranvías (en vivo), de los dos lados del poste
     if (tram) for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 2 - 1.2, 0), y: y + 2.45, ry: p.ry + f, w: 1.5, h: 0.9, kind: 'tram', id })
+    if (tram) ticketMachine(L, T, -sw / 2 - 1.3, 0, y + 0.3, Math.PI / 2)
     for (const lx of [-sw / 4, sw / 4]) glow(lx, 0, 2.55)
     for (const s of [-1, 1]) glow((s * W) / 2 - s * 1.2, 0, 3.6)
     // Sendas peatonales en las dos puntas del andén, de vereda a vereda, apoyadas en la calle (sigue la pendiente)
@@ -10149,6 +10170,7 @@ function station(rnd, p, L, id) {
       // Cartelito con los próximos tranvías (en vivo), en un poste junto al refugio, mirando a la vía
       B(-w / 2 + 0.8, d / 2 - 0.35, 0.1, 0.1, y + 0.3, 2.2, '#455a64')
       ;(L.boards ||= []).push({ ...T.W(-w / 2 + 0.8, d / 2 - 0.3), y: y + 2.2, ry: p.ry, w: 1.5, h: 0.9, kind: 'tram', id })
+      ticketMachine(L, T, -w / 2 + 1.9, -d / 2 + 0.45, y + 0.3)
       // Andén (sin techo) hasta cubrir el tranvía entero, con borde amarillo del lado de la vía
       const W = Math.max(w, TRAM_STOP_LEN)
       const ex = (W - w) / 2
