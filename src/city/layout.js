@@ -4766,10 +4766,17 @@ function malaShop(rnd, p, L, id) {
       cur = o.b
     }
     piece(cur, a1, 0, h)
-    // Zócalo celeste
-    const m = (a0 + a1) / 2
-    if (dir === 'x') B(m, fixed + (fixed > 0 ? 0.16 : -0.16), a1 - a0, 0.04, 0, 0.5, BLUE)
-    else B(fixed + (fixed > cx ? 0.16 : -0.16), m, 0.04, a1 - a0, 0, 0.5, BLUE)
+    // Zócalo celeste (29/12: con hueco en cada puerta; antes corría de punta a punta y quedaba una barrera de 0,5 m
+    // en el piso de la entrada que le "cortaba las piernas" a la gente que pasaba)
+    let z0 = a0
+    const zoc = (u, v) => {
+      if (v - u < 0.02) return
+      const m = (u + v) / 2
+      if (dir === 'x') B(m, fixed + (fixed > 0 ? 0.16 : -0.16), v - u, 0.04, 0, 0.5, BLUE)
+      else B(fixed + (fixed > cx ? 0.16 : -0.16), m, 0.04, v - u, 0, 0.5, BLUE)
+    }
+    for (const o of [...ops].sort((u, v) => u.a - v.a)) if (o.t === 'door') (zoc(z0, o.a), (z0 = o.b))
+    zoc(z0, a1)
   }
   const wins = (a0, a1, skip = []) => {
     const out = []
@@ -4877,7 +4884,7 @@ function malaShop(rnd, p, L, id) {
   // La gente entra por la puerta al salón (hasta la barra)
   const W2 = (lx, lz, yy) => ({ ...T.W(lx, lz), y: y + yy })
   const links = (L.walkLinks ||= [])
-  links.push([W2(cx, d / 2 + 3, 0.05), W2(cx, d / 2 - 1, FL)])
+  links.push([W2(cx, d / 2 + 3, FL), W2(cx, d / 2 + 0.4, FL), W2(cx, d / 2 - 1, FL)])
   links.push([W2(cx, d / 2 - 1, FL), W2(cx, barZ + 1, FL)])
   if (big) {
     // ---- Cocina (atrás) ----
