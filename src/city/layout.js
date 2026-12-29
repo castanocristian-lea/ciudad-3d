@@ -1105,7 +1105,7 @@ export function buildLayout(doc) {
       const an = (i / 48) * Math.PI * 2
       for (const rr of [ro.R - rw, ro.R, ro.R + rw]) ty = Math.max(ty, heightAt(doc.terrain, ro.x + Math.cos(an) * rr, ro.z + Math.sin(an) * rr))
     }
-    L.roundRings.push({ x: ro.x, z: ro.z, y: Math.max(ys.reduce((a, b) => a + b, 0) / ys.length, ty), rIn: ro.R - rw, rOut: ro.R + rw, entries })
+    L.roundRings.push({ x: ro.x, z: ro.z, y: Math.max(ys.reduce((a, b) => a + b, 0) / ys.length, ty), rIn: ro.R - rw, rOut: ro.R + rw, entries, lanes: ro.lanes || (rw > 9 ? 6 : rw > 6 ? 4 : 2) })
   }
   // Esquina: disco del ancho de la calle más ancha. Si llegan calles de anchos muy distintos (autopista que termina
   // en una calle) o alguna sube/baja de nivel, en vez del disco va el contorno convexo de las bocas de las calles

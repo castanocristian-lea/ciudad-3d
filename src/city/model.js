@@ -3715,7 +3715,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -3952,6 +3952,57 @@ export function enlargeCrowdedRings(doc) {
       break
     }
     if (!did) break
+  }
+  return out
+}
+
+// Carriles del anillo = los de la calle que más tiene de las que llegan (29/12 pedido del usuario): calle 2, avenida /
+// bulevar / autovía 4, autopista 6 (los dos sentidos). Medio ancho por carriles (RING_HW); ro.lanes lo usa el dibujo
+// (discontinuas entre carriles). Si el anillo queda demasiado ancho para el radio, la rotonda crece.
+const ENTRY_LANES = { calle: 2, avenida: 4, bulevar: 4, autovia: 4, autopista: 6 }
+const RING_HW = { 2: 4.5, 4: 7.5, 6: 11 }
+export function sizeRingLanes(doc) {
+  let out = doc
+  for (let pass = 0; pass < 2; pass++) {
+    const E = [...deriveEdges(out).values()]
+    let streets = null
+    let rbs = null
+    let grow = null
+    for (const [id, ro] of Object.entries(out.roundabouts || {})) {
+      const V = ROUNDABOUT[ro?.variant]
+      if (!V || V.rail || !ro.ring?.length) continue
+      const ringSet = new Set(ro.ring)
+      let lanes = 2
+      for (const e of E) {
+        const inA = ringSet.has(e.a)
+        const inB = ringSet.has(e.b)
+        if (inA === inB || e.rail || e.kind === 'peatonal' || e.bridge) continue
+        lanes = Math.max(lanes, ENTRY_LANES[e.kind || 'calle'] || 2)
+      }
+      const hw = RING_HW[lanes]
+      if (ro.R - hw < 5) {
+        grow ||= [id, Math.min(RING_MAX[ro.variant || 'calle'] || 70, hw + 9)]
+        continue
+      }
+      for (const [k, st] of Object.entries(out.streets)) {
+        if (!ringSet.has(st.a) || !ringSet.has(st.b) || !st.oneway || Math.abs((st.hw || 0) - hw) < 0.05) continue
+        streets ||= { ...out.streets }
+        streets[k] = { ...st, hw }
+      }
+      if (ro.lanes !== lanes) {
+        rbs ||= { ...out.roundabouts }
+        rbs[id] = { ...ro, lanes }
+      }
+    }
+    if (streets || rbs) out = { ...out, ...(streets ? { streets } : {}), ...(rbs ? { roundabouts: rbs } : {}) }
+    if (grow && grow[1] > (out.roundabouts[grow[0]]?.R || 0) + 0.5) {
+      const r = updateRoundabout(out, grow[0], { R: grow[1] })
+      if (r.doc !== out) {
+        out = r.doc
+        continue
+      }
+    }
+    break
   }
   return out
 }

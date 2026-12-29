@@ -7,6 +7,7 @@ import { Html } from '@react-three/drei'
 import { crowd, standOn, walkAt } from './city/People'
 import { tramLive } from './city/Trams'
 import { trainLive } from './city/Trains'
+import { live } from './city/Traffic'
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -188,7 +189,26 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     const av = avRef.current
     const N = netRef.current
     // Dónde se puede pisar: la red de caminar (veredas, plazas, puentes, senderos); si no hay, calles y veredas
+    // (29/12) No se atraviesa a la gente ni a los vehículos: un paso que entra a < 0,55 m de otra persona o dentro de la
+    // caja de un auto/tranvía/tren (+ 0,35 m) no se da (solo si te acerca: si ya estabas encimado, podés salir)
+    const solidAt = (x, z) => {
+      for (const o of crowd.people) {
+        if (o === crowd.hidden || o.ride || o.inside || o.x === undefined || Math.abs((o.y || 0) - f.y) > 1.6) continue
+        const dd = Math.hypot(o.x - x, o.z - z)
+        if (dd < 0.55 && dd < Math.hypot(o.x - f.x, o.z - f.z)) return true
+      }
+      for (const [arr, hw, hl] of [[live.cars, 1.05, 2.45], [live.tramSecs, 1.3, 4.8], [live.trainSecs, 1.55, 10.1]])
+        for (const v of arr || []) {
+          if (Math.abs(v.x - x) > 12 || Math.abs(v.z - z) > 12 || (v.y !== undefined && Math.abs(v.y - f.y) > 2.5)) continue
+          const c = Math.cos(v.ry || 0)
+          const sn = Math.sin(v.ry || 0)
+          const inside = (px, pz) => Math.abs((px - v.x) * c - (pz - v.z) * sn) < hw + 0.35 && Math.abs((px - v.x) * sn + (pz - v.z) * c) < hl + 0.35
+          if (inside(x, z) && !inside(f.x, f.z)) return true
+        }
+      return false
+    }
     const ground = (x, z) => {
+      if (solidAt(x, z)) return null
       if (N) return standOn(N, x, z, f.y)
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null

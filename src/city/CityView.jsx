@@ -1251,12 +1251,15 @@ function RoundRings({ rings }) {
             start = null
           }
         }
-        // Discontinua al medio (dos carriles)
-        const rm = (r.rIn + r.rOut) / 2
-        const nd = Math.max(8, Math.round((Math.PI * 2 * rm) / 6))
-        for (let i = 0; i < nd; i++) {
-          const a0 = (i / nd) * Math.PI * 2
-          lines.push(arc(rm - 0.08, rm + 0.08, a0, a0 + 3 / rm))
+        // Discontinuas entre carriles (r.lanes carriles: lanes − 1 líneas)
+        const nL = Math.max(2, r.lanes || 2)
+        for (let q = 1; q < nL; q++) {
+          const rm = r.rIn + ((r.rOut - r.rIn) * q) / nL
+          const nd = Math.max(8, Math.round((Math.PI * 2 * rm) / 6))
+          for (let i = 0; i < nd; i++) {
+            const a0 = (i / nd) * Math.PI * 2
+            lines.push(arc(rm - 0.08, rm + 0.08, a0, a0 + 3 / rm))
+          }
         }
         const lg = mergeGeometries(lines)
         for (const g of [base, lg]) g.rotateX(-Math.PI / 2)
