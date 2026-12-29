@@ -1455,6 +1455,7 @@ export function buildLayout(doc) {
   piersOffRoads(L, doc.terrain)
   tramBedRuns(L, doc.terrain)
   clearStationPlatforms(L, doc)
+  trimUnderElevPlats(L)
   looseSidewalks(L, doc)
   addForecourts(L, doc)
   joinFootBridges(L, doc)
@@ -3003,6 +3004,32 @@ function joinFootBridges(L, doc) {
 
 // Andenes de paradas en el medio de la calle (tranvía/colectivo variante centro): ningún farol de la calle, poste de
 // catenaria ni árbol queda parado arriba del andén (margen 1,5 m a lo largo y 1,6 m a lo ancho)
+// Andenes en altura (L.elevPlats): los muros/barandas del terraplén o viaducto que quedan debajo del andén se cortan
+// a la altura del andén (si no, asomaban a través del piso del andén)
+function trimUnderElevPlats(L) {
+  if (!L.elevPlats?.length) return
+  for (const ep of L.elevPlats) {
+    const a = pointOn(ep.pts, ep.lo - 2)
+    const b = pointOn(ep.pts, ep.hi + 2)
+    if (!a || !b) continue
+    const x0 = Math.min(a.x, b.x) - 30, x1 = Math.max(a.x, b.x) + 30
+    const z0 = Math.min(a.z, b.z) - 30, z1 = Math.max(a.z, b.z) + 30
+    const lo = Math.min(Math.abs(ep.lat) - 2.2, 4.5)
+    const hi = Math.abs(ep.lat) + 2.2
+    const sg = Math.sign(ep.lat) || 1
+    L.boxes = L.boxes.filter((bx) => {
+      if (bx.x < x0 || bx.x > x1 || bx.z < z0 || bx.z > z1 || !(bx.w <= 0.95) || !bx.keep) return true
+      if (bx.y + bx.h < ep.y + 0.2 || bx.y > ep.y + 1.2) return true
+      const q = projectOn(ep.pts, bx.x, bx.z)
+      if (q.s < ep.lo - 1 || q.s > ep.hi + 1 || q.lat * sg < lo || q.lat * sg > hi) return true
+      const nh = ep.y - bx.y
+      if (nh < 0.05) return false
+      bx.h = nh
+      return true
+    })
+  }
+}
+
 function clearStationPlatforms(L, doc) {
   const rects = []
   for (const p of Object.values(doc.places || {})) {
@@ -10509,7 +10536,56 @@ function trenChainAt(L, x, z, maxD = 15) {
   return { pts, used }
 }
 
-function longPlatform(B, glow, L, T, p, w, d, y, id) {
+// Acceso a un andén en altura (estación chica junto a terraplén o viaducto): losa y pilares bajo el andén de la
+// estación, escalera fija que baja por el costado (+x) detrás del andén, con descanso arriba, barandas y luces, y
+// ascensor vidriado del otro costado (−x) con su puente al andén. Pisos para caminar (L.walkFloors).
+function elevAccess(L, T, B, w, d, y, yp, p) {
+  const pz = -d / 2 + 3
+  const top = yp + 0.8
+  const H = top - y
+  B(0, pz, w + 0.2, 4.2, yp - 0.55, 0.55, '#9d9a93')
+  for (let lx = -w / 2 + 1; lx <= w / 2 - 1 + 0.01; lx += Math.max(4, (w - 2) / 3)) B(lx, pz + 0.6, 0.7, 0.7, y - 0.3, yp - 0.25 - y, '#a8a49b')
+  const zS = pz + 3.1
+  const run = H / 0.6
+  const nS = Math.max(4, Math.round(H / 0.18))
+  const tr = run / nS
+  const x0 = w / 2 - 2.5
+  const wf = (L.walkFloors ||= [])
+  // Descanso arriba (pegado al andén) y escalones hacia +x
+  B(x0, zS - 0.1, 5, 2.4, top - 0.3, 0.3, '#c9c5bc')
+  wf.push({ ...T.W(x0, zS - 0.1), w: 5, d: 2.4, ry: p.ry || 0, y: top })
+  for (let i = 0; i < nS; i++) {
+    const hy = top - (i + 1) * (H / nS)
+    const lx = x0 + 2.5 + tr * (i + 0.5)
+    B(lx, zS, tr + 0.02, 2.2, Math.max(y, hy - 0.35), hy + H / nS - Math.max(y, hy - 0.35), '#c9c5bc')
+    wf.push({ ...T.W(lx, zS), w: tr, d: 2.2, ry: p.ry || 0, y: hy + H / nS })
+  }
+  // Pasamanos (por escalón), parantes y pilares de la escalera
+  for (let i = 0; i < nS; i++) {
+    const hy = top - (i + 1) * (H / nS)
+    for (const sd of [-1.12, 1.12]) B(x0 + 2.5 + tr * (i + 0.5), zS + sd, tr + 0.02, 0.06, hy + H / nS + 0.95, 0.06, '#3a3f44')
+  }
+  for (let k = 1; k <= 3; k++) {
+    const lx = x0 + 2.5 + (run * k) / 4
+    const hy = top - (H * k) / 4
+    for (const sd of [-1.12, 1.12]) B(lx, zS + sd, 0.06, 0.06, hy, 1.0, '#3a3f44')
+    if (hy - y > 0.6) B(lx, zS, 0.5, 0.5, y, hy - y - 0.35, '#a8a49b')
+  }
+  B(x0, zS + 1.15, 5, 0.06, top, 1.0, '#3a3f44')
+  L.lamps.push({ ...T.W(x0 + 2.5 + run / 2, zS + 1.1), y: y + H / 2 + 2.6 - 5.85, bare: true })
+  L.signs.push({ ...T.W(x0 + 2.5 + run + 0.6, zS), y: y + 2.6, ry: (p.ry || 0) - Math.PI / 2, w: 1.6, h: 0.5, text: 'ANDÉN ↑', bg: '#1f3a5f', fg: '#ffffff' })
+  // Ascensor del otro costado
+  const xe = -w / 2 + 1.4
+  const ze = zS + 0.3
+  B(xe, ze, 2.2, 2.2, y, H + 2.6, '#ffffff', (L.glass ||= []))
+  for (const [ox, oz] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) B(xe + ox, ze + oz, 0.12, 0.12, y, H + 2.6, '#3a3f44')
+  B(xe, ze, 2.5, 2.5, y + H + 2.6, 0.25, '#3a3f44')
+  B(xe, ze - 1.5, 1.6, 0.8, top - 0.3, 0.3, '#c9c5bc')
+  L.signs.push({ ...T.W(xe, ze + 1.2), y: y + 2.7, ry: p.ry || 0, w: 1.6, h: 0.45, text: 'ASCENSOR', bg: '#1f3a5f', fg: '#ffffff' })
+  wf.push({ ...T.W(0, pz), w, d: 4, ry: p.ry || 0, y: top })
+}
+
+function longPlatform(B, glow, L, T, p, w, d, y, id, yg = y) {
   if (!p.railFit || w >= SMALL_PLAT) return
   const want = SMALL_PLAT - w
   const pz = -d / 2 + 3
@@ -10618,6 +10694,14 @@ function longPlatform(B, glow, L, T, p, w, d, y, id) {
       const at = (o) => ({ x: q.x + q.nx * (lat + o), z: q.z + q.nz * (lat + o) })
       const c = at(0)
       L.boxes.push({ ...c, y, w: 4, d: st + 0.06, h: 0.8, ry: q.ry, color: '#bdbdbd' })
+      // Andén en altura: losa y, cada 6 m, pilar hasta el suelo
+      if (y > yg + 1.5) {
+        L.boxes.push({ ...c, y: y - 0.55, w: 4.2, d: st + 0.06, h: 0.55, ry: q.ry, color: '#9d9a93' })
+        if (Math.floor((sv - st / 2) / 6) !== Math.floor((sv + st / 2) / 6)) {
+          const g = Math.max(0, heightAt(L.__terrain, c.x, c.z))
+          if (y - 0.55 - g > 0.3) L.boxes.push({ ...at(sg * 0.6), y: g - 0.3, w: 0.7, d: 0.7, h: y - 0.25 - g, ry: q.ry, color: '#a8a49b' })
+        }
+      }
       L.boxes.push({ ...at(-sg * 1.9), y: y + 0.8, w: 0.16, d: st + 0.06, h: 0.02, ry: q.ry, color: '#f2d43a' })
       L.boxes.push({ ...at(sg * 1.95), y: y + 0.8, w: 0.06, d: st + 0.06, h: 1.1, ry: q.ry, color: '#5f6368' })
       if (sv - lastLight >= 14 && !over(at(sg * 1.2).x, at(sg * 1.2).z, y + 1.2, y + 5.6, 0.8)) {
@@ -10634,8 +10718,11 @@ function longPlatform(B, glow, L, T, p, w, d, y, id) {
     }
     // Rampa en la punta (del lado de afuera del andén)
     const tip = pointOn(info.pts, a === info.lo ? a - 1.5 : b + 1.5)
-    if (tip) L.boxes.push({ x: tip.x + tip.nx * lat, z: tip.z + tip.nz * lat, y, w: 4, d: 3, h: 0.4, ry: tip.ry, color: '#a9a9a9' })
+    if (tip && y <= yg + 1.5) L.boxes.push({ x: tip.x + tip.nx * lat, z: tip.z + tip.nz * lat, y, w: 4, d: 3, h: 0.4, ry: tip.ry, color: '#a9a9a9' })
+    // En altura: baranda en la punta del andén (no hay rampa: se sube por la escalera)
+    if (tip && y > yg + 1.5) L.boxes.push({ x: tip.x + tip.nx * (lat + sg * 0.1), z: tip.z + tip.nz * (lat + sg * 0.1), y: y + 0.8, w: 3.8, d: 0.06, h: 1.1, ry: tip.ry, color: '#5f6368' })
   }
+  if (y > yg + 1.5) (L.elevPlats ||= []).push({ pts: info.pts, lo: info.lo, hi: info.hi, lat, y })
 }
 
 // Largo de andén de tranvía (3 módulos de 9,4 + fuelles + trompas)
@@ -10673,13 +10760,25 @@ function station(rnd, p, L, id) {
   }
   const big = (p.variant || 'central') === 'central'
   const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push(T.box(lx, lz, bw, bd, by, bh, c))
+  // Estación chica junto a una vía elevada (terraplén o viaducto; 29/12, captura "adaptá las estaciones cuando están en
+  // altura"): el andén sube a la altura de la vía (yp) sobre losa y pilares; el edificio queda abajo y se sube por
+  // escalera y ascensor (elevAccess)
+  let yp = y
+  if (p.type === 'tren' && !big && p.railFit) {
+    const P0 = T.W(0, -d / 2 + 3)
+    const ch = trenChainAt(L, P0.x, P0.z)
+    if (ch) {
+      const q = pointOn(ch.pts, projectOn(ch.pts, P0.x, P0.z).s)
+      if (q && q.y - 0.3 - y > 1.5) yp = q.y - 0.3
+    }
+  }
   // Luz colgada (se prende de noche como los faroles): centro de la luz a hy metros del piso; con top = altura del
   // techo lleva un caño y una pantalla que la cuelgan (si no, flotaba en el aire)
-  const glow = (lx, lz, hy, top) => {
-    L.lamps.push({ ...T.W(lx, lz), y: y + hy - 5.85, bare: true })
+  const glow = (lx, lz, hy, top, y0 = y) => {
+    L.lamps.push({ ...T.W(lx, lz), y: y0 + hy - 5.85, bare: true })
     if (top > hy + 0.4) {
-      B(lx, lz, 0.06, 0.06, y + hy + 0.3, top - hy - 0.3, '#2b2f33')
-      L.cyls.push({ ...T.W(lx, lz), y: y + hy + 0.15, r: 0.45, h: 0.2, color: '#3a3f44' })
+      B(lx, lz, 0.06, 0.06, y0 + hy + 0.3, top - hy - 0.3, '#2b2f33')
+      L.cyls.push({ ...T.W(lx, lz), y: y0 + hy + 0.15, r: 0.45, h: 0.2, color: '#3a3f44' })
     }
   }
 
@@ -10859,28 +10958,30 @@ function station(rnd, p, L, id) {
     B(w / 2 - 5, d / 2 - 5, 6, 6, y, h + 14, '#bfa985')
     L.roofs.push({ ...T.W(w / 2 - 5, d / 2 - 5), y: y + h + 14, w: 6.5, d: 6.5, h: 5, ry: p.ry, color: '#3e4a59' })
   } else if (p.type === 'tren' && p.twinPart) {
-    longPlatform(B, glow, L, T, p, w, d, y, id)
+    longPlatform(B, glow, L, T, p, w, d, yp, id, y)
+    if (yp > y + 1.5) elevAccess(L, T, B, w, d, y, yp, p)
     // Andén del otro sentido (estación de ida y vuelta): andén con alero, bancos, luces y cartel, sin edificio
-    B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
-    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
-    B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
-    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
-    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: y + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 2', bg: '#1f3a5f', fg: '#ffffff' })
-    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
-    L.signs.push({ ...T.W(0, -d / 2 + 5.15), y: y + 2.4, ry: p.ry, w: 1.8, h: 0.6, text: (p.name || 'ESTACIÓN').toUpperCase().slice(0, 22), bg: '#1f3a5f', fg: '#ffffff' })
-    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
-    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, y + 0.8, Math.PI)
+    B(0, -d / 2 + 3, w, 4, yp, 0.8, '#bdbdbd')
+    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, yp, 3.4, '#5d4037')
+    B(0, -d / 2 + 3, w, 4.4, yp + 3.4, 0.25, '#795548')
+    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9, 0, yp)
+    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: yp + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 2', bg: '#1f3a5f', fg: '#ffffff' })
+    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: yp + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
+    L.signs.push({ ...T.W(0, -d / 2 + 5.15), y: yp + 2.4, ry: p.ry, w: 1.8, h: 0.6, text: (p.name || 'ESTACIÓN').toUpperCase().slice(0, 22), bg: '#1f3a5f', fg: '#ffffff' })
+    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, yp + 0.8, 0.45, '#7a5a3a')
+    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, yp + 0.8, Math.PI)
     return
   } else if (p.type === 'tren') {
-    longPlatform(B, glow, L, T, p, w, d, y, id)
+    longPlatform(B, glow, L, T, p, w, d, yp, id, y)
+    if (yp > y + 1.5) elevAccess(L, T, B, w, d, y, yp, p)
     B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
-    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: y + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
-    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, y + 0.8, Math.PI)
-    B(0, -d / 2 + 3, w, 4, y, 0.8, '#bdbdbd')
-    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, y, 3.4, '#5d4037')
-    B(0, -d / 2 + 3, w, 4.4, y + 3.4, 0.25, '#795548')
-    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9)
+    for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: yp + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
+    ticketMachine(L, T, -w / 8, -d / 2 + 4.45, yp + 0.8, Math.PI)
+    B(0, -d / 2 + 3, w, 4, yp, 0.8, '#bdbdbd')
+    for (const lx of [-w / 2 + 1, 0, w / 2 - 1]) B(lx, -d / 2 + 3, 0.3, 0.3, yp, 3.4, '#5d4037')
+    B(0, -d / 2 + 3, w, 4.4, yp + 3.4, 0.25, '#795548')
+    for (const lx of [-w / 4, w / 4]) glow(lx, -d / 2 + 3, 2.9, 0, yp)
     glow(0, d / 2 + 0.8, 3.4)
     if (!p.railFit) for (const r of [-0.75, 0.75]) B(0, -d / 2 + 0.6 + r, w + 30, 0.15, y, 0.15, '#5a4a3a')
     sign(L, T, p, d / 2 - 0.4, y + h - 1.2, Math.min(w * 0.5, 9), 1.1, 'ESTACIÓN', '#1f3a5f')
@@ -10892,8 +10993,8 @@ function station(rnd, p, L, id) {
       L.signs.push({ ...T.W(lx, d / 2 - 0.15), y: y + 3.1, ry: p.ry, w: 1.8, h: 0.6, text: 'ACCESO ' + k, bg: '#1f3a5f', fg: '#ffffff' })
     }
     B(0, d / 2 - 7.6, 2.4, 0.1, y + 1, 1.2, '#9fc4d6')
-    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: y + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
-    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, y + 0.8, 0.45, '#7a5a3a')
+    L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: yp + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
+    for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, yp + 0.8, 0.45, '#7a5a3a')
   } else if (p.type === 'subte' && big) {
     B(0, 0, w, d * 0.7, y, h, '#9fc5d8', L.shops)
     B(0, 0, w + 0.4, d * 0.7 + 0.4, y + h, 0.6, '#455a64')

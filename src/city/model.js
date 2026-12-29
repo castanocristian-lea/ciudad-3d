@@ -3227,7 +3227,8 @@ export function fitTrainStops(doc, ids) {
   for (const [id, p] of list) {
     let best = null
     for (const e of E) {
-      if (doc.nodes[e.a].lv || doc.nodes[e.b].lv) continue
+      // Vías elevadas también (29/12: el andén sube a la altura de la vía en layout); bajo nivel no
+      if ((doc.nodes[e.a].lv || 0) < 0 || (doc.nodes[e.b].lv || 0) < 0) continue
       const pts = sampleEdge(doc, e.a, e.b)
       for (let i = 1; i < pts.length; i++) {
         const P0 = pts[i - 1]
