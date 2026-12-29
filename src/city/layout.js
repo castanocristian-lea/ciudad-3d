@@ -86,7 +86,7 @@ function roundIsland(L, ro, y, r) {
 import { mulberry32, pick, range } from './random'
 import { ROUNDABOUT, deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
-import { buildSubte } from './subte'
+import { buildSubte, subteAccesses } from './subte'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -316,6 +316,7 @@ function fitGrownPlaces(doc) {
 export function buildLayout(doc) {
   doc = fitGrownPlaces(doc)
   const L = {
+    __doc: doc,
     trafficSigns: [],
     lightNodes: {},
     lightSpots: [],
@@ -580,6 +581,24 @@ export function buildLayout(doc) {
       }
     }
   }
+  // Senderos también (29/12, "el paso peatonal abajo de las vías sigue tapado con paredes"): una vía o calle elevada
+  // que pasa por encima de un sendero deja el paso abierto (tablero, sin relleno ni muros) y no pone pilares encima
+  for (const [pid, q] of Object.entries(doc.places || {})) {
+    if (q.type !== 'sendero' || !(q.pts?.length > 1) || q.lv) continue
+    const w = (PATH_W[q.variant] || 3.5) / 2
+    for (let i = 0; i < q.pts.length - 1; i++) {
+      const s = { ax: q.pts[i].x, az: q.pts[i].z, bx: q.pts[i + 1].x, bz: q.pts[i + 1].z, w, a: 'path:' + pid, b: 'path:' + pid, path: true }
+      const x0 = Math.floor((Math.min(s.ax, s.bx) - w - 4) / GC)
+      const x1 = Math.floor((Math.max(s.ax, s.bx) + w + 4) / GC)
+      const z0 = Math.floor((Math.min(s.az, s.bz) - w - 4) / GC)
+      const z1 = Math.floor((Math.max(s.az, s.bz) + w + 4) / GC)
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = gx * 100003 + gz
+        if (!gradeGrid.has(k)) gradeGrid.set(k, [])
+        gradeGrid.get(k).push(s)
+      }
+    }
+  }
   // Huella de las elevadas (para no poner faroles de la calle de abajo que atraviesen el tablero)
   const elevGrid = new Map()
   for (const e of deriveEdges(doc).values()) {
@@ -622,6 +641,7 @@ export function buildLayout(doc) {
   }
   const underAt = (x, z, e, margin = 1.5, seg = false) => {
     for (const s of gradeGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
+      if (seg && s.path) continue
       if (s.a === e.a || s.a === e.b || s.b === e.a || s.b === e.b) continue
       const dx = s.bx - s.ax
       const dz = s.bz - s.az
@@ -10574,6 +10594,31 @@ function elevAccess(L, T, B, w, d, y, yp, p) {
   B(x0, zS + 1.15, 5, 0.06, top, 1.0, '#3a3f44')
   L.lamps.push({ ...T.W(x0 + 2.5 + run / 2, zS + 1.1), y: y + H / 2 + 2.6 - 5.85, bare: true })
   L.signs.push({ ...T.W(x0 + 2.5 + run + 0.6, zS), y: y + 2.6, ry: (p.ry || 0) - Math.PI / 2, w: 1.6, h: 0.5, text: 'ANDÉN ↑', bg: '#1f3a5f', fg: '#ffffff' })
+  // Escalera mecánica al lado (30°, sube al mismo descanso): escalones metálicos, balaustrada de vidrio con pasamanos
+  // negro, chapas arriba y abajo
+  {
+    const zE = zS + 1.85
+    const runE = H * 1.732
+    const nE = Math.max(6, Math.round(H / 0.2))
+    const trE = runE / nE
+    for (let i = 0; i < nE; i++) {
+      const hy = top - (i + 1) * (H / nE)
+      const lx = x0 + 2.5 + trE * (i + 0.5)
+      B(lx, zE, trE + 0.02, 1.1, Math.max(y, hy - 0.5), hy + H / nE - Math.max(y, hy - 0.5), '#8d9196')
+      wf.push({ ...T.W(lx, zE), w: trE, d: 1.1, ry: p.ry || 0, y: hy + H / nE })
+      for (const sd of [-0.62, 0.62]) {
+        ;(L.glass ||= []).push(T.box(lx, zE + sd, trE + 0.02, 0.04, hy + H / nE, 0.9, '#ffffff'))
+        B(lx, zE + sd, trE + 0.02, 0.08, hy + H / nE + 0.9, 0.07, '#1b1d20')
+      }
+    }
+    B(x0, zE, 5, 1.3, top - 0.3, 0.3, '#c9c5bc')
+    B(x0 + 2.5 + runE + 0.6, zE, 1.2, 1.2, y, 0.06, '#8d9196')
+    for (let k = 1; k <= 3; k++) {
+      const hy = top - (H * k) / 4
+      if (hy - y > 0.6) B(x0 + 2.5 + (runE * k) / 4, zE, 0.45, 0.45, y, hy - y - 0.5, '#a8a49b')
+    }
+    wf.push({ ...T.W(x0, zE), w: 5, d: 1.3, ry: p.ry || 0, y: top })
+  }
   // Ascensor del otro costado
   const xe = -w / 2 + 1.4
   const ze = zS + 0.3
@@ -10995,6 +11040,27 @@ function station(rnd, p, L, id) {
     B(0, d / 2 - 7.6, 2.4, 0.1, y + 1, 1.2, '#9fc4d6')
     L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: yp + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, yp + 0.8, 0.45, '#7a5a3a')
+  } else if (p.type === 'subte' && big && (L.__subAcc ||= subteAccesses(L.__doc || {}))[id]) {
+    // Central que es acceso de una estación con línea (29/12): hall hueco con la boca adentro (la escalera, el
+    // descanso y el pasillo los pone buildSubte); puerta grande adelante
+    const hd = d * 0.7
+    const TH = 0.3
+    for (const sd of [-1, 1]) B((sd * (w - TH)) / 2, 0, TH, hd, y, h, '#9fc5d8')
+    B(0, -hd / 2 + TH / 2, w, TH, y, h, '#9fc5d8')
+    for (const sd of [-1, 1]) B(sd * (w / 4 + 1.5), hd / 2 - TH / 2, w / 2 - 3, TH, y, h, '#9fc5d8')
+    B(0, hd / 2 - TH / 2, 6, TH, y + 3.4, h - 3.4, '#9fc5d8')
+    for (const sd of [-1, 1]) B(sd * 1.6, hd / 2 - 0.2, 2.6, 0.08, y, 3.4, '#9fc4d6')
+    B(0, 0, w + 0.4, hd + 0.4, y + h, 0.6, '#455a64')
+    // Piso del hall alrededor del hueco de la escalera (13 × 2,3 m en el centro)
+    B(0, (hd / 2 + 1.25) / 2, w - 0.6, hd / 2 - 1.25, y, 0.06, '#d9d3c7')
+    B(0, -(hd / 2 + 1.25) / 2, w - 0.6, hd / 2 - 1.25, y, 0.06, '#d9d3c7')
+    for (const sd of [-1, 1]) B(sd * (w / 2 + 6.7) / 2, 0, w / 2 - 6.9, 2.5, y, 0.06, '#d9d3c7')
+    sign(L, T, p, hd / 2 + 0.1, y + h - 1.6, Math.min(w * 0.6, 12), 1.6, 'METRO', '#c62828')
+    for (const lx of [-w / 3, 0, w / 3]) glow(lx, hd / 4, h - 1, h)
+    glow(0, hd / 2 + 1, 3.6)
+    ;(L.walkLinks ||= []).push([{ ...T.W(0, hd / 2 + 3), y: y + 0.2 }, { ...T.W(0, hd / 2 - 2), y: y + 0.2 }])
+  } else if (p.type === 'subte' && (L.__subAcc ||= subteAccesses(L.__doc || {}))[id]) {
+    // Boca que es acceso de una estación con línea: la dibuja buildSubte (escalera, ascensor, pasillo)
   } else if (p.type === 'subte' && big) {
     B(0, 0, w, d * 0.7, y, h, '#9fc5d8', L.shops)
     B(0, 0, w + 0.4, d * 0.7 + 0.4, y + h, 0.6, '#455a64')

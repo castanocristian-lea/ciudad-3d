@@ -35,6 +35,42 @@ function frame(C, t) {
   return { C, t, r, ry, W: (u, v) => ({ x: C.x + r.x * u + t.x * v, z: C.z + r.z * u + t.z * v }) }
 }
 
+export const ACC_R = 150
+// Accesos de subte: id de boca/central/estación sin línea → id de la estación con línea más cercana (≤ ACC_R)
+export function subteAccesses(doc) {
+  const P = doc.places || {}
+  const onLine = new Set()
+  for (const l of Object.values(doc.lines || {})) if (l.kind === 'subte') for (const s of l.stations || []) if (P[s]) onLine.add(s)
+  const out = {}
+  if (!onLine.size) return out
+  // Dos estaciones de la misma línea a < 90 m = la misma estación (29/12: dos "Bulnes" pegadas armaban dos andenes
+  // encimados con paredes en el medio): la primera queda y la otra es otro acceso
+  for (const l of Object.values(doc.lines || {})) {
+    if (l.kind !== 'subte') continue
+    const kept = []
+    for (const sid of l.stations || []) {
+      const q = P[sid]
+      if (!q || out[sid]) continue
+      const k = kept.find((m) => m !== sid && Math.hypot(P[m].x - q.x, P[m].z - q.z) < 90)
+      if (k) out[sid] = k
+      else if (!kept.includes(sid)) kept.push(sid)
+    }
+  }
+  for (const sid of Object.keys(out)) onLine.delete(sid)
+  for (const [id, p] of Object.entries(P)) {
+    if (p.type !== 'subte' || onLine.has(id)) continue
+    let best = null
+    for (const m of onLine) {
+      const q = P[m]
+      if (q.variant !== 'estacion') continue
+      const dd = Math.hypot(q.x - p.x, q.z - p.z)
+      if (dd <= ACC_R && (!best || dd < best.dd)) best = { id: m, dd }
+    }
+    if (best) out[id] = best.id
+  }
+  return out
+}
+
 export function buildSubte(doc, L, { roadNear, placeFrame }) {
   const P = doc.places || {}
   L.lightBoxes ||= []
@@ -45,9 +81,12 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   L.subteRoutes = []
   L.subteStops = []
   const g0 = (x, z) => heightAt(doc.terrain, x, z)
-  const box = (F, u, v, w, d, y, h, color, list = L.subBoxes) => list.push({ ...F.W(u, v), y, w, d, h, ry: F.ry, color })
+  // cid = boca que se está dibujando (descanso y pasillos): al final, las paredes de una que caen dentro del piso de
+  // otra se sacan (dos accesos de la misma estación cuyos pasillos se juntan quedan en un solo espacio)
+  let cid = null
+  const box = (F, u, v, w, d, y, h, color, list = L.subBoxes) => list.push({ ...F.W(u, v), y, w, d, h, ry: F.ry, color, ...(cid ? { cid } : {}) })
   const light = (F, u, v, w, d, y, h = 0.07) => L.lightBoxes.push({ ...F.W(u, v), y, w, d, h, ry: F.ry })
-  const floor = (F, u, v, w, d, y) => L.walkFloors.push({ ...F.W(u, v), w, d, ry: F.ry, y })
+  const floor = (F, u, v, w, d, y) => L.walkFloors.push({ ...F.W(u, v), w, d, ry: F.ry, y, ...(cid ? { cid } : {}) })
   const zone = (F, u, v, w, d, y0, y1) => {
     const q = F.W(u, v)
     L.subteZones.push({ x: q.x, z: q.z, c: Math.cos(F.ry), s: Math.sin(F.ry), hw: w / 2, hd: d / 2, y0, y1 })
@@ -66,6 +105,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
 
   // Estaciones: boca (marco del place) y su descanso abajo
+  const acc = subteAccesses(doc)
   const ST = {}
   for (const [id, p] of Object.entries(P)) {
     if (p.type !== 'subte' || p.variant !== 'estacion') continue
@@ -81,7 +121,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     .filter(([, l]) => l.kind === 'subte')
     .sort((a, b) => a[1].num - b[1].num)
   for (const [lid, l] of lines) {
-    const ids = (l.stations || []).filter((s, i, a) => ST[s] && a[i - 1] !== s)
+    const ids = (l.stations || []).filter((s) => ST[s] && !acc[s]).filter((s, i, a) => a[i - 1] !== s)
     const color = l.color || lineColor(l.num)
     const k = lvlOf(l.num)
     if (ids.length < 2) continue
@@ -215,8 +255,46 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     })
   }
 
+  // Accesos (29/12, "si hay una boca o una central cerca es la misma estación"): toda boca, central o estación sin
+  // línea a ≤ ACC_R de una estación con línea es otro acceso a ESA estación: boca con escalera + ascensor, descanso y
+  // pasillo hasta su vestíbulo (que abre la punta de ese lado). La central lleva la boca adentro del hall (layout).
+  const accDraw = []
+  const lands = []
+  for (const [aid, mid] of Object.entries(acc)) {
+    const M = ST[mid]
+    if (!M || !M.lines.length) continue
+    let p = P[aid]
+    // La escalera baja hacia la estación: el descanso (punta −x local) del lado de la estación; si no, se da vuelta
+    // (si el pasillo saliera por el lado de la escalera pasaría por debajo de ella)
+    {
+      const T0 = placeFrame(p)
+      const o = T0.W(0, 0)
+      const ex = T0.W(1, 0)
+      const C = M.lines[0].F.C
+      if ((C.x - o.x) * (ex.x - o.x) + (C.z - o.z) * (ex.z - o.z) > 0) p = { ...p, ry: (p.ry || 0) + Math.PI }
+    }
+    const T = placeFrame(p)
+    const w = 13
+    const sA = ST[aid] && p === P[aid] ? { ...ST[aid], w } : (() => {
+      const o = T.W(0, 0)
+      const ex = T.W(1, 0)
+      return { id: aid, p, T, w, ex: { x: ex.x - o.x, z: ex.z - o.z }, Lp: T.W(-w / 2 - 1.6, 0) }
+    })()
+    if (ST[aid]) ST[aid].skip = true
+    for (const q of M.lines) {
+      const vP = (sA.Lp.x - q.F.C.x) * q.F.t.x + (sA.Lp.z - q.F.C.z) * q.F.t.z
+      const uP = (sA.Lp.x - q.F.C.x) * q.F.r.x + (sA.Lp.z - q.F.C.z) * q.F.r.z
+      const half = mlOf(q, M.yMv ?? Math.min(M.p.y, ...M.lines.map((r) => r.gS)) - 7) / 2
+      // Al costado del vestíbulo: puerta en la pared lateral (pasillo recto); si no, por la punta de ese lado
+      if (Math.abs(vP) < half - 2.6 && Math.abs(uP) > WALL + 3) (q.doors ||= []).push({ sd: Math.sign(uP), v: vP })
+      else if (vP * q.sg > 0) (q.open ||= new Set()).add(q.sg)
+    }
+    accDraw.push({ sA, M })
+  }
+
   // Estaciones sin línea todavía: se ven igual (andén a lo largo de la calle, nivel 1)
   for (const s of Object.values(ST)) {
+    if (s.skip) continue
     if (!s.lines.length) {
       const rn = roadNear(L, s.Lp.x, s.Lp.z, true, 30)
       const Q = rn ? rn.closest : s.Lp
@@ -230,16 +308,29 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     stationDraw(s)
   }
-  // Pisos de baldosas del vestíbulo y pasillos: con el material de la ciudad (dibuja las baldosas)
-  L.boxes.push(...L.subBoxes.filter((b) => b.color === '#d9d3c7'))
-  L.subBoxes = L.subBoxes.filter((b) => b.color !== '#d9d3c7')
+  for (const { sA, M } of accDraw) stationDraw({ ...sA, lines: M.lines, yM: M.yMv, name: M.p.name, access: true })
+  // Paredes de cada descanso (3 lados cerrados), con los huecos de los pasillos
+  for (const { Ls, exits, T, lx1, yM, cid: c0 } of lands) {
+    cid = c0
+    const sideIds = [0, 1, 3]
+    ;[[Ls[0], Ls[1]], [Ls[1], Ls[2]], [Ls[3], Ls[0]]].forEach(([A, B], si) => {
+      const gaps = exits.filter((e) => e && e.side === sideIds[si]).map((e) => e.u)
+      wallLine(A, B, yM - 0.4, 3.8, gaps, 4.0)
+    })
+    // Costado de la escalera: tramos a los lados del hueco (|z| de 1,15 a 2,1)
+    for (const sd of [-1, 1]) wallLine(T.W(lx1, sd * 1.15), T.W(lx1, sd * 2.1), yM - 0.4, 3.8, [], 0)
+  }
+  cid = null
+  carveJoined(L)
 
   function stationDraw(s) {
+    // (lands: descansos de todas las bocas, ver abajo)
     const p = s.p
     const T = s.T
     const w = s.w
-    const yM = Math.min(p.y, ...s.lines.map((q) => q.gS)) - 7
-    const name = (p.name || 'Estación').toUpperCase()
+    const yM = s.yM ?? Math.min(p.y, ...s.lines.map((q) => q.gS)) - 7
+    s.yMv = yM
+    const name = (s.name || p.name || 'Estación').toUpperCase()
     // --- Boca en la vereda: hueco con escalera que baja a lo largo de la vereda (x local), baranda y carteles
     const rise = p.y - yM
     const N1 = Math.max(8, Math.ceil(rise / 0.18))
@@ -295,7 +386,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const lc = (lx0 + lx1) / 2
     L.subBoxes.push(T.box(lc, 0, lx1 - lx0, 4.2, yM - 0.4, 0.4, '#d9d3c7'))
     L.subBoxes.push(T.box(lc, 0, lx1 - lx0 + 0.3, 4.5, yM + 3.0, 0.4, '#eeebe4'))
-    L.walkFloors.push({ ...T.W(lc, 0), w: lx1 - lx0, d: 4.2, ry: p.ry || 0, y: yM })
+    cid = 'b:' + s.id
+    L.walkFloors.push({ ...T.W(lc, 0), w: lx1 - lx0, d: 4.2, ry: p.ry || 0, y: yM, cid })
     L.lightBoxes.push({ ...T.W(lc, 0), y: yM + 2.92, w: 2.4, d: 0.3, h: 0.07, ry: p.ry || 0 })
     L.subteZones.push({ ...T.W(lc, 0), c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: (lx1 - lx0) / 2 + 0.3, hd: 2.4, y0: yM - 1, y1: yM + 3.8 })
     // Rectángulo del descanso en el mundo: paredes con un hueco por cada pasillo
@@ -308,25 +400,108 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const uL = (s.Lp.x - F.C.x) * F.r.x + (s.Lp.z - F.C.z) * F.r.z
       // Si la línea pasa justo por debajo del descanso (calle angosta / boca sobre el eje), el pasillo sale derecho
       // hacia el vestíbulo (29/12: el descanso quedaba cerrado y no se podía bajar)
-      const K = Math.abs(uL) > 2.64 ? F.W(0, vP) : F.W(uL, vP + q.sg * 6)
+      const K = Math.abs(uL) > 2.64 ? F.W(0, vP) : F.W(uL, vP - Math.sign(vP || -q.sg) * 6)
       const hit = rectExit(Ls, s.Lp, K)
       exits.push(hit)
-      const vEnd = -q.sg * (mlOf(q, yM) / 2)
+      if (s.access && q.doors?.some((dr) => Math.abs(dr.v - vP) < 0.01)) {
+        // Pasillo recto, perpendicular a la vía, hasta la puerta del costado del vestíbulo
+        const sdD = Math.sign(uL)
+        const hitD = rectExit(Ls, s.Lp, F.W(sdD * (WALL + 0.3), vP))
+        exits.push(hitD)
+        const PD = hitD ? hitD.P : s.Lp
+        const uD = (PD.x - F.C.x) * F.r.x + (PD.z - F.C.z) * F.r.z
+        straightCorridor(F, uD, sdD * (WALL + 0.28), vP, yM)
+        continue
+      }
+      const vEnd = (s.access && q.open && q.open.has(q.sg) && vP * q.sg > 0 ? q.sg : -q.sg) * (mlOf(q, yM) / 2)
       const P = hit ? hit.P : s.Lp
       const vH = (P.x - F.C.x) * F.t.x + (P.z - F.C.z) * F.t.z
+      // Acceso: si el pasillo (a lo ancho o a lo largo) se topa con el descanso de otra boca de la misma estación, termina
+      // ahí y entra por una puerta en su pared (de ahí se sigue por el pasillo de esa boca)
+      const inside = (R, Q) => {
+        let pos = 0
+        for (let i = 0; i < 4; i++) {
+          const A = R[i], B = R[(i + 1) % 4]
+          if ((B.x - A.x) * (Q.z - A.z) - (B.z - A.z) * (Q.x - A.x) > 0) pos++
+        }
+        return pos === 4 || pos === 0
+      }
+      const landAt = (Q) => lands.find((o) => Math.abs(o.yM - yM) < 0.5 && inside(o.Ls, Q))
+      const enterLand = (o, inn, out) => {
+        const ex = rectExit(o.Ls, inside(o.Ls, inn) ? inn : o.c, out)
+        if (ex) o.exits.push(ex)
+      }
+      if (s.access && Math.abs(uL) > 2.64) {
+        const uH = (P.x - F.C.x) * F.r.x + (P.z - F.C.z) * F.r.z
+        const sgu = -Math.sign(uH)
+        const pitAt = (Q) => lands.find((o) => Math.abs(o.yM - yM) < 0.5 && inside(o.pit, Q))
+        let hitU = null
+        for (let u = uH; (0 - u) * sgu > 0 && !hitU; u += sgu * 0.5) {
+          for (const dv of [-2, 0, 2]) {
+            const Q = F.W(u, vH + dv)
+            const o = landAt(Q)
+            if (o) hitU = { o, u }
+            else {
+              const op = pitAt(Q)
+              if (op) hitU = { o: op, u, pit: true }
+            }
+            if (hitU) break
+          }
+        }
+        if (hitU && !hitU.pit) {
+          straightCorridor(F, uH, hitU.u - sgu * 0.1, vH, yM)
+          enterLand(hitU.o, F.W(hitU.u + sgu * 1.5, vH), F.W(uH, vH))
+          continue
+        }
+        if (hitU) {
+          // Se topa con la escalera de otra boca: desvío por al lado de la escalera hasta el descanso de esa boca (entra
+          // por su costado largo)
+          const o = hitU.o
+          const fr = (C) => ({ ...F, C, W: (u, v) => ({ x: C.x + F.r.x * u + F.t.x * v, z: C.z + F.r.z * u + F.t.z * v }) })
+          const uv = (Q) => [(Q.x - F.C.x) * F.r.x + (Q.z - F.C.z) * F.r.z, (Q.x - F.C.x) * F.t.x + (Q.z - F.C.z) * F.t.z]
+          const vs = o.pit.map((Q) => uv(Q)[1])
+          const [uc, vc] = uv(o.c)
+          const vMin = Math.min(...vs), vMax = Math.max(...vs)
+          // Lado del desvío: el de afuera (del otro lado queda el vestíbulo)
+          const vJ = vc < 0 ? vMin - 2.6 : vMax + 2.6
+          const u1 = uH + sgu * 2.14
+          const uA = u1 + sgu * 2.14
+          corridor(fr(F.W(uA, 0)), P, vJ, yM)
+          const P2 = F.W(uA - sgu * 2.14, vJ)
+          const vEdge = vJ < vc ? Math.min(...o.Ls.map((Q) => uv(Q)[1])) : Math.max(...o.Ls.map((Q) => uv(Q)[1]))
+          corridor(fr(F.W(uc, 0)), P2, vEdge + (vJ < vc ? -0.1 : 0.1), yM, Math.sign(vH - vJ))
+          enterLand(o, F.W(uc, vc), F.W(uc, vJ))
+          continue
+        }
+      }
       // Si la salida ya cae en el vestíbulo (boca encima de su punta), no hace falta pasillo
-      if (Math.abs(uL) > 2.64 || q.sg * (vH - vEnd) < -0.3) corridor(F, P, vEnd, yM)
+      if (Math.abs(uL) > 2.64 || Math.abs(vH) > Math.abs(vEnd) + 0.3) {
+        // Acceso: si el pasillo a lo largo se topa con el descanso de otra boca de la misma estación, termina ahí y entra
+        // por una puerta en su pared (de ahí se sigue por el pasillo de esa boca)
+        let vEndA = vEnd
+        if (s.access) {
+          const sgv = vEnd > vH ? 1 : -1
+          const v0 = Math.abs(uL) > 2.64 ? vH + sgv * 2.14 : vH
+          // (hasta un poco pasada la punta: el descanso de la boca principal suele estar pegado al vestíbulo)
+          outer: for (let v = v0; (vEnd + sgv * 1.2 - v) * sgv > 0; v += sgv * 0.5) {
+            for (const o of lands) {
+              if (Math.abs(o.yM - yM) > 0.5) continue
+              if ([-2, 0, 2].some((u) => inside(o.Ls, F.W(u, v)))) {
+                vEndA = v - sgv * 0.1
+                enterLand(o, F.W(0, v + sgv * 1.5), F.W(0, vH))
+                break outer
+              }
+            }
+          }
+        }
+        corridor(F, P, vEndA, yM)
+      }
     }
-    // Paredes del descanso (3 lados cerrados), con los huecos de los pasillos
-    const sideIds = [0, 1, 3]
-    ;[[Ls[0], Ls[1]], [Ls[1], Ls[2]], [Ls[3], Ls[0]]].forEach(([A, B], si) => {
-      const gaps = exits.filter((e) => e && e.side === sideIds[si]).map((e) => e.u)
-      wallLine(A, B, yM - 0.4, 3.8, gaps, 4.0)
-    })
-    // Costado de la escalera: tramos a los lados del hueco (|z| de 1,15 a 2,1)
-    for (const sd of [-1, 1]) wallLine(T.W(lx1, sd * 1.15), T.W(lx1, sd * 2.1), yM - 0.4, 3.8, [], 0)
+    // Paredes del descanso: se dibujan al final (un acceso puede abrirle una puerta)
+    cid = null
+    lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -1.45), T.W(-run1 / 2 - 0.3, 1.45), T.W(run1 / 2 + 0.3, 1.45), T.W(run1 / 2 + 0.3, -1.45)] })
     // Cada línea: vestíbulo y andenes
-    for (const q of s.lines) platformLevel(q, yM, name)
+    if (!s.access) for (const q of s.lines) platformLevel(q, yM, name)
   }
 
   // Largo del vestíbulo (lo que pide la escalera mecánica + molinetes)
@@ -360,7 +535,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const piece = (a, b) => {
       if (b - a < 0.05) return
       const m = (a + b) / 2 / len
-      L.subBoxes.push({ x: A.x + (B.x - A.x) * m, z: A.z + (B.z - A.z) * m, y: y0, w: 0.28, d: b - a, h, ry, color: TILE })
+      L.subBoxes.push({ x: A.x + (B.x - A.x) * m, z: A.z + (B.z - A.z) * m, y: y0, w: 0.28, d: b - a, h, ry, color: TILE, ...(cid ? { cid } : {}) })
     }
     for (const [a, b] of cuts) {
       piece(at0, Math.max(at0, a))
@@ -370,7 +545,24 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   // Pasillo en L en el marco F de la línea: tramo 1 a lo ancho (u) de P hasta el eje, tramo 2 a lo largo (v) hasta la
   // punta del vestíbulo (vEnd). Paredes de la esquina cerradas por afuera.
-  function corridor(F, P, vEnd, yM) {
+  function straightCorridor(F, u0, u1, v, yM) {
+    const H = 2.14
+    const uc = (u0 + u1) / 2
+    const w = Math.abs(u1 - u0)
+    if (w < 0.05) return
+    box(F, uc, v, w, 2 * H - 0.28, yM - 0.4, 0.4, '#d9d3c7')
+    box(F, uc, v, w + 0.02, 2 * H, yM + 3.0, 0.4, '#eeebe4')
+    floor(F, uc, v, w, 2 * H - 0.28, yM)
+    zone(F, uc, v, w + 0.6, 2 * H + 0.6, yM - 1, yM + 3.8)
+    for (const sd of [-1, 1]) {
+      box(F, uc, v + sd * H, w, 0.28, yM - 0.4, 3.8, TILE)
+      box(F, uc, v + sd * (H - 0.15), w, 0.02, yM + 1.0, 0.25, '#0b5aa8')
+    }
+    const sg = Math.sign(u1 - u0)
+    for (let u = u0 + sg * 1.5; (u1 - u) * sg > 0.5; u += sg * 4) light(F, u, v, 2.4, 0.3, yM + 2.93)
+  }
+
+  function corridor(F, P, vEnd, yM, gap = 0) {
     const uP = (P.x - F.C.x) * F.r.x + (P.z - F.C.z) * F.r.z
     const vP = (P.x - F.C.x) * F.t.x + (P.z - F.C.z) * F.t.z
     const sg = vEnd > vP ? 1 : -1
@@ -404,14 +596,16 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     if (Math.abs(uP) > H + 0.5) {
       // Tramo 1 (a lo ancho) con la esquina
       piece(uP, -sP * H, vP - H + 0.14, vP + H - 0.14)
-      wallU(vP - sg * H, uP, -sP * H)
-      wallU(vP + sg * H, uP, sP * H)
+      // gap = lado (±1 en v) por donde entra un desvío: esa pared arranca después del cruce
+      wallU(vP - sg * H, gap === -sg ? uP - sP * 2 * H : uP, -sP * H)
+      wallU(vP + sg * H, gap === sg ? uP - sP * 2 * H : uP, sP * H)
       wallV(-sP * H, vP - sg * H, vP)
       for (let u = uP - sP * 1.5; u * sP > 1; u -= sP * 4) light(F, u, vP, 2.4, 0.3, yM + 2.93)
     }
     // Tramo 2 (a lo largo)
     const v0 = Math.abs(uP) > H + 0.5 ? vP + sg * H : vP
-    piece(-H + 0.14, H - 0.14, v0, vEnd)
+    // El piso arranca un poco adentro del tramo 1 (si no, quedaba una rendija de 14 cm sin piso en la esquina)
+    piece(-H + 0.14, H - 0.14, v0 === vP ? v0 : v0 - sg * 0.3, vEnd)
     wallV(sP * H, v0, vEnd)
     wallV(-sP * H, Math.abs(uP) > H + 0.5 ? vP : vP, vEnd)
     for (let v = v0 + sg * 1.5; (vEnd - v) * sg > 0.5; v += sg * 4) light(F, 0, v, 0.3, 2.4, yM + 2.93)
@@ -474,8 +668,30 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         floor(F, uc, (a + b) / 2, wU, b - a, yM)
       }
       // Pared alta del costado y luces bajo el piso del vestíbulo (sobre el andén)
-      box(F, sd * (WALL + 0.14), 0, 0.28, mL, yR + TOP, yM + 3.4 - (yR + TOP), TILE)
+      {
+        // Pared lateral, con las puertas de los accesos que llegan de costado (29/12)
+        const ds = (q.doors || []).filter((dr) => dr.sd === sd).map((dr) => dr.v).sort((a, b) => a - b)
+        let v0 = -mL / 2
+        const seg = (a, b) => b - a > 0.05 && box(F, sd * (WALL + 0.14), (a + b) / 2, 0.28, b - a, yR + TOP, yM + 3.4 - (yR + TOP), TILE)
+        for (const dv of ds) {
+          seg(v0, dv - 2.0)
+          box(F, sd * (WALL + 0.14), dv, 0.28, 4.0, yR + TOP, yM - 0.4 - (yR + TOP), TILE)
+          box(F, sd * (WALL + 0.14), dv, 0.28, 4.0, yM + 3.0, 0.4, TILE)
+          sign(F, sd * (WALL - 0.02), dv, yM + 2.75, sd > 0 ? '-r' : 'r', 3.2, 0.45, 'SALIDA', '#0b5aa8')
+          v0 = dv + 2.0
+        }
+        seg(v0, mL / 2)
+      }
       for (let v = -mL / 2 + 2; v < mL / 2 - 1; v += 6) if (v < vA - 1 || v > vB + 1) light(F, sd * 6.6, v, 0.35, 4.2, yM - 0.47)
+      // Puerta de costado que cae sobre el hueco de las escaleras: pasarela de 1 m junto a la pared hasta el piso del
+      // vestíbulo, con baranda de vidrio
+      if ((q.doors || []).some((dr) => dr.sd === sd && dr.v > vA - 2 && dr.v < vB + 2)) {
+        const uL0 = 8.95
+        box(F, sd * (uL0 + WALL) / 2, (vA + vB) / 2, WALL - uL0, vB - vA, yM - 0.4, 0.4, '#d9d3c7')
+        floor(F, sd * (uL0 + WALL) / 2, (vA + vB) / 2, WALL - uL0, vB - vA, yM)
+        L.glass.push({ ...F.W(sd * uL0, (vA + vB) / 2), y: yM, w: 0.04, d: vB - vA, h: 1.05, ry: F.ry, color: '#ffffff' })
+        box(F, sd * uL0, (vA + vB) / 2, 0.07, vB - vA, yM + 1.05, 0.06, '#c0c4c8')
+      }
       // Baranda de vidrio alrededor del hueco
       L.glass.push({ ...F.W(sd * 5.0, (vA + vB) / 2), y: yM, w: 0.04, d: vB - vA, h: 1.05, ry: F.ry, color: '#ffffff' })
       box(F, sd * 5.0, (vA + vB) / 2, 0.07, vB - vA, yM + 1.05, 0.06, '#c0c4c8')
@@ -523,26 +739,82 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     for (const e of [-1, 1]) {
       const v = e * (mL / 2 + 0.14)
       if (yM - 0.4 - (yR + TOP) > 0.05) box(F, 0, v, 2 * WALL + 0.56, 0.28, yR + TOP, yM - 0.4 - (yR + TOP), TILE)
-      if (e === -sg) {
+      if (e === -sg || (q.open && q.open.has(e))) {
         for (const sd of [-1, 1]) box(F, sd * (2.0 + WALL + 0.28) / 2, v, WALL + 0.28 - 2.0, 0.28, yM - 0.4, 3.8, TILE)
         sign(F, 0, e * (mL / 2 - 0.02), yM + 3.0, e > 0 ? '-t' : 't', 5, 0.55, name, '#14213d')
       } else box(F, 0, v, 2 * WALL + 0.56, 0.28, yM - 0.4, 3.8, TILE)
     }
-    // Molinetes: fila de punta a punta cerca de la entrada, con pasos de 0,7 m; máquinas de carga
-    const vt = -sg * (mL / 2 - 2)
+    // Molinetes: fila de punta a punta cerca de cada entrada, con pasos de 1,4 m; máquinas de carga
+    for (const eS of [-sg, ...(q.open && q.open.has(sg) ? [sg] : [])]) {
+    const vt = eS * (mL / 2 - 2)
     // Paso de 1,4 m: entra una persona entre molinete y molinete (con 1,15 no se podía pasar caminando)
     for (let u = -WALL + 0.5; u <= WALL - 0.4; u += 1.4) {
       box(F, u, vt, 0.32, 1.1, yM, 1.0, '#b9bec4')
       box(F, u + 0.3, vt + 0.1, 0.5, 0.05, yM + 0.85, 0.05, '#2b2f33')
     }
     for (const sd of [-1, 1]) {
-      box(F, sd * (WALL - 0.4), vt - sg * 1.2, 0.6, 0.9, yM, 1.7, '#0b5aa8')
-      L.lightBoxes.push({ ...F.W(sd * (WALL - 0.71), vt - sg * 1.2), y: yM + 1.1, w: 0.02, d: 0.5, h: 0.35, ry: F.ry })
+      box(F, sd * (WALL - 0.4), vt + eS * 1.2, 0.6, 0.9, yM, 1.7, '#0b5aa8')
+      L.lightBoxes.push({ ...F.W(sd * (WALL - 0.71), vt + eS * 1.2), y: yM + 1.1, w: 0.02, d: 0.5, h: 0.35, ry: F.ry })
     }
     for (const f of ['t', '-t']) sign(F, 0, vt + (f === 't' ? 0.03 : -0.03), yM + 2.6, f, 3.2, 0.5, 'ANDENES ↓', '#0b5aa8')
+    }
     zone(F, 0, 0, 2 * WALL + 1, mL + 1, yM - 1, yM + 3.9)
     L.crowdAreas.push({ ...F.W(0, 0), w: 8, d: mL - 8, ry: F.ry, y: yM, n: 6, looks: [{ coat: '#455a64', pants: '#263238', p: 0.5 }, { coat: '#a1887f', pants: '#4e342e', p: 0.5 }] })
   }
+}
+
+// Pasillos que se juntan: cada pared de una boca (cid) que cae dentro del piso de OTRA boca se corta ahí (la franja azul
+// también); así dos accesos que se encuentran quedan en un solo espacio, sin paredes cruzadas
+function carveJoined(L) {
+  const floors = L.walkFloors.filter((f) => f.cid)
+  if (!floors.length) return
+  const inF = (f, x, z, m) => {
+    const c = Math.cos(f.ry || 0), sn = Math.sin(f.ry || 0)
+    const dx = x - f.x, dz = z - f.z
+    return Math.abs(dx * c - dz * sn) < f.w / 2 - m && Math.abs(dx * sn + dz * c) < f.d / 2 - m
+  }
+  const out = []
+  for (const b of L.subBoxes) {
+    if (!b.cid || Math.min(b.w, b.d) > 0.3 || b.h < 0.2) {
+      out.push(b)
+      continue
+    }
+    const alongD = b.d >= b.w
+    const len = alongD ? b.d : b.w
+    const ux = alongD ? Math.sin(b.ry || 0) : Math.cos(b.ry || 0)
+    const uz = alongD ? Math.cos(b.ry || 0) : -Math.sin(b.ry || 0)
+    const near = floors.filter((f) => f.cid !== b.cid && Math.abs(f.y - b.y - 0.4) < 1.2 && Math.hypot(f.x - b.x, f.z - b.z) < (len + Math.max(f.w, f.d)) / 2 + 1)
+    if (!near.length) {
+      out.push(b)
+      continue
+    }
+    const st = 0.2
+    const n = Math.max(1, Math.round(len / st))
+    const keep = []
+    for (let i = 0; i < n; i++) {
+      const t = -len / 2 + (i + 0.5) * (len / n)
+      const x = b.x + ux * t, z = b.z + uz * t
+      keep.push(!near.some((f) => inF(f, x, z, 0.03)))
+    }
+    if (keep.every(Boolean)) {
+      out.push(b)
+      continue
+    }
+    let i = 0
+    while (i < n) {
+      if (!keep[i]) {
+        i++
+        continue
+      }
+      let j = i
+      while (j < n && keep[j]) j++
+      const a = -len / 2 + (i * len) / n, c = -len / 2 + (j * len) / n
+      const m = (a + c) / 2
+      out.push({ ...b, x: b.x + ux * m, z: b.z + uz * m, ...(alongD ? { d: c - a } : { w: c - a }) })
+      i = j
+    }
+  }
+  L.subBoxes = out
 }
 
 // Túnel: piso, paredes, bóveda, vías dobles y luces, salvo en los andenes (los dibuja la estación)

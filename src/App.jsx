@@ -587,7 +587,7 @@ export default function App() {
             setDriving(c)
           }}
           title="Subirte a tu vehículo (el más cercano de los que compraste)"
-          className="pointer-events-auto absolute bottom-[18.75rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-emerald-600/80 text-xl text-white shadow-xl backdrop-blur hover:bg-emerald-600"
+          className="pointer-events-auto absolute bottom-[22rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-emerald-600/80 text-xl text-white shadow-xl backdrop-blur hover:bg-emerald-600"
         >
           🔑
         </button>

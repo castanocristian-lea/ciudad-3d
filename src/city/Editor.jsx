@@ -7,7 +7,7 @@ import { live } from './Traffic'
 import { personAt } from './People'
 import { tramAt } from './Trams'
 import { trainAt } from './Trains'
-import { draftKeys, lineDraft, useLineDraft } from './lineDraft'
+import { draftKeys, insertStop, lineDraft, useLineDraft } from './lineDraft'
 import { lineColor } from './transit'
 import { geometries, materials } from './materials'
 import { setStreetProp,
@@ -1683,7 +1683,12 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
           const dd = Math.hypot(q.x - p.x, q.z - p.z)
           if (dd < bd) (bd = dd), (best = id)
         }
-        if (best && D.stops[D.stops.length - 1] !== best) lineDraft.set({ stops: [...D.stops, best] })
+        if (!best) return
+        const P = docRef.current.places
+        // Editando una línea que ya existe: tocar una de sus estaciones la saca; una nueva va donde menos alarga
+        if (D.editing !== 'nueva' && D.stops.includes(best)) lineDraft.set({ stops: D.stops.filter((x) => x !== best) })
+        else if (D.editing !== 'nueva') lineDraft.set({ stops: insertStop(D.stops, best, (id) => P[id]) })
+        else if (D.stops[D.stops.length - 1] !== best) lineDraft.set({ stops: [...D.stops, best] })
         return
       }
       const r = trackPointNode(docRef.current, D.kind, p.x, p.z)
@@ -1693,7 +1698,23 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         commit(r.doc)
       }
       // Estación elegida = la línea para ahí aunque sea rápida (l.stops)
-      if (n && D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n], ...(r.station ? { stations: [...new Set([...(D.stations || []), r.station])] } : {}) })
+      if (!n) return
+      const nodes = (r.doc || docRef.current).nodes
+      if (D.editing !== 'nueva') {
+        // Editar: tocar una estación de la línea la saca (y su punto); tocar un punto de la línea lo saca; lo nuevo se
+        // mete donde menos alarga el recorrido
+        if (r.station && (D.stations || []).includes(r.station)) {
+          lineDraft.set({ stations: D.stations.filter((x) => x !== r.station), stops: D.stops.length > 2 ? D.stops.filter((x) => x !== n) : D.stops })
+          return
+        }
+        if (!r.station && D.stops.includes(n) && D.stops.length > 2) {
+          lineDraft.set({ stops: D.stops.filter((x) => x !== n) })
+          return
+        }
+        lineDraft.set({ stops: D.stops.includes(n) ? D.stops : insertStop(D.stops, n, (id) => nodes[id]), ...(r.station ? { stations: [...new Set([...(D.stations || []), r.station])] } : {}) })
+        return
+      }
+      if (D.stops[D.stops.length - 1] !== n) lineDraft.set({ stops: [...D.stops, n], ...(r.station ? { stations: [...new Set([...(D.stations || []), r.station])] } : {}) })
     } else if (tool === 'carril') {
       const key = roadKeyOf(e)
       if (!key) return

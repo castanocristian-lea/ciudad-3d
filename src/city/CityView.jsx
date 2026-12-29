@@ -218,6 +218,40 @@ function Uplights({ items }) {
 const lightBoxMat = new THREE.MeshBasicMaterial({ color: '#fff3dc', toneMapped: false })
 // Piezas del subte: material liso (sin los sillares/tejas que el material de la ciudad le pone a lo grande y gris)
 const subMat = new THREE.MeshStandardMaterial({ roughness: 0.82, envMapIntensity: 0.3 })
+// Bajo tierra la luz es siempre la misma (29/12: "de noche abajo se apaga; nunca llega el sol"): debajo de −1 m cada
+// pieza suma su propio color como luz (como si la iluminaran los tubos), de día y de noche; en pisos, baldosas de 0,6 m
+subMat.onBeforeCompile = (sh) => {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vSubW;\nvarying vec3 vSubN;')
+    .replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      {
+        mat4 mm = modelMatrix;
+        #ifdef USE_INSTANCING
+          mm = modelMatrix * instanceMatrix;
+        #endif
+        vSubW = (mm * vec4(position, 1.0)).xyz;
+        vSubN = normalize(mat3(mm) * normal);
+      }`
+    )
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vSubW;\nvarying vec3 vSubN;')
+    .replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      {
+        float under = smoothstep(-0.6, -2.4, vSubW.y);
+        if (abs(vSubN.y) > 0.6 && vSubN.y > 0.0) {
+          vec2 g = abs(fract(vSubW.xz / 0.6) - 0.5);
+          vec2 fw = fwidth(vSubW.xz / 0.6);
+          float line = smoothstep(0.5 - max(fw.x, fw.y) * 1.5, 0.5, max(g.x, g.y));
+          diffuseColor.rgb *= mix(1.0, 0.78, line * under);
+        }
+        totalEmissiveRadiance += diffuseColor.rgb * 0.62 * under;
+      }`
+    )
+}
 function SubZones({ zones }) {
   const last = useRef(-1)
   useFrame(({ camera, clock }) => {

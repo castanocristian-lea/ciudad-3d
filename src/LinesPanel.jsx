@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { deleteLine, deriveEdges, saveLine, saveSubteLine } from './city/model'
 import { lineLetter } from './city/subte'
-import { draftKeys, lineDraft, useLineDraft } from './city/lineDraft'
+import { draftKeys, lineDraft, lineWaypoints, useLineDraft } from './city/lineDraft'
 import { LINE_COLORS, lineColor } from './city/transit'
 import Timetable from './Timetable'
 
@@ -60,7 +60,8 @@ export default function LinesPanel({ doc, apply }) {
   const start = (id) => {
     const l = id ? doc.lines[id] : null
     setForm({ id, name: l?.name || '', type: l?.type || (D.kind === 'tren' ? 'local' : undefined), color: l?.color || '' })
-    lineDraft.set({ stops: [], stations: [], editing: id || 'nueva', show: id || null })
+    // Editar: arranca con los puntos y estaciones que ya tiene (se suman o se sacan tocando en el mapa)
+    lineDraft.set({ stops: l ? lineWaypoints(doc, l) : [], stations: l?.stops ? [...l.stops] : [], editing: id || 'nueva', show: id || null })
   }
   const cancel = () => {
     setForm(null)
@@ -84,9 +85,8 @@ export default function LinesPanel({ doc, apply }) {
     if (!keys.length) return
     let newId = null
     apply((d) => {
-      const prev = (form.id && d.lines?.[form.id]?.stops) || []
-      const stops = [...new Set([...prev, ...(D.stations || [])])]
-      const r = saveLine(d, { id: form.id, kind: D.kind, keys, name: form.name.trim() || undefined, type: form.type, color: form.color || undefined, ...(stops.length ? { stops } : {}) })
+      const stops = [...new Set(D.stations || [])]
+      const r = saveLine(d, { id: form.id, kind: D.kind, keys, name: form.name.trim() || undefined, type: form.type, color: form.color || undefined, stops })
       newId = r.id
       return r.doc
     })
@@ -191,11 +191,15 @@ export default function LinesPanel({ doc, apply }) {
                 <b>Recorrido:</b> hacé clic en el mapa, en orden, sobre la estación o punto de vía donde empieza, por dónde pasa y donde termina. Sigue solo las vías.
               </>
             )}
+            {form.id && (
+              <div className="mt-1 text-amber-200/90">
+                Editando: tocá una estación o punto nuevo para sumarlo (va solo en su lugar del recorrido); tocá uno de la línea para sacarlo.
+              </div>
+            )}
             <div className="mt-1 text-white/70">
               {D.stops.length} {sub ? (D.stops.length === 1 ? 'estación' : 'estaciones') : D.stops.length === 1 ? 'punto' : 'puntos'}
               {D.stops.length >= 2 && ` · ${km(sub ? subteLen(doc, D.stops) : lengthOf(doc, draft.keys))}`}
               {draft.broken && <span className="text-rose-300"> · un tramo no tiene vía que lo una</span>}
-              {form.id && D.stops.length < 2 && ' · sin puntos nuevos queda el recorrido de antes'}
             </div>
           </div>
           <div className="flex gap-1">
