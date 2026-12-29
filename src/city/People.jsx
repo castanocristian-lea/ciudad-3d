@@ -33,6 +33,7 @@ function offsetLine(pts, off, dy) {
 
 export function buildWalkNet(doc, layout) {
   const lines = [] // recorridos de la gente: { pts:[{x,y,z}], kind }
+  const lowSegs = [] // calzadas de bajo nivel (piso para quien camina uno mismo)
   const bands = [] // dónde se puede pisar: { a, b, half, kind }
   const areas = [] // plazas: { x, z, w, d, ry, y }
   const terr = doc.terrain
@@ -60,7 +61,11 @@ export function buildWalkNet(doc, layout) {
     // (la vereda de la isla) y calles en trinchera (bajo nivel)
     if (r.foot || r.bridge || r.ring || r.hidden) continue
     const sunk = r.pts.some((p) => p.y < gy(p.x, p.z) - 2.5)
-    if (sunk) continue
+    if (sunk) {
+      // La calzada del bajo nivel sí es piso para quien camina uno mismo (al bajarse del auto ahí no salta arriba)
+      for (let i = 0; i < r.pts.length - 1; i++) lowSegs.push({ a: r.pts[i], b: r.pts[i + 1], half: half + 0.5 })
+      continue
+    }
     for (const s of [-1, 1]) lines.push({ pts: offsetLine(r.pts, s * (half + 1.4), SIDEWALK_H), kind: 'vereda' })
   }
   // Veredas que caen sobre la calzada de otra calle (calles paralelas pegadas): la gente iría por el asfalto
@@ -211,7 +216,7 @@ export function buildWalkNet(doc, layout) {
   const homes = [...(layout?.houses || []), ...(layout?.towers || [])]
   const hs = Math.max(1, Math.floor(homes.length / 700))
   for (let i = 0; i < homes.length; i += hs) dests.push({ kind: 'home', x: homes[i].x, z: homes[i].z })
-  return { lines, bands, areas, floors, block, gy, dens: layout?.densAt, dests }
+  return { lines, bands, areas, floors, block, gy, low: lowSegs, dens: layout?.densAt, dests }
 }
 
 const inRect = (a, x, z, m = 0) => {
@@ -243,9 +248,21 @@ export function standOn(net, x, z, y, step = 0.5) {
   if (!net) return null
   let best = walkAt(net, x, z, y + step)
   for (const f of net.floors || []) if (inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
+  // Calzada de bajo nivel (trinchera): piso real abajo del terreno
+  for (const s of net.low || []) {
+    const dx = s.b.x - s.a.x
+    const dz = s.b.z - s.a.z
+    if (Math.abs(x - s.a.x) > 60 && Math.abs(x - s.b.x) > 60) continue
+    const l2 = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((x - s.a.x) * dx + (z - s.a.z) * dz) / l2))
+    if (Math.hypot(x - s.a.x - dx * t, z - s.a.z - dz * t) > s.half) continue
+    const cy = s.a.y + (s.b.y - s.a.y) * t + 0.05
+    if (cy <= y + step && (best == null || cy > best)) best = cy
+  }
   if (best == null) {
     const g = net.gy(x, z)
-    if (g > WATER_Y + 0.15) best = g + 0.02
+    // En la trinchera el terreno de arriba no es piso (antes la persona aparecía arriba de golpe)
+    if (g > WATER_Y + 0.15 && (g <= y + step + 0.6 || !(net.low || []).length)) best = g + 0.02
   }
   const c = net.block?.get(Math.floor(x / 16) * 100003 + Math.floor(z / 16))
   if (c)

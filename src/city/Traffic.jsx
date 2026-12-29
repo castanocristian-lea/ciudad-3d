@@ -637,7 +637,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             for (let g = 0; g < 20; g++) {
               const j = (s.seed >>> 3) % R.length
               s.seed = (s.seed * 1103515245 + 12345) >>> 0
-              if (j !== s.ri && R[j].ok && !R[j].r.oneway && !R[j].r.hidden && !R[j].r.ring && R[j].total > 30) {
+              const m0 = R[j].r.pts[0]
+              if (j !== s.ri && R[j].ok && !R[j].r.oneway && !R[j].r.hidden && !R[j].r.ring && R[j].total > 30 && Math.hypot(m0.x - camera.position.x, m0.z - camera.position.z) > 300) {
                 ni = j
                 break
               }
@@ -690,8 +691,12 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         let dr = ry - s.ry
         dr = Math.atan2(Math.sin(dr), Math.cos(dr))
         s.ry += dr * Math.min(1, k * 8)
-        s.x += (px - s.x) * Math.min(1, k * 10)
-        s.z += (pz - s.z) * Math.min(1, k * 10)
+        // Suave al cambiar de carril; si quedó lejos (pasó a otra calle) va directo: antes volaba por la ciudad
+        if (Math.abs(px - s.x) + Math.abs(pz - s.z) > 8) (s.x = px), (s.z = pz), (s.ry = ry)
+        else {
+          s.x += (px - s.x) * Math.min(1, k * 10)
+          s.z += (pz - s.z) * Math.min(1, k * 10)
+        }
         const slope = ((B.y - A.y) / l) * s.dir
         o.position.set(s.x, py, s.z)
         o.rotation.order = 'YXZ'

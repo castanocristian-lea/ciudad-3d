@@ -3715,7 +3715,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings({ ...doc, v: 2 })))))))))))))))))))))))))))))))))))), null, true)
+  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings(liftLooseLowEnds({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))))), null, true)
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -3966,6 +3966,40 @@ const RING_HW = { 2: 4.5, 4: 7.5, 6: 11 }
 // calle, los autos van en sentido F (mano derecha); si la calle sale hacia adelante (d·F > 0,25) es SALIDA (de la
 // autopista hacia afuera), si sale hacia atrás (< −0,25) es ENTRADA. Vale para toda la cadena de cuadras hasta la
 // próxima esquina de 3+ calles. doc.rampOneway se rehace siempre (no pisa doc.oneway ni lo puesto a mano).
+// Punta suelta de bajo nivel encima de otra calle (29/12, captura del shopping): la rama de la trinchera terminaba
+// a 0,4 m de una calle a nivel pero la punta seguía marcada −6,5 → ninguna unión automática la tomaba (el dibujo ya la
+// subía a 0). Punta de grado 1 con lv < 0 y alguna calle a nivel (no vía/puente) a ≤ su medio ancho + 3 m → la punta
+// pasa a nivel (rampa) y después joinLooseEnds / joinEndsOnRoads la unen.
+export function liftLooseLowEnds(doc) {
+  const deg = {}
+  for (const st of Object.values(doc.streets || {})) for (const n of [st.a, st.b]) deg[n] = (deg[n] || 0) + 1
+  const ends = Object.keys(deg).filter((n) => deg[n] === 1 && doc.nodes[n] && (doc.nodes[n].lv || 0) < 0)
+  if (!ends.length) return doc
+  const E = [...deriveEdges(doc).values()].filter((e) => !e.rail && !e.bridge && e.kind !== 'peatonal')
+  let nodes = null
+  for (const n of ends) {
+    const P = doc.nodes[n]
+    for (const e of E) {
+      if (e.a === n || e.b === n) continue
+      const A = doc.nodes[e.a]
+      const B2 = doc.nodes[e.b]
+      if (!A || !B2 || (A.lv || 0) !== 0 || (B2.lv || 0) !== 0) continue
+      const dx = B2.x - A.x
+      const dz = B2.z - A.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.z - A.z) * dz) / l2))
+      const hw = e.hw || KIND_HW[e.kind] || 6
+      if (Math.hypot(P.x - A.x - dx * t, P.z - A.z - dz * t) > hw + 3) continue
+      nodes ||= { ...doc.nodes }
+      const q = { ...P }
+      delete q.lv
+      nodes[n] = q
+      break
+    }
+  }
+  return nodes ? { ...doc, nodes } : doc
+}
+
 export function rampOneways(doc) {
   const base = doc.rampOneway ? { ...doc, rampOneway: undefined } : doc
   const E = [...deriveEdges(base).values()].filter((e) => !e.rail && e.kind !== 'peatonal')

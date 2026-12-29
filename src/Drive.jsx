@@ -153,7 +153,17 @@ function indexSegs(segs) {
   segs.cells = cells
   return segs
 }
-function nearestRoad(segs, x, z) {
+// y (opcional) = altura actual del auto: solo cuenta lo que está a ±2,5 m (29/12, "el bajo nivel hace que el auto aparezca
+// arriba de la nada": tomaba la calle o la playa de arriba, más cerca en planta, y el auto saltaba a ese nivel; igual
+// bajo puentes y elevadas). Si a esa altura no hay nada, usa la más cercana como antes.
+function nearestRoad(segs, x, z, y) {
+  if (y !== undefined) {
+    const r = nearestRoad1(segs, x, z, y)
+    if (r) return r
+  }
+  return nearestRoad1(segs, x, z)
+}
+function nearestRoad1(segs, x, z, y) {
   let best = null
   const near = segs.cells?.get(Math.floor(x / 20) + ',' + Math.floor(z / 20))
   for (const s of near || segs) {
@@ -163,7 +173,9 @@ function nearestRoad(segs, x, z) {
     const t = Math.max(0, Math.min(1, ((x - s.a.x) * dx + (z - s.a.z) * dz) / l2))
     const d = Math.hypot(x - s.a.x - dx * t, z - s.a.z - dz * t)
     const score = d - (s.half - 0.6)
-    if (!best || score < best.score) best = { score, y: s.a.y + (s.b.y - s.a.y) * t }
+    const cy = s.a.y + (s.b.y - s.a.y) * t
+    if (y !== undefined && Math.abs(cy - y) > 2.5) continue
+    if (!best || score < best.score) best = { score, y: cy }
   }
   // Playas donde se puede manejar (estaciones de servicio)
   for (const A of segs.areas || []) {
@@ -174,6 +186,7 @@ function nearestRoad(segs, x, z) {
     const lx = dx * c - dz * sn
     const lz = dx * sn + dz * c
     const out = Math.max(Math.abs(lx) - A.w / 2, Math.abs(lz) - A.d / 2)
+    if (y !== undefined && Math.abs(A.y - y) > 2.5) continue
     if (out < 0.5 && (!best || out - 0.5 < best.score)) best = { score: Math.min(0, out) - 0.01, y: A.y }
   }
   return best
@@ -365,10 +378,10 @@ export function Drive({ car, roads, layout, onExit }) {
     const nx = s.x + (fx * s.v * k) / n
     const nz = s.z + (fz * s.v * k) / n
     // En la calle no se puede salir; si arranca afuera (estacionamiento), puede ir hasta la calle
-    const cur = nearestRoad(segs, s.x, s.z)
+    const cur = nearestRoad(segs, s.x, s.z, s.y)
     const offRoad = !cur || cur.score > 0
     const on = (x, z) => {
-      const n = nearestRoad(segs, x, z)
+      const n = nearestRoad(segs, x, z, s.y)
       if (offRoad) return !n || n.score <= cur.score + 0.5 ? n || {} : null
       return n && n.score <= 0 ? n : null
     }
@@ -403,9 +416,9 @@ export function Drive({ car, roads, layout, onExit }) {
       spot.current.target.updateMatrixWorld()
     }
     // Altura y pendiente de la calle (puentes, rampas)
-    const here = nearestRoad(segs, s.x, s.z)
-    const ahead = nearestRoad(segs, s.x + fx * 2, s.z + fz * 2)
-    const back = nearestRoad(segs, s.x - fx * 2, s.z - fz * 2)
+    const here = nearestRoad(segs, s.x, s.z, s.y)
+    const ahead = nearestRoad(segs, s.x + fx * 2, s.z + fz * 2, s.y)
+    const back = nearestRoad(segs, s.x - fx * 2, s.z - fz * 2, s.y)
     if (here && here.score <= 0) s.y += (here.y + 0.05 - s.y) * Math.min(1, k * 10)
     if (ahead && back) s.pitch += (-Math.atan2(ahead.y - back.y, 4) - s.pitch) * Math.min(1, k * 8)
     const b = body.current

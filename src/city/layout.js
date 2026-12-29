@@ -5935,6 +5935,81 @@ function dealership(rnd, p, L, id) {
 // el cordón, L.driveAreas) y vereda con bancos y árboles; walkLink de la vereda a la puerta.
 const MALL_STORES = ['MODA BOHEMIA', 'ELECTRO PAMPA', 'DEPORTES VLTAVA', 'LIBRERÍA GOVINDA', 'JUGUETERÍA', 'ÓPTICA', 'PERFUMERÍA', 'ZAPATERÍA', 'CAFÉ', 'HELADERÍA', 'TELEFONÍA', 'FARMACIA']
 const ANCHORS = [['HIPER GOVINDA', '#2e7d32'], ['TIENDA PRAGA', '#8e244d'], ['HOGAR & DECO', '#1d5c96'], ['CINEMA 8', '#3b2a5a']]
+// ¿El lado de un lugar (punto (ox, oz) local del muro, normal local (nx, nz)) da a una calle? → roadNear o null
+function sideStreet(L, T, p, ox, oz, nx, nz, maxD = 25) {
+  const P0 = T.W(ox + nx * 3, oz + nz * 3)
+  const rn = roadNear(L, P0.x, P0.z, true, maxD)
+  if (!rn || rn.lane === 'tren') return null
+  const C0 = T.W(ox, oz)
+  const c = Math.cos(p.ry || 0)
+  const sn = Math.sin(p.ry || 0)
+  const dx = rn.closest.x - C0.x
+  const dz = rn.closest.z - C0.z
+  return (c * dx - sn * dz) * nx + (sn * dx + c * dz) * nz > 2 ? rn : null
+}
+// Fachada comercial para un lado que da a la calle (29/12 "que no quede una pared fea"): vidrieras con carteles,
+// marquesina corrida, una entrada vidriada en el medio con alero, nombre, luz, paso hasta la vereda y walkLink.
+// Lado = muro en (ox, oz) local, largo len a lo largo de x (alongX) o de z, normal (nx, nz) hacia afuera.
+function shopSideFacade(rnd, L, T, p, y, h, ox, oz, len, alongX, nx, nz, rn, opts = {}) {
+  const at = (u, o = 0) => (alongX ? [ox + u, oz + nz * o] : [ox + nx * o, oz + u])
+  const Bx = (u, o, ww, dd, by, bh, color, extra) => {
+    const [lx, lz] = at(u, o)
+    L.boxes.push({ ...T.box(lx, lz, alongX ? ww : dd, alongX ? dd : ww, y + by, bh, color), ...(extra || {}) })
+  }
+  const ry = (p.ry || 0) + Math.atan2(nx, nz)
+  const stores = opts.stores || MALL_STORES
+  let si = Math.floor(rnd() * stores.length)
+  const door = Math.min(14, Math.max(5, len * 0.24))
+  // Banda superior y marquesina corrida
+  Bx(0, 0.2, len, 0.3, h - 1.4, 1.2, opts.band || '#c9c3b8')
+  // Franja de ventanales arriba (patio de comidas / pasillos del primer piso) con parantes cada 3 m
+  if (h > 9) {
+    const gy = Math.min(h - 3.4, 6.2)
+    Bx(0, 0.1, len - 2, 0.1, gy, 1.8, '#6f93a8', { glass: true })
+    for (let u = -len / 2 + 1; u <= len / 2 - 1 + 0.01; u += 3) Bx(u, 0.16, 0.16, 0.1, gy, 1.8, '#d9dde0')
+    Bx(0, 0.18, len - 2, 0.12, gy - 0.25, 0.25, '#b9b2a6')
+  }
+  // Vidrieras repartidas a cada lado de la entrada según el largo (de 4,5 a 9 m cada una)
+  for (const sg of [-1, 1]) {
+    const u0 = door / 2 + 1.2
+    const u1 = len / 2 - 1
+    const span = u1 - u0
+    if (span < 4.5) continue
+    const n = Math.max(1, Math.floor(span / 9.5) + (span % 9.5 > 5 ? 1 : 0))
+    const step = span / n
+    const ww = Math.min(9, step - 1)
+    for (let i = 0; i < n; i++) {
+      const cu = sg * (u0 + step * (i + 0.5))
+      Bx(cu, 0.12, ww, 0.12, 0, 3.6, '#6f93a8', { glass: true })
+      Bx(cu, 0.9, ww + 0.6, 1.6, 3.8, 0.2, '#5a5f66')
+      const [lx, lz] = at(cu, 0.25)
+      L.signs.push({ ...T.W(lx, lz), y: y + 4.4, ry, w: Math.min(6.4, ww * 0.8), h: 0.9, text: stores[si++ % stores.length], bg: '#ffffff', fg: '#263238' })
+      const [qx, qz] = at(cu, 1.4)
+      L.lamps.push({ ...T.W(qx, qz), y: y + 3.6 - 5.85, bare: true })
+    }
+  }
+  // Entrada: vidrio alto con parantes, alero, puertas y nombre
+  Bx(0, 0.15, door, 0.12, 0, Math.min(h - 1.5, 9), '#7fa7bd', { glass: true })
+  for (let u = -door / 2; u <= door / 2 + 0.01; u += 2.5) Bx(u, 0.25, 0.14, 0.12, 0, Math.min(h - 1.5, 9), '#d9dde0')
+  Bx(0, 2, door + 2, 4, 4.2, 0.3, '#4a4f55')
+  for (let k = 0; k < 3; k++) Bx(-3 + k * 3, 0.3, 2.2, 0.08, 0, 2.6, '#2a3a44')
+  const [sx0, sz0] = at(0, 0.4)
+  L.signs.push({ ...T.W(sx0, sz0), y: y + Math.min(h - 1.5, 9) + 0.9, ry, w: Math.min(door, 3 + (opts.title || '').length * 0.7), h: 1.2, text: opts.title || 'ENTRADA', bg: '#1d1d1f', fg: '#ffffff' })
+  for (const u of [-door / 3, 0, door / 3]) {
+    const [qx, qz] = at(u, 3.6)
+    L.lamps.push({ ...T.W(qx, qz), y: y + 4.1 - 5.85, bare: true })
+  }
+  // Paso hasta la vereda + recorrido de la gente
+  const D0 = T.W(...at(0, 0))
+  const l = Math.max(0, rn.dist - rn.half - 1.2 - 3)
+  const ux = (rn.closest.x - D0.x) / (rn.dist || 1)
+  const uz = (rn.closest.z - D0.z) / (rn.dist || 1)
+  if (l > 0.4) L.boxes.push({ x: D0.x + ux * (l / 2 + 0.2), y: y - 0.2, z: D0.z + uz * (l / 2 + 0.2), w: door, d: l, h: 0.34, ry: Math.atan2(ux, uz), color: '#cfc8bc', keep: true })
+  const inn = T.W(...at(0, -3))
+  const S = { x: rn.closest.x - ux * (rn.half + 1.4), z: rn.closest.z - uz * (rn.half + 1.4) }
+  ;(L.walkLinks ||= []).push([{ x: S.x, y: rn.yAt(rn.closest.x, rn.closest.z) + SIDEWALK_H, z: S.z }, { x: D0.x, y: y + 0.15, z: D0.z }, { x: inn.x, y: y + 0.15, z: inn.z }])
+}
+
 function shoppingMall(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
@@ -5947,6 +6022,16 @@ function shoppingMall(rnd, p, L, id) {
   // Cuerpo
   B(0, bz, w, bd, y, h, '#e9e5dd')
   B(0, bz, w + 0.3, bd + 0.3, y + h, 0.9, '#c9c3b8')
+  // Lados que dan a otras calles (fondo y costados; ej. shopping que ocupa una cuadra): vidrieras + entrada
+  {
+    const title = (p.name || 'SHOPPING GOVINDA').toUpperCase()
+    const back = sideStreet(L, T, p, 0, -d / 2, 0, -1)
+    if (back) shopSideFacade(rnd, L, T, p, y, h, 0, -d / 2, w, true, 0, -1, back, { title })
+    for (const sx of [-1, 1]) {
+      const rn = sideStreet(L, T, p, sx * (w / 2), bz, sx, 0)
+      if (rn && bd > 12) shopSideFacade(rnd, L, T, p, y, h, sx * (w / 2), bz, bd, false, sx, 0, rn, { title })
+    }
+  }
   for (const k of [0.35, 0.7]) B(0, front + 0.06, w, 0.1, y + h * k, 0.35, '#b9b2a6')
   // Anclas en las puntas
   const aw = Math.min(28, w * 0.22)
