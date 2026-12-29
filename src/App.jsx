@@ -384,6 +384,15 @@ export default function App() {
     [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave],
   )
 
+  // Estaciones chicas donde no entra el andén del tren: layout pide correrlas por la vía (una sola vez, p.platMoved)
+  useEffect(() => {
+    const mv = layout?.stationMoves
+    if (!mv?.length) return
+    if (!doc) return
+    const places = { ...doc.places }
+    for (const { id, patch } of mv) if (places[id] && !places[id].platMoved) places[id] = { ...places[id], ...patch }
+    setDoc({ ...doc, places })
+  }, [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)

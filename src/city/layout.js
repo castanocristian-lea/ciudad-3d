@@ -9363,8 +9363,9 @@ function longPlatform(B, glow, L, T, p, w, d, y, id) {
         const x = q.x + q.nx * lt
         const z = q.z + q.nz * lt
         if (inRoad(x, z, y, null, 1)) return false
-        // Algo por arriba: no; si con eso no entra el tren, se acepta pasar bajo un puente alto (≥ 6 m)
-        if (over(x, z, y + 1.2, loose ? y + 6 : y + 14, 0.5)) return false
+        // Algo por arriba: no; si con eso no entra el tren, se acepta pasar bajo un puente (29/12: con 4,5 m libres
+        // alcanza, como bajo un puente de calle; Estación Hospitales quedaba de 56 m entre la rampa y el puente)
+        if (over(x, z, y + 1.2, loose ? y + 4.5 : y + 14, 0.5)) return false
         for (const r of others) if (Math.abs(r.pts[0].x - x) < 3000 && segDist(x, z, r.pts) < 4.5) return false
       }
       return true
@@ -9378,9 +9379,37 @@ function longPlatform(B, glow, L, T, p, w, d, y, id) {
     }
     }
     measure()
+    measure()
     if (room[-1] + room[1] < want - 14) {
       loose = true
       measure()
+    }
+    // Ni así entra el tren (29/12, Estación Hospitales entre un puente y una rampa): se busca por la vía el lugar libre
+    // más cercano (hasta 500 m) donde entre el andén entero y se pide correr la estación ahí (L.stationMoves → App lo
+    // guarda en el doc una sola vez, p.platMoved)
+    if (room[-1] + room[1] < want - 14 && !p.platMoved) {
+      const full = want + w
+      const okAt = (c) => {
+        for (let t = c - full / 2; t <= c + full / 2; t += 2) if (!free(t)) return false
+        return true
+      }
+      let best = null
+      for (let k = 4; k <= 500 && !best; k += 4) for (const sg of [1, -1]) if (!best && okAt(pr.s + sg * k)) best = pr.s + sg * k
+      if (best != null) {
+        const ps = projectOn(ch.pts, p.x, p.z)
+        const a0 = pointOn(ch.pts, ps.s)
+        const a1 = pointOn(ch.pts, ps.s + (best - pr.s))
+        const dr = a1.ry - a0.ry
+        const mv = (x, z) => {
+          // Mismo lugar respecto de la vía (a lo largo y de costado), en el punto nuevo
+          const q = projectOn(ch.pts, x, z)
+          const b = pointOn(ch.pts, q.s + (best - pr.s)) || pointOn(ch.pts, best)
+          return { x: +(b.x + b.nx * q.lat).toFixed(2), z: +(b.z + b.nz * q.lat).toFixed(2) }
+        }
+        const np = { ...mv(p.x, p.z), ry: (p.ry || 0) + dr }
+        if (p.twin) np.twin = { ...p.twin, ...mv(p.twin.x, p.twin.z), ry: (p.twin.ry || 0) + dr }
+        ;(L.stationMoves ||= []).push({ id, patch: { ...np, platMoved: true } })
+      }
     }
     let e0 = Math.min(room[-1], want / 2)
     let e1 = Math.min(room[1], want / 2)
@@ -9412,7 +9441,7 @@ function longPlatform(B, glow, L, T, p, w, d, y, id) {
       L.boxes.push({ ...c, y, w: 4, d: st + 0.06, h: 0.8, ry: q.ry, color: '#bdbdbd' })
       L.boxes.push({ ...at(-sg * 1.9), y: y + 0.8, w: 0.16, d: st + 0.06, h: 0.02, ry: q.ry, color: '#f2d43a' })
       L.boxes.push({ ...at(sg * 1.95), y: y + 0.8, w: 0.06, d: st + 0.06, h: 1.1, ry: q.ry, color: '#5f6368' })
-      if (sv - lastLight >= 14) {
+      if (sv - lastLight >= 14 && !over(at(sg * 1.2).x, at(sg * 1.2).z, y + 1.2, y + 5.6, 0.8)) {
         lastLight = sv
         const pole = at(sg * 1.6)
         L.boxes.push({ ...pole, y: y + 0.8, w: 0.14, d: 0.14, h: 4.2, ry: q.ry, color: '#3a3f44' })
