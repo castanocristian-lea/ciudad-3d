@@ -305,10 +305,17 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const F = q.F
       // Pasillo en L: sale del descanso de costado (perpendicular a la vía) hasta el eje y sigue derecho al vestíbulo
       const vP = (s.Lp.x - F.C.x) * F.t.x + (s.Lp.z - F.C.z) * F.t.z
-      const K = F.W(0, vP)
+      const uL = (s.Lp.x - F.C.x) * F.r.x + (s.Lp.z - F.C.z) * F.r.z
+      // Si la línea pasa justo por debajo del descanso (calle angosta / boca sobre el eje), el pasillo sale derecho
+      // hacia el vestíbulo (29/12: el descanso quedaba cerrado y no se podía bajar)
+      const K = Math.abs(uL) > 2.64 ? F.W(0, vP) : F.W(uL, vP + q.sg * 6)
       const hit = rectExit(Ls, s.Lp, K)
       exits.push(hit)
-      corridor(F, hit ? hit.P : s.Lp, -q.sg * (mlOf(q, yM) / 2), yM)
+      const vEnd = -q.sg * (mlOf(q, yM) / 2)
+      const P = hit ? hit.P : s.Lp
+      const vH = (P.x - F.C.x) * F.t.x + (P.z - F.C.z) * F.t.z
+      // Si la salida ya cae en el vestíbulo (boca encima de su punta), no hace falta pasillo
+      if (Math.abs(uL) > 2.64 || q.sg * (vH - vEnd) < -0.3) corridor(F, P, vEnd, yM)
     }
     // Paredes del descanso (3 lados cerrados), con los huecos de los pasillos
     const sideIds = [0, 1, 3]
@@ -523,7 +530,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     // Molinetes: fila de punta a punta cerca de la entrada, con pasos de 0,7 m; máquinas de carga
     const vt = -sg * (mL / 2 - 2)
-    for (let u = -WALL + 0.5; u <= WALL - 0.4; u += 1.15) {
+    // Paso de 1,4 m: entra una persona entre molinete y molinete (con 1,15 no se podía pasar caminando)
+    for (let u = -WALL + 0.5; u <= WALL - 0.4; u += 1.4) {
       box(F, u, vt, 0.32, 1.1, yM, 1.0, '#b9bec4')
       box(F, u + 0.3, vt + 0.1, 0.5, 0.05, yM + 0.85, 0.05, '#2b2f33')
     }

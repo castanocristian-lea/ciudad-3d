@@ -182,7 +182,7 @@ export function buildWalkNet(doc, layout) {
   // Zonas con gente propia (cárcel: presos y guardias con uniforme): cantidad y ropa fijas
   for (const a of layout.crowdAreas || []) areas.push({ ...a, ry: a.ry || 0 })
   // Pisos empedrados (plazas Praga, patios): se camina por arriba
-  const floors = (layout.paved || []).filter((b) => !b.tunnel).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h }))
+  const floors = (layout.paved || []).filter((b) => !b.tunnel).map((b) => ({ x: b.x, z: b.z, w: b.w, d: b.d, ry: b.ry || 0, y: b.y + b.h, paved: true }))
   // Pisos de adentro de locales (layout.walkFloors: salón de Malá Argenta…)
   for (const f of layout.walkFloors || []) floors.push({ ...f, ry: f.ry || 0 })
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
@@ -249,7 +249,8 @@ export function standOn(net, x, z, y, step = 0.5) {
   // Hueco de una boca de subte: ahí no hay vereda ni terreno, solo los escalones
   const hole = (net.holes || []).some((h) => inRect(h, x, z) && y < h.y1)
   let best = hole ? null : walkAt(net, x, z, y + step)
-  for (const f of net.floors || []) if (inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
+  // En el hueco tampoco cuenta el empedrado de una plaza (29/12: la boca en una plaza no dejaba bajar)
+  for (const f of net.floors || []) if (!(hole && f.paved) && inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
   // Calzada de bajo nivel (trinchera): piso real abajo del terreno
   for (const s of net.low || []) {
     const dx = s.b.x - s.a.x

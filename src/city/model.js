@@ -3253,9 +3253,15 @@ export function fitTrainStops(doc, ids) {
     const x = best.x + nx * D
     const z = best.z + nz * D
     const ry = Math.atan2(nx, nz)
-    if (p.railFit && Math.abs(x - p.x) < 0.05 && Math.abs(z - p.z) < 0.05 && Math.abs(ry - (p.ry || 0)) < 0.001) continue
+    // Andén gemelo (estación de ida y vuelta): siempre el reflejo del lado de enfrente de la vía (29/12, captura: al
+    // reacomodar la estación el gemelo quedaba donde estaba, lejos de la vía)
+    const tx = best.x - nx * D
+    const tz = best.z - nz * D
+    const twinOk = !p.twin || (Math.abs(p.twin.x - tx) < 0.05 && Math.abs(p.twin.z - tz) < 0.05)
+    if (p.railFit && twinOk && Math.abs(x - p.x) < 0.05 && Math.abs(z - p.z) < 0.05 && Math.abs(ry - (p.ry || 0)) < 0.001) continue
     places ||= { ...doc.places }
     places[id] = { ...p, x, z, ry, railFit: true, y: Math.max(0, heightAt(doc.terrain, x, z)) }
+    if (p.twin) places[id].twin = { x: tx, z: tz, ry: ry + Math.PI, y: Math.max(0, heightAt(doc.terrain, tx, tz)) }
   }
   return places ? { ...doc, places } : doc
 }
