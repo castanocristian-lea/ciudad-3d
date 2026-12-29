@@ -3617,6 +3617,11 @@ function hookStation(doc, pid, n) {
 
 export function upgradeDoc(d) {
   let doc = { streets: {}, places: {}, ...d }
+  // 29/12: la compra de cualquier auto manejando se revirtió (solo concesionarias → doc.myCars)
+  if (doc.myCar) {
+    doc = { ...doc }
+    delete doc.myCar
+  }
   // Aeropuerto internacional viejo (560 × 240) → central nuevo (1200 × 520), una sola vez
   if (!doc.fix?.aero) {
     const places = { ...doc.places }

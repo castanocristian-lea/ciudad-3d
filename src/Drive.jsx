@@ -598,8 +598,6 @@ function Cockpit({ K, sx, sy, sz, paint, dash, refs, green }) {
 }
 
 // Tablero en pantalla mientras se maneja
-// Precios de mentira para el botón Comprar (coronas checas)
-const CAR_PRICE = { mala: 690000, sedan: 520000, hatch: 390000, suv: 780000, mini: 310000, van: 610000, camion: 1900000, moto: 180000, policia: 650000, ambulancia: 1400000, bomberos: 4200000 }
 export function DriveHud({ onExit, car, onBuy }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
@@ -615,11 +613,12 @@ export function DriveHud({ onExit, car, onBuy }) {
           <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · B o Esc bajarse
         </div>
         {car?.mine ? (
-          <span className="rounded-full bg-emerald-500/25 px-3 py-1 text-sm text-emerald-200" title="Queda estacionado donde lo dejes; 🔑 lo trae">🔑 Tu auto</span>
+          <span className="rounded-full bg-emerald-500/25 px-3 py-1 text-sm text-emerald-200" title="Queda estacionado donde lo dejes; 🔑 te sube">🔑 Tuyo</span>
         ) : (
+          car?.dealer &&
           onBuy && (
-            <button onClick={onBuy} className="rounded-full bg-emerald-500/80 px-3 py-1 text-sm font-semibold hover:bg-emerald-500" title="Pasa a ser tuyo: queda guardado donde lo estaciones y el botón 🔑 te sube a él">
-              💳 Comprar · {(CAR_PRICE[car?.mala ? 'mala' : car?.kind] || 420000).toLocaleString('es-AR')} Kč
+            <button onClick={onBuy} className="rounded-full bg-emerald-500/80 px-3 py-1 text-sm font-semibold hover:bg-emerald-500" title="Compra simbólica: pasa a ser tuyo, queda donde lo estaciones y el botón 🔑 te sube">
+              💳 Comprar · {(car.price || 0).toLocaleString('es-AR')} Kč
             </button>
           )
         )}

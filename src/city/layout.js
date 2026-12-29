@@ -278,7 +278,7 @@ export function buildLayout(doc) {
     streetSigns: [],
   }
   L.__terrain = doc.terrain
-  L.__myMala = !!doc.myCar?.mala
+  L.__sold = new Set((doc.myCars || []).map((c) => c.from).filter(Boolean))
 
   const half = doc.road / 2
 
@@ -1376,6 +1376,7 @@ export function buildLayout(doc) {
     else if (p.type === 'disco') disco(rnd, p, L, id)
     else if (p.type === 'bar' && p.variant === 'chiringuito') chiringuito(rnd, p, L, id)
     else if (p.type === 'mala') malaShop(rnd, p, L, id)
+    else if (p.type === 'concesionaria') dealership(rnd, p, L, id)
     else shopPlace(rnd, p, L, id)
     if (pmark) applyPlaceEra(L, pmark, p, mulberry32(p.seed + 5))
   }
@@ -1879,8 +1880,10 @@ export function buildLayout(doc) {
     L.boxes = L.boxes.filter((b) => !(JET.has(b.color) && b.color !== '#cfe8f7'))
     L.cyls = L.cyls.filter((c) => !POOL.has(c.color) && !JET.has(c.color))
   }
-  // Tu auto (comprado): estacionado donde lo dejaste
-  if (doc.myCar?.x != null) L.cars.push({ x: doc.myCar.x, y: doc.myCar.y ?? 0, z: doc.myCar.z, ry: doc.myCar.ry || 0, kind: doc.myCar.kind || 'sedan', color: doc.myCar.color, mala: doc.myCar.mala || undefined, parked: true, mine: true })
+  // Vehículos comprados (concesionarias): estacionados donde los dejaste
+  ;(doc.myCars || []).forEach((c, k) => {
+    if (c.x != null) L.cars.push({ x: c.x, y: c.y ?? 0, z: c.z, ry: c.ry || 0, kind: c.kind || 'sedan', color: c.color, parked: true, mine: true, mineIdx: k })
+  })
   return L
 }
 
@@ -4640,6 +4643,8 @@ function inRect(f, x, z) {
 const SHOP_STYLES = {
   mala: { text: 'MALÁ ARGENTA · EMPANADAS', facade: '#f7f5ef', awning: '#74acdf', bg: '#74acdf', fg: '#ffffff', sun: true, tables: 3 },
   kiosco: { text: 'KIOSCO', facade: '#ffe0b2', awning: '#ff9800', bg: '#ff9800', fg: '#ffffff' },
+  peluqueria: { text: 'PELUQUERÍA', facade: '#f4eef7', awning: '#7b4f9e', bg: '#7b4f9e', fg: '#ffffff', barber: true, sub: 'CORTE · COLOR · PEINADOS' },
+  barberia: { text: 'BARBERÍA', facade: '#2b2b2b', awning: '#b71c1c', bg: '#111111', fg: '#f5f5f5', barber: true, sub: 'CORTE · BARBA · NAVAJA' },
   farmacia: { text: 'FARMACIA', facade: '#ffffff', awning: '#2e7d32', bg: '#2e7d32', fg: '#ffffff', cross: true },
   parrilla: { text: 'PARRILLA', facade: '#8a5a3c', awning: '#3b2a20', bg: '#2b1d14', fg: '#f4a261', tables: 3, chimney: true },
   pizzeria: { text: 'PIZZERÍA', facade: '#f1e3c8', awning: '#c0392b', bg: '#1e7a3c', fg: '#ffffff', tables: 2 },
@@ -4800,7 +4805,10 @@ function malaShop(rnd, p, L, id) {
   const backDoorZ = big ? -d / 2 + 2.2 : null
   wall('x', -d / 2 + 0.15, xl, xr, big ? [] : wins(xl + 0.4, xr - 0.4))
   wall('z', xl + 0.15, -d / 2, d / 2, wins(-d / 2 + 0.4, d / 2 - 0.4))
-  wall('z', xr - 0.15, -d / 2, d / 2, [...(big ? [{ a: backDoorZ - 0.6, b: backDoorZ + 0.6, t: 'door' }] : []), ...wins(big ? zk + 0.4 : -d / 2 + 0.4, d / 2 - 0.4)])
+  // Grande: ventanilla del Auto Malá en la pared de la cocina que da al estacionamiento (entre la puerta de servicio y la
+  // pared del salón)
+  const winZ = big ? (backDoorZ + 0.6 + zk) / 2 : null
+  wall('z', xr - 0.15, -d / 2, d / 2, [...(big ? [{ a: backDoorZ - 0.6, b: backDoorZ + 0.6, t: 'door' }, { a: winZ - 0.7, b: winZ + 0.7, t: 'win' }] : []), ...wins(big ? zk + 0.4 : -d / 2 + 0.4, d / 2 - 0.4)])
   // Puertas de vidrio abiertas (corridas adentro) y cartel arriba de la puerta
   for (const sd of [-1, 1]) G(cx + sd * (doorW / 2 + 0.45), d / 2 - 0.45, doorW / 2, 0.05, 0.05, DOOR - 0.1)
   sign(cx, d / 2 + 0.03, h - 0.75, Math.min(ws * 0.8, 9), Math.min(0.9, h * 0.18), 'MALÁ ARGENTA · EMPANADAS', '#ffffff', '#3d7fc4')
@@ -4930,12 +4938,37 @@ function malaShop(rnd, p, L, id) {
         const cxx = sx0 + (px1 - sx0) / 2 + 0.2
         if (k === 0) {
           // La camioneta de Malá Argenta (celeste) en la primera cochera, con su cartel
-          // Si el usuario se la compró, la camioneta está donde la dejó (doc.myCar), no acá
-          if (!L.__myMala) L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2, color: BLUE, kind: 'van', parked: true, mala: true })
+          L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2, color: BLUE, kind: 'van', parked: true, mala: true })
           sign(px1 - 0.05, sz, 1.6, 2.2, 0.5, 'MALÁ ARGENTA', '#ffffff', '#3d7fc4', -Math.PI / 2)
         } else if (rnd() < 0.55) L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2 + (rnd() < 0.5 ? Math.PI : 0), color: pick(rnd, CAR_COLORS), kind: rnd() < 0.5 ? 'sedan' : 'hatch', parked: true, lotCar: true })
       }
       B(pc, d / 2 - 1.5, 0.3, 1.4, 0.12, 0.01, '#ffffff')
+      // ---- Auto Malá (29/12): carril pegado a la pared (el conductor queda del lado del local, yendo hacia el fondo):
+      // cartel de entrada, menú con parlante y ventanilla de retiro con alero, luz y mostrador. L.driveThrus → App
+      // (DriveThru.jsx): manejando, al pasar por el menú se pide y en la ventanilla se retira.
+      {
+        const lx = px0 + Math.min(1.9, aisle / 2)
+        const mz = Math.min(d / 2 - 3.5, zk + 3)
+        for (const k of [0, 1, 2]) B(lx, d / 2 - 4 - k * 4.5, 0.35, 1.5, 0.12, 0.01, '#f1d25a')
+        B(lx, mz + 0.9, aisle - 0.6, 0.12, 0.12, 0.01, '#ffffff')
+        B(px0 + 0.35, d / 2 + 1.2, 0.12, 0.12, 0, 2.7, '#5f6368')
+        sign(px0 + 0.35, d / 2 + 1.27, 2.35, 1.5, 0.55, '🚗 AUTO MALÁ', '#74acdf', '#ffffff')
+        // Menú: pantalla alta con las ofertas, techito y parlante a la altura de la ventanilla del auto
+        B(px0 + 0.45, mz, 0.3, 1.9, 0, 2.3, '#2b2f33')
+        B(px0 + 0.45, mz, 0.5, 2.2, 2.3, 0.12, '#74acdf')
+        sign(px0 + 0.62, mz, 1.75, 1.7, 0.4, 'AUTO MALÁ · MENÚ', '#74acdf', '#ffffff', Math.PI / 2)
+        sign(px0 + 0.62, mz, 1.3, 1.7, 0.36, '6 EMPANADAS 399 Kč', '#ffffff', '#3d7fc4', Math.PI / 2)
+        sign(px0 + 0.62, mz, 0.9, 1.7, 0.36, 'MENÚ 199 Kč · ALFAJOR 45', '#ffffff', '#3d7fc4', Math.PI / 2)
+        glow(px0 + 0.9, mz, 2.25)
+        B(px0 + 0.55, mz - 1.6, 0.35, 0.35, 0, 1.15, '#3a3f44')
+        B(px0 + 0.75, mz - 1.6, 0.06, 0.25, 0.85, 0.25, '#111111')
+        // Ventanilla de retiro
+        B(xr + 0.25, winZ, 0.5, 1.6, WIN0 - 0.04, 0.06, '#c0c4c8')
+        B(xr + 0.6, winZ, 1.2, 2.4, h - 1.4, 0.15, '#74acdf')
+        sign(xr + 0.02, winZ, h - 0.95, 1.6, 0.36, 'RETIRÁ AQUÍ', '#ffffff', '#3d7fc4', Math.PI / 2)
+        glow(xr + 0.9, winZ, h - 1.5)
+        ;(L.driveThrus ||= []).push({ id, name: p.name || 'Malá Argenta', menu: { ...T.W(lx, mz), y }, win: { ...T.W(lx, winZ), y } })
+      }
       B(px1 - 0.5, d / 2 + 1.4, 0.12, 0.12, 0, 2.6, '#5f6368')
       sign(px1 - 0.5, d / 2 + 1.47, 2.4, 0.9, 0.9, 'P', '#1e4f9a', '#ffffff')
       sign(px1 - 0.5, d / 2 + 1.47, 1.75, 1.6, 0.35, 'CLIENTES', '#ffffff', '#1e4f9a')
@@ -5599,7 +5632,7 @@ function chiringuito(rnd, p, L, id) {
 }
 
 function shopPlace(rnd, p, L, id) {
-  const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type === 'bar' ? 'bar_' + (p.variant || 'cerveceria') : p.type] || SHOP_STYLES.kiosco
+  const st = SHOP_STYLES[p.type === 'restaurante' ? p.variant || 'parrilla' : p.type === 'bar' ? 'bar_' + (p.variant || 'cerveceria') : p.type === 'peluqueria' ? (p.variant === 'barberia' ? 'barberia' : 'peluqueria') : p.type] || SHOP_STYLES.kiosco
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
   const y = p.y
@@ -5624,6 +5657,22 @@ function shopPlace(rnd, p, L, id) {
   if (st.barrels) for (const sx of [-1, 1]) {
     L.cyls.push({ ...T.W(sx * (w / 2 - 0.7), d / 2 + 0.7), y, r: 0.42, h: 1.1, color: '#6b4226' })
     L.boxes.push(T.box(sx * (w / 2 - 0.7), d / 2 + 0.7, 0.9, 0.9, y + 1.1, 0.05, '#3b2a20'))
+  }
+  if (st.barber) {
+    // Vidriera con sillones adentro, cartel de servicios y el poste de barbero a rayas que se ve de la vereda
+    L.boxes.push(T.box(-w * 0.12, d / 2 + 0.02, w * 0.55, 0.06, y + 0.6, 1.9, '#efe6da'))
+    L.boxes.push(T.box(-w * 0.12, d / 2 + 0.05, w * 0.58, 0.04, y + 0.55, 0.08, '#3a3f44'))
+    for (let k = 0; k < 2; k++) {
+      const lx = -w * 0.12 + (k - 0.5) * w * 0.26
+      L.boxes.push(T.box(lx, d / 2 + 0.06, 0.55, 0.04, y + 0.75, 0.75, st.awning))
+      L.boxes.push(T.box(lx, d / 2 + 0.06, 0.7, 0.04, y + 1.5, 0.85, '#a9c6d3'))
+      L.lamps.push({ ...T.W(lx, d / 2 - 0.3), y: y + 2.4 - 5.85, bare: true })
+    }
+    L.signs.push({ ...T.W(-w * 0.12, d / 2 + 0.1), y: y + 2.65, ry: p.ry, w: Math.min(w * 0.55, 3.4), h: 0.28, text: st.sub, bg: '#ffffff', fg: st.bg })
+    const px = w / 2 - 0.45
+    L.boxes.push(T.box(px, d / 2 + 0.25, 0.32, 0.32, y + 0.95, 0.08, '#c9c9c9'))
+    for (let k = 0; k < 9; k++) L.cyls.push({ ...T.W(px, d / 2 + 0.25), y: y + 1.03 + k * 0.15, r: 0.12, h: 0.15, color: ['#d32f2f', '#ffffff', '#1e4f9a'][k % 3] })
+    L.cyls.push({ ...T.W(px, d / 2 + 0.25), y: y + 1.03 + 9 * 0.15, r: 0.15, h: 0.12, color: '#c9c9c9' })
   }
   if (st.cross) {
     L.boxes.push(T.box(0, d / 2 - 0.6, 0.5, 0.4, y + h + 0.4, 2.2, '#2ecc71'))
@@ -5691,6 +5740,92 @@ function supermarket(rnd, p, L, id) {
     L.signs.push({ ...T.W(-ex - 3, d / 2 + 0.6), y: y + 3.0, ry: p.ry, w: 0.9, h: 0.9, text: 'P', bg: '#1e4f9a', fg: '#ffffff' })
     ;(L.driveAreas ||= []).push({ ...T.W(0, pz + 2.5), ry: p.ry || 0, w: w - 1, d: park + 5, y: y + 0.08 })
   }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// ---------- Concesionarias (29/12) ----------
+// Showroom vidriado al fondo (piso brillante, vehículos en exhibición, uno en plataforma giratoria, escritorio de
+// VENTAS, luces) y playa adelante con filas de vehículos y su precio en un atril detrás. Todos son L.cars de verdad con
+// dealer/dealerKey/price: subiéndose (clic) el DriveHud muestra "💳 Comprar" (compra simbólica → doc.myCars,
+// doc.purchases). Lo vendido no vuelve a aparecer (L.__sold). La playa entera es L.driveAreas (se sale manejando).
+const DEALERS = {
+  autos: { brand: 'GOVINDA MOTORS', col: '#c62828', kinds: [['sedan', 520000], ['hatch', 390000], ['suv', 780000], ['mini', 310000]], gap: 3.1, row: 6.8 },
+  motos: { brand: 'MOTO VLTAVA', col: '#ef6c00', kinds: [['moto', 180000]], gap: 1.5, row: 3.2 },
+  camiones: { brand: 'PAMPA TRUCKS', col: '#1d5c96', kinds: [['camion', 2400000], ['van', 610000]], gap: 4.4, row: 11 },
+}
+const SHOW_COLORS = ['#c62828', '#1d5c96', '#f5f5f5', '#111111', '#9e9e9e', '#2e7d32', '#f9a825', '#6a1b9a', '#b0bec5']
+function dealership(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const D = DEALERS[p.variant] || DEALERS.autos
+  const B = (lx, lz, bw, bdd, by, bh, color) => L.boxes.push(T.box(lx, lz, bw, bdd, y + by, bh, color))
+  const sd = d * 0.42
+  const sz = -d / 2 + sd / 2
+  const sf = sz + sd / 2
+  let k = 0
+  const car = (lx, lz, by, face) => {
+    const key = id + ':' + k++
+    if (L.__sold?.has(key)) return
+    const [kind, base] = D.kinds[Math.floor(rnd() * D.kinds.length)]
+    const price = Math.round((base * (0.8 + rnd() * 0.5)) / 1000) * 1000
+    L.cars.push({ ...T.W(lx, lz), y: y + by + 0.2, ry: p.ry + face, color: pick(rnd, SHOW_COLORS), kind, parked: true, lotCar: true, dealer: id, dealerKey: key, price })
+    return price
+  }
+  // Piso: playa de baldosas grises y showroom brillante
+  B(0, 0, w, d, -0.1, 0.22, '#7d7f83')
+  B(0, sz, w - 0.4, sd - 0.4, 0.12, 0.04, '#eceae6')
+  // Showroom: fondo y costados macizos, frente de vidrio con parantes y portón abierto en el medio
+  // 0,28 m de espesor: con 0,3 o más el material les dibuja sillares de piedra
+  B(0, -d / 2 + 0.14, w, 0.28, 0, h, '#e3e1dc')
+  for (const sx of [-1, 1]) B(sx * (w / 2 - 0.14), sz, 0.28, sd, 0, h, '#e3e1dc')
+  const gate = Math.min(7, w * 0.3)
+  for (const sx of [-1, 1]) {
+    const a = gate / 2
+    const b = w / 2 - 0.4
+    ;(L.glass ||= []).push(T.box(sx * ((a + b) / 2), sf, b - a, 0.06, y + 0.16, h - 1.3, '#ffffff'))
+    for (let lx = a; lx <= b + 0.01; lx += 3) B(sx * lx, sf, 0.12, 0.14, 0.16, h - 1.3, '#2b2f33')
+  }
+  B(0, sf, w, 0.3, h - 1.2, 1.2, D.col)
+  B(0, sz, w + 0.4, sd + 0.4, h, 0.5, '#2b2f33')
+  L.signs.push({ ...T.W(0, sf + 0.18), y: y + h - 0.6, ry: p.ry, w: Math.min(w * 0.6, 4 + D.brand.length * 0.7), h: 0.9, text: D.brand, bg: D.col, fg: '#ffffff' })
+  // Adentro: exhibición, plataforma giratoria, escritorio de ventas y luces
+  const nIn = Math.max(1, Math.floor((w - 6) / (D.gap * 1.6)))
+  for (let i = 0; i < nIn; i++) {
+    const lx = (i - (nIn - 1) / 2) * ((w - 6) / nIn)
+    const mid = i === Math.floor(nIn / 2)
+    if (mid) L.cyls.push({ ...T.W(lx, sz + 0.6), y: y + 0.16, r: D.gap * 0.9, h: 0.14, color: '#bfc3c8' })
+    car(lx, sz + 0.6, mid ? 0.14 : 0, rnd() < 0.5 ? 0.6 : -0.6)
+    L.lamps.push({ ...T.W(lx, sz), y: y + h - 0.6 - 5.85, bare: true })
+  }
+  B(w / 2 - 3.2, -d / 2 + 1.6, 2.2, 0.9, 0.16, 0.75, '#5d4037')
+  for (const sx of [-0.7, 0.7]) B(w / 2 - 3.2 + sx, -d / 2 + 2.5, 0.5, 0.5, 0.16, 0.48, '#263238')
+  L.signs.push({ ...T.W(w / 2 - 3.2, -d / 2 + 0.42), y: y + 2.4, ry: p.ry, w: 2.2, h: 0.5, text: 'VENTAS', bg: D.col, fg: '#ffffff' })
+  // Playa: filas de cara a la calle con precio detrás de cada uno; pasillo libre en el medio para salir
+  const lot0 = sf + 1.5
+  const lot1 = d / 2 - 1.2
+  const isle = gate
+  for (let lz = lot1 - D.row / 2 + 0.6; lz - D.row / 2 > lot0 - 0.5; lz -= D.row + 1.2) {
+    for (const sx of [-1, 1]) {
+      for (let lx = isle / 2 + D.gap / 2; lx + D.gap / 2 <= w / 2 - 0.8; lx += D.gap) {
+        const pr = car(sx * lx, lz, 0, 0)
+        if (!pr) continue
+        const tz = lz - D.row * 0.42
+        B(sx * lx, tz, 0.05, 0.05, 0.12, 0.95, '#5f6368')
+        L.signs.push({ ...T.W(sx * lx, tz + 0.04), y: y + 1.15, ry: p.ry, w: Math.min(D.gap * 0.8, 1.3), h: 0.34, text: pr.toLocaleString('es-AR') + ' Kč', bg: '#ffffff', fg: '#111111' })
+      }
+    }
+  }
+  // Banderines y faroles al frente, tótem con la marca
+  for (const sx of [-1, 1])
+    for (let lz = sf + 2; lz <= d / 2 - 1; lz += 4) {
+      B(sx * (w / 2 - 0.3), lz, 0.08, 0.08, 0.12, 4.2, '#d0d0d0')
+      B(sx * (w / 2 - 0.3), lz + 0.35, 0.04, 0.6, 3.0, 1.2, rnd() < 0.5 ? D.col : '#ffffff')
+    }
+  for (const sx of [-1, 1]) L.lamps.push({ ...T.W(sx * (w / 2 - 2), d / 2 - 1), y, modern: true, ry: p.ry + Math.PI })
+  B(-w / 2 + 2.5, d / 2 + 0.6, 1.2, 0.5, 0, 5.5, '#2b2f33')
+  L.signs.push({ ...T.W(-w / 2 + 2.5, d / 2 + 0.88), y: y + 4.3, ry: p.ry, w: 1.1, h: 1.6, text: D.brand.split(' ')[0], bg: D.col, fg: '#ffffff' })
+  ;(L.driveAreas ||= []).push({ ...T.W(0, 0), ry: p.ry || 0, w: w - 1, d: d - 1, y: y + 0.12 })
   addPlaceMeta(L, id, p, T, w, d, h)
 }
 

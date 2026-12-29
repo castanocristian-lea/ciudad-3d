@@ -32,6 +32,8 @@ export const PLACES = {
   restaurante: { label: 'Restaurante', icon: '🍽️', w: 10, d: 12, h: 4.5 },
   supermercado: { label: 'Súper', icon: '🛒', w: 30, d: 36, h: 7 },
   shopping: { label: 'Shopping', icon: '🏬', w: 100, d: 120, h: 16 },
+  concesionaria: { label: 'Concesionaria', icon: '🚘', w: 40, d: 36, h: 8 },
+  peluqueria: { label: 'Peluquería', icon: '💈', w: 6, d: 8, h: 4 },
   kiosco: { label: 'Kiosco', icon: '🍬', w: 4.5, d: 4.5, h: 3 },
   farmacia: { label: 'Farmacia', icon: '💊', w: 9, d: 10, h: 4.5 },
   banco: { label: 'Banco', icon: '🏦', w: 14, d: 16, h: 8 },
@@ -132,6 +134,15 @@ export const VARIANTS = {
     { id: 'atirantado', label: 'Atirantado' },
     { id: 'piedra', label: 'De piedra (estilo Praga)' },
     { id: 'medieval', label: '🏰 Medieval (arcos ojivales, almenas y torre)' },
+  ],
+  concesionaria: [
+    { id: 'autos', label: 'Autos', w: 40, d: 36, h: 8 },
+    { id: 'motos', label: 'Motos', w: 22, d: 24, h: 6 },
+    { id: 'camiones', label: 'Camiones y utilitarios', w: 64, d: 56, h: 11 },
+  ],
+  peluqueria: [
+    { id: 'unisex', label: 'Peluquería', w: 6, d: 8, h: 4 },
+    { id: 'barberia', label: 'Barbería', w: 6, d: 8, h: 4 },
   ],
   shopping: [
     { id: 'barrio', label: 'Shopping de barrio', w: 60, d: 72, h: 12 },
@@ -537,7 +548,7 @@ export const rowSpacing = (type, variant) => {
   if (v == null) return 0
   return typeof v === 'number' ? v : v[variant || DEFAULT_VARIANTS[type]] || Math.max(...Object.values(v))
 }
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', concesionaria: 'autos', peluqueria: 'unisex', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -648,6 +659,8 @@ export const TOOLS = [
   placeTool('shopping', 'Centro comercial con hall de vidrio, tiendas, patio de comidas y estacionamiento: elegí el tamaño y hacé clic junto a una calle'),
   placeTool('kiosco', 'Clic en una manzana para poner un kiosco'),
   placeTool('farmacia', 'Clic en una manzana para poner una farmacia'),
+  placeTool('peluqueria', 'Peluquería o barbería: clic en una manzana'),
+  placeTool('concesionaria', 'Concesionaria de autos, motos o camiones: showroom y playa con precios; subite a uno y tocá Comprar'),
   placeTool('banco', 'Clic en una manzana para poner un banco (trae cajero en la fachada)'),
   placeTool('teatro', 'Elegí la época y hacé clic en una manzana: teatro con marquesina y cartel con su nombre'),
   placeTool('cine', 'Elegí la época y hacé clic en una manzana: cine con marquesina iluminada y afiches'),
@@ -717,7 +730,7 @@ export const GROUPS = [
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
   { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'hotel', 'comisaria', 'bomberos', 'carcel', '§Industria', 'industria', 'parqueIndustrial'] },
-  { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'shopping', 'kiosco', 'farmacia', 'banco', 'cajero', 'puesto'] },
+  { id: 'lugares', icon: '🛍️', label: 'Locales', desc: 'Negocios que miran a la calle y puestos', tools: ['mala', 'restaurante', 'bar', 'disco', 'teatro', 'cine', 'supermercado', 'shopping', 'kiosco', 'farmacia', 'peluqueria', 'concesionaria', 'banco', 'cajero', 'puesto'] },
   { id: 'monumentos', icon: '🗽', label: 'Monumentos', desc: 'Obeliscos, torres, portones, estatuas, fuentes, castillos y murallas', tools: ['obelisco', 'torre', 'puerta', 'estatua', 'mastil', 'fuente', 'castillo', 'muralla'] },
   { id: 'verde', icon: '🌳', label: 'Verde', desc: 'Parques, jardines, árboles, bosques y zoológico', tools: ['parque', 'arbol', 'bosque', 'selva', 'zoologico'] },
   { id: 'terreno', icon: '⛰️', label: 'Terreno', desc: 'Agua (lago, laguna, río, mar), playas, montañas y altura', tools: ['agua', 'playa', 'montana', 'altura'] },

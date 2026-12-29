@@ -91,6 +91,7 @@ import { StreetView, WalkButton } from './StreetView'
 import { NetButton, NetOverlay } from './city/NetFilter'
 import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
+import DriveThru from './DriveThru'
 import { People, buildWalkNet, crowd } from './city/People'
 import { TramDrive, TramHud, Trams, tramLive } from './city/Trams'
 import { TrainDrive, TrainHud, Trains, trainLive } from './city/Trains'
@@ -210,7 +211,11 @@ export default function App() {
     setDriving(null)
     // Tu auto (comprado): queda guardado donde lo dejaste
     const d0 = docNowRef.current
-    if (dv?.mine && pl && d0?.myCar) setDoc({ ...d0, myCar: { ...d0.myCar, x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) } })
+    if (dv?.mine && pl && d0?.myCars?.[dv.mineIdx]) {
+      const myCars = d0.myCars.slice()
+      myCars[dv.mineIdx] = { ...myCars[dv.mineIdx], x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) }
+      setDoc({ ...d0, myCars })
+    }
     // Bajando de un tranvía/tren: al costado del vehículo, donde paró
     const veh = dv?.tram || dv?.train
     if (avatarRef.current && veh?.secs?.length) {
@@ -385,7 +390,7 @@ export default function App() {
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCar],
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCars],
   )
 
   // Estaciones chicas donde no entra el andén del tren: layout pide correrlas por la vía (una sola vez, p.platMoved)
@@ -555,24 +560,30 @@ export default function App() {
           onExit={stopDrive}
           car={driving}
           onBuy={() => {
-            // Comprar el auto que se maneja (28/12 pendiente "comprar el auto de Malá"): pasa a doc.myCar; layout lo
-            // dibuja estacionado donde se lo deja (y saca el original si era la camioneta de Malá Argenta)
+            // Compra simbólica en una concesionaria (29/12): pasa a doc.myCars (queda donde lo dejes) + doc.purchases
             const pl = live.player
             checkpoint()
-            setDoc({ ...doc, myCar: { kind: driving.kind || 'sedan', color: driving.color, mala: !!driving.mala, ...(pl ? { x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) } : {}) } })
-            setDriving({ ...driving, mine: true })
+            const pos = pl ? { x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) } : { x: driving.x, y: driving.y, z: driving.z, ry: driving.ry }
+            const myCars = [...(doc.myCars || []), { kind: driving.kind || 'sedan', color: driving.color, from: driving.dealerKey, price: driving.price, ...pos }]
+            const purchases = [...(doc.purchases || []), { t: Date.now(), kind: 'vehiculo', place: driving.dealer, what: driving.kind, price: driving.price }]
+            setDoc({ ...doc, myCars, purchases })
+            setDriving({ ...driving, mine: true, mineIdx: myCars.length - 1, dealer: undefined })
           }}
         />
       ))}
-      {!driving && doc?.myCar?.x != null && layout && (
+      {driving && !driving.tram && !driving.train && <DriveThru layout={layout} getDoc={() => docNowRef.current} setDoc={setDoc} />}
+      {!driving && doc?.myCars?.length > 0 && layout && (
         <button
           onClick={() => {
-            const c = layout.cars.find((q) => q.mine)
+            // El tuyo más cercano al centro de la pantalla
+            const v = live.view
+            let c = null
+            for (const q of layout.cars) if (q.mine && (!c || (v && Math.hypot(q.x - v.x, q.z - v.z) < Math.hypot(c.x - v.x, c.z - v.z)))) c = q
             if (!c) return
             setWalking(false)
             setDriving(c)
           }}
-          title="Subirte a tu auto (donde lo dejaste)"
+          title="Subirte a tu vehículo (el más cercano de los que compraste)"
           className="pointer-events-auto absolute bottom-[18.75rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-emerald-600/80 text-xl text-white shadow-xl backdrop-blur hover:bg-emerald-600"
         >
           🔑
