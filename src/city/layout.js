@@ -278,6 +278,7 @@ export function buildLayout(doc) {
     streetSigns: [],
   }
   L.__terrain = doc.terrain
+  L.__myMala = !!doc.myCar?.mala
 
   const half = doc.road / 2
 
@@ -1299,6 +1300,7 @@ export function buildLayout(doc) {
     if (p.type === 'parque') freePark(rnd, p, L, id)
     else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
+    else if (p.type === 'shopping') shoppingMall(rnd, p, L, id)
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
@@ -1877,6 +1879,8 @@ export function buildLayout(doc) {
     L.boxes = L.boxes.filter((b) => !(JET.has(b.color) && b.color !== '#cfe8f7'))
     L.cyls = L.cyls.filter((c) => !POOL.has(c.color) && !JET.has(c.color))
   }
+  // Tu auto (comprado): estacionado donde lo dejaste
+  if (doc.myCar?.x != null) L.cars.push({ x: doc.myCar.x, y: doc.myCar.y ?? 0, z: doc.myCar.z, ry: doc.myCar.ry || 0, kind: doc.myCar.kind || 'sedan', color: doc.myCar.color, mala: doc.myCar.mala || undefined, parked: true, mine: true })
   return L
 }
 
@@ -4919,7 +4923,8 @@ function malaShop(rnd, p, L, id) {
         const cxx = sx0 + (px1 - sx0) / 2 + 0.2
         if (k === 0) {
           // La camioneta de Malá Argenta (celeste) en la primera cochera, con su cartel
-          L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2, color: BLUE, kind: 'van', parked: true, mala: true })
+          // Si el usuario se la compró, la camioneta está donde la dejó (doc.myCar), no acá
+          if (!L.__myMala) L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2, color: BLUE, kind: 'van', parked: true, mala: true })
           sign(px1 - 0.05, sz, 1.6, 2.2, 0.5, 'MALÁ ARGENTA', '#ffffff', '#3d7fc4', -Math.PI / 2)
         } else if (rnd() < 0.55) L.cars.push({ ...T.W(cxx, sz), y: y + 0.2, ry: p.ry + Math.PI / 2 + (rnd() < 0.5 ? Math.PI : 0), color: pick(rnd, CAR_COLORS), kind: rnd() < 0.5 ? 'sedan' : 'hatch', parked: true, lotCar: true })
       }
@@ -5678,6 +5683,125 @@ function supermarket(rnd, p, L, id) {
     }
     L.signs.push({ ...T.W(-ex - 3, d / 2 + 0.6), y: y + 3.0, ry: p.ry, w: 0.9, h: 0.9, text: 'P', bg: '#1e4f9a', fg: '#ffffff' })
     ;(L.driveAreas ||= []).push({ ...T.W(0, pz + 2.5), ry: p.ry || 0, w: w - 1, d: park + 5, y: y + 0.08 })
+  }
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
+// ---------- Shopping (29/12) ----------
+// Edificio al fondo (≈ 55 % del lote): cuerpo claro con franjas, hall de entrada de vidrio en el medio del frente (más
+// alto, con marquesina, puertas y el nombre), tiendas ancla en las dos puntas (fachada de color con su cartel),
+// vidrieras con carteles chicos a lo largo del frente, terraza con aires y lucernario, cartel de patio de comidas y
+// cine. Adelante estacionamiento de verdad (cocheras, autos L.cars, pasillos, faroles en grilla, ENTRADA/SALIDA hasta
+// el cordón, L.driveAreas) y vereda con bancos y árboles; walkLink de la vereda a la puerta.
+const MALL_STORES = ['MODA BOHEMIA', 'ELECTRO PAMPA', 'DEPORTES VLTAVA', 'LIBRERÍA GOVINDA', 'JUGUETERÍA', 'ÓPTICA', 'PERFUMERÍA', 'ZAPATERÍA', 'CAFÉ', 'HELADERÍA', 'TELEFONÍA', 'FARMACIA']
+const ANCHORS = [['HIPER GOVINDA', '#2e7d32'], ['TIENDA PRAGA', '#8e244d'], ['HOGAR & DECO', '#1d5c96'], ['CINEMA 8', '#3b2a5a']]
+function shoppingMall(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y
+  const park = Math.min(d * 0.42, 70)
+  const bd = d - park - 4
+  const bz = -d / 2 + bd / 2
+  const front = bz + bd / 2
+  const B = (lx, lz, bw, bdd, by, bh, color, extra) => L.boxes.push({ ...T.box(lx, lz, bw, bdd, by, bh, color), ...(extra || {}) })
+  // Cuerpo
+  B(0, bz, w, bd, y, h, '#e9e5dd')
+  B(0, bz, w + 0.3, bd + 0.3, y + h, 0.9, '#c9c3b8')
+  for (const k of [0.35, 0.7]) B(0, front + 0.06, w, 0.1, y + h * k, 0.35, '#b9b2a6')
+  // Anclas en las puntas
+  const aw = Math.min(28, w * 0.22)
+  const a0 = Math.floor(rnd() * ANCHORS.length)
+  for (const sx of [-1, 1]) {
+    const [name, col] = ANCHORS[(a0 + (sx > 0 ? 1 : 0)) % ANCHORS.length]
+    const ax = sx * (w / 2 - aw / 2)
+    B(ax, front + 0.15, aw, 0.3, y, h + 2, col)
+    B(ax, front + 0.3, aw * 0.7, 0.1, y, 4.2, '#5b7f95', { glass: true })
+    L.signs.push({ ...T.W(ax, front + 0.42), y: y + h - 2.2, ry: p.ry, w: Math.min(aw * 0.8, 16), h: 1.8, text: name, bg: col, fg: '#ffffff' })
+  }
+  // Hall de entrada de vidrio
+  const hw2 = Math.min(30, w * 0.26)
+  const hz = front + 3
+  B(0, hz, hw2, 6, y, h + 5, '#7fa7bd')
+  for (let lx = -hw2 / 2; lx <= hw2 / 2 + 0.01; lx += 3) B(lx, hz + 3.02, 0.18, 0.12, y, h + 5, '#d9dde0')
+  for (const k of [0.33, 0.66]) B(0, hz + 3.03, hw2, 0.12, y + (h + 5) * k, 0.18, '#d9dde0')
+  B(0, hz, hw2 + 1, 7, y + h + 5, 0.5, '#d9dde0')
+  B(0, hz + 5, hw2 * 0.8, 4, y + 4.4, 0.35, '#4a4f55')
+  for (let k = 0; k < 4; k++) B(-4.5 + k * 3, hz + 3.1, 2.2, 0.08, y, 2.6, '#2a3a44')
+  for (let lx = -hw2 * 0.35; lx <= hw2 * 0.35 + 0.01; lx += hw2 * 0.175) L.lamps.push({ ...T.W(lx, hz + 5), y: y + 4.2 - 5.85, bare: true })
+  const title = (p.name || 'SHOPPING GOVINDA').toUpperCase()
+  L.signs.push({ ...T.W(0, hz + 3.2), y: y + h + 1.2, ry: p.ry, w: Math.min(hw2 * 0.95, 4 + title.length * 1.1), h: 2.4, text: title, bg: '#1d1d1f', fg: '#ffffff' })
+  // Vidrieras con carteles a lo largo del frente
+  let si = Math.floor(rnd() * MALL_STORES.length)
+  for (const sx of [-1, 1]) {
+    const x0 = hw2 / 2 + 2
+    const x1 = w / 2 - aw - 1
+    for (let lx = x0; lx + 8 <= x1; lx += 10) {
+      const cx = sx * (lx + 4)
+      B(cx, front + 0.12, 8, 0.12, y, 3.6, '#6f93a8', { glass: true })
+      B(cx, front + 0.9, 8.6, 1.6, y + 3.8, 0.2, '#5a5f66')
+      L.signs.push({ ...T.W(cx, front + 0.25), y: y + 4.4, ry: p.ry, w: 6.4, h: 0.9, text: MALL_STORES[si++ % MALL_STORES.length], bg: '#ffffff', fg: '#263238' })
+      L.lamps.push({ ...T.W(cx, front + 1.4), y: y + 3.6 - 5.85, bare: true })
+    }
+  }
+  // Carteles altos: patio de comidas y cine (en la punta de arriba)
+  L.signs.push({ ...T.W(-w * 0.22, front + 0.2), y: y + h - 3, ry: p.ry, w: 9, h: 1.3, text: '🍔 PATIO DE COMIDAS', bg: '#f9a825', fg: '#111111' })
+  L.signs.push({ ...T.W(w * 0.22, front + 0.2), y: y + h - 3, ry: p.ry, w: 7, h: 1.3, text: '🎬 CINES', bg: '#3b2a5a', fg: '#ffffff' })
+  // Terraza: aires, lucernario a lo largo
+  B(0, bz, w * 0.6, 4, y + h + 0.9, 1.2, '#9fc3d6')
+  for (let k = 0; k < Math.floor(w / 14); k++) {
+    const q = { x: -w / 2 + 7 + k * 14, z: bz + (k % 2 ? bd * 0.28 : -bd * 0.28) }
+    B(q.x, q.z, 3, 2.2, y + h + 0.9, 1.6, '#b8bfc4')
+  }
+  // Vereda frente al edificio con bancos y árboles
+  B(0, front + 2, w, 4, y, 0.15, '#cfc8bc')
+  for (let lx = -w / 2 + 6; lx < w / 2 - 4; lx += 12) {
+    if (Math.abs(lx) < hw2 / 2 + 2) continue
+    B(lx, front + 3.2, 1.8, 0.5, y + 0.15, 0.45, '#7a5a3a')
+    tree(rnd, L, T.W(lx + 4, front + 3.3), y, 0.8)
+  }
+  // Estacionamiento
+  const pz = d / 2 - park / 2
+  B(0, pz, w, park, y - 0.1, 0.18, '#26272a')
+  for (const sx of [-1, 1]) B(sx * (w / 2 - 0.08), pz, 0.16, park, y, 0.16, '#bdb6a8')
+  const ROW = 5
+  const AISLE = 6.5
+  const lane = (lz) => {
+    for (let lx = -w / 2 + 1.2; lx + 2.6 <= w / 2 - 1.2 + 0.01; lx += 2.6) {
+      if (Math.abs(lx + 1.3) < 4) continue
+      B(lx, pz + lz, 0.1, ROW, y + 0.08, 0.01, '#ffffff')
+      if (rnd() < 0.66) {
+        const k = rnd()
+        L.cars.push({ ...T.W(lx + 1.3, pz + lz), y: y + 0.2, ry: p.ry + (rnd() < 0.5 ? 0 : Math.PI), color: pick(rnd, CAR_COLORS), kind: k < 0.45 ? 'sedan' : k < 0.75 ? 'hatch' : 'suv', parked: true, lotCar: true })
+      }
+    }
+  }
+  let lz = -park / 2 + 0.5 + ROW / 2 + 4
+  let row = 0
+  while (lz + ROW / 2 + AISLE <= park / 2 + 0.01) {
+    lane(lz)
+    if (lz + ROW + AISLE + ROW / 2 <= park / 2 - AISLE + 0.01) lane(lz + ROW / 2 + AISLE + ROW / 2)
+    // Isleta con faroles entre módulos
+    if (row++ % 1 === 0) for (let lx = -w / 2 + 8; lx < w / 2 - 4; lx += 18) L.lamps.push({ ...T.W(lx, pz + lz + ROW / 2 + AISLE / 2), y, modern: true, ry: p.ry })
+    lz += ROW * 2 + AISLE + 1.2
+  }
+  // Pasillo peatonal del medio (de la vereda a la puerta) con cebra
+  for (let k = -park / 2; k < park / 2; k += 1.1) B(0, pz + k, 3, 0.55, y + 0.08, 0.01, '#f2f0e8')
+  const ex = Math.min(w / 2 - 6, Math.max(8, w * 0.3))
+  for (const sx of [-1, 1]) {
+    const F0 = T.W(sx * ex, d / 2)
+    const rn = roadNear(L, F0.x, F0.z, true, 20)
+    const dep = rn ? Math.max(0.5, Math.min(8, rn.dist - rn.half + 0.3)) : 2.5
+    B(sx * ex, d / 2 + dep / 2, 6, dep, y - 0.1, 0.27, '#26272a')
+    L.signs.push({ ...T.W(sx * ex + 4, d / 2 + 0.6), y: y + 2.2, ry: p.ry, w: 1.5, h: 0.5, text: sx < 0 ? 'ENTRADA' : 'SALIDA', bg: '#1d1d1f', fg: '#ffffff' })
+    B(sx * ex + 4, d / 2 + 0.6, 0.1, 0.1, y, 2.0, '#5f6368')
+  }
+  L.signs.push({ ...T.W(-ex - 4, d / 2 + 0.6), y: y + 3.2, ry: p.ry, w: 1.1, h: 1.1, text: 'P', bg: '#1e4f9a', fg: '#ffffff' })
+  ;(L.driveAreas ||= []).push({ ...T.W(0, pz + 2), ry: p.ry || 0, w: w - 1, d: park + 4, y: y + 0.08 })
+  // La gente entra: vereda de la calle → puerta del hall
+  {
+    const D0 = T.W(0, hz + 3.4)
+    const F = T.W(0, d / 2 + 2)
+    ;(L.walkLinks ||= []).push([{ ...F, y: y + 0.2 }, { ...D0, y: y + 0.2 }])
   }
   addPlaceMeta(L, id, p, T, w, d, h)
 }

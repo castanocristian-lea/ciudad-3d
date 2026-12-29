@@ -194,6 +194,7 @@ export default function App() {
     if (!driving && !walking) setFly({ points: [from, r] })
   }
   const drivingRef = useRef(null)
+  const docNowRef = useRef(null)
   drivingRef.current = driving
   // Caminando con una persona: subirse de pasajero al tranvía/tren detenido al lado
   const boardVehicle = useCallback((c) => {
@@ -207,6 +208,9 @@ export default function App() {
     const pl = live.player
     const dv = drivingRef.current
     setDriving(null)
+    // Tu auto (comprado): queda guardado donde lo dejaste
+    const d0 = docNowRef.current
+    if (dv?.mine && pl && d0?.myCar) setDoc({ ...d0, myCar: { ...d0.myCar, x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) } })
     // Bajando de un tranvía/tren: al costado del vehículo, donde paró
     const veh = dv?.tram || dv?.train
     if (avatarRef.current && veh?.secs?.length) {
@@ -381,7 +385,7 @@ export default function App() {
   const layout = useMemo(
     () => (doc ? buildLayout(doc) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave],
+    [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCar],
   )
 
   // Estaciones chicas donde no entra el andén del tren: layout pide correrlas por la vía (una sola vez, p.platMoved)
@@ -393,6 +397,7 @@ export default function App() {
     for (const { id, patch } of mv) if (places[id] && !places[id].platMoved) places[id] = { ...places[id], ...patch }
     setDoc({ ...doc, places })
   }, [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  docNowRef.current = doc
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)
@@ -522,7 +527,7 @@ export default function App() {
       <WalkButton walking={walking} onToggle={() => (walking ? setWalking(false) : startWalk())} avatar={avatar} onRelease={releasePerson} />
       <button
         onClick={() => {
-          if (driving) return setDriving(null)
+          if (driving) return stopDrive()
           const v = live.view
           if (!v || !layout) return
           const pool = [...layout.cars.filter((c) => c.parked || c.ri === undefined), ...live.cars.map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
@@ -541,7 +546,38 @@ export default function App() {
       >
         🚗
       </button>
-      {driving && (driving.tram ? <TramHud onExit={stopDrive} /> : driving.train ? <TrainHud onExit={stopDrive} /> : <DriveHud onExit={stopDrive} />)}
+      {driving && (driving.tram ? (
+        <TramHud onExit={stopDrive} />
+      ) : driving.train ? (
+        <TrainHud onExit={stopDrive} />
+      ) : (
+        <DriveHud
+          onExit={stopDrive}
+          car={driving}
+          onBuy={() => {
+            // Comprar el auto que se maneja (28/12 pendiente "comprar el auto de Malá"): pasa a doc.myCar; layout lo
+            // dibuja estacionado donde se lo deja (y saca el original si era la camioneta de Malá Argenta)
+            const pl = live.player
+            checkpoint()
+            setDoc({ ...doc, myCar: { kind: driving.kind || 'sedan', color: driving.color, mala: !!driving.mala, ...(pl ? { x: +pl.x.toFixed(2), y: +pl.y.toFixed(2), z: +pl.z.toFixed(2), ry: +(pl.ry || 0).toFixed(3) } : {}) } })
+            setDriving({ ...driving, mine: true })
+          }}
+        />
+      ))}
+      {!driving && doc?.myCar?.x != null && layout && (
+        <button
+          onClick={() => {
+            const c = layout.cars.find((q) => q.mine)
+            if (!c) return
+            setWalking(false)
+            setDriving(c)
+          }}
+          title="Subirte a tu auto (donde lo dejaste)"
+          className="pointer-events-auto absolute bottom-[18.75rem] right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-emerald-600/80 text-xl text-white shadow-xl backdrop-blur hover:bg-emerald-600"
+        >
+          🔑
+        </button>
+      )}
       {driving && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
       {doc && (
         <SearchBox

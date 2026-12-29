@@ -391,7 +391,7 @@ export function Drive({ car, roads, layout, onExit }) {
       }
     }
     if (!stuck && s.hitDir && Math.abs(s.v) > 0.5) s.hitDir = 0
-    live.player = { x: s.x, y: s.y, z: s.z }
+    live.player = { x: s.x, y: s.y, z: s.z, ry: s.yaw }
     // Luz de freno y faros (de noche alumbran la calle)
     const braking = brake && s.v > 0.3
     revMat.color.set(s.v < -0.2 ? '#ffffff' : '#3a3a3a')
@@ -598,7 +598,9 @@ function Cockpit({ K, sx, sy, sz, paint, dash, refs, green }) {
 }
 
 // Tablero en pantalla mientras se maneja
-export function DriveHud({ onExit }) {
+// Precios de mentira para el botón Comprar (coronas checas)
+const CAR_PRICE = { mala: 690000, sedan: 520000, hatch: 390000, suv: 780000, mini: 310000, van: 610000, camion: 1900000, moto: 180000, policia: 650000, ambulancia: 1400000, bomberos: 4200000 }
+export function DriveHud({ onExit, car, onBuy }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
       <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-black/65 px-5 py-2.5 text-white shadow-2xl backdrop-blur">
@@ -612,6 +614,15 @@ export function DriveHud({ onExit }) {
           W/↑ acelerar · S/↓ frenar o atrás · A D / ← → doblar (doble toque = guiño) · V balizas · Espacio bocina (doble = sirena en policía, ambulancia y bomberos) · Shift freno de mano
           <br />C cámara (adentro / atrás / lejos) · R mirar para atrás · arrastrar mira al costado · B o Esc bajarse
         </div>
+        {car?.mine ? (
+          <span className="rounded-full bg-emerald-500/25 px-3 py-1 text-sm text-emerald-200" title="Queda estacionado donde lo dejes; 🔑 lo trae">🔑 Tu auto</span>
+        ) : (
+          onBuy && (
+            <button onClick={onBuy} className="rounded-full bg-emerald-500/80 px-3 py-1 text-sm font-semibold hover:bg-emerald-500" title="Pasa a ser tuyo: queda guardado donde lo estaciones y el botón 🔑 te sube a él">
+              💳 Comprar · {(CAR_PRICE[car?.mala ? 'mala' : car?.kind] || 420000).toLocaleString('es-AR')} Kč
+            </button>
+          )
+        )}
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
       </div>
     </div>

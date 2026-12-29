@@ -10,6 +10,7 @@ const EXTRA = {
   mala: 'empanadas empanada argentina argentino comida',
   restaurante: 'comida comer resto',
   supermercado: 'super mercado compras',
+  shopping: 'shopping centro comercial mall galeria compras tiendas patio de comidas',
   kiosco: 'golosinas',
   farmacia: 'remedios',
   banco: 'banco plata dinero',
