@@ -1914,6 +1914,19 @@ export function saveLine(doc, line) {
   lines[id] = { ...lines[id], ...rest, kind, auto: false }
   return { doc: extendLinesToStations({ ...doc, lines }), id }
 }
+// Línea de subte: estaciones en orden (los túneles los traza layout/subte.js; la clave sb:<id> es su única vía)
+export function saveSubteLine(doc, { id, stations, name, color }) {
+  const lines = { ...(doc.lines || {}) }
+  if (!id || !lines[id]) {
+    const nums = Object.values(lines).filter((l) => l.kind === 'subte').map((l) => l.num)
+    const num = (nums.length ? Math.max(...nums) : 0) + 1
+    id = 'S' + num
+    while (lines[id]) id += '_'
+    lines[id] = { num, kind: 'subte', keys: [], auto: false }
+  }
+  lines[id] = { ...lines[id], stations, keys: ['sb:' + id], name, color, kind: 'subte', auto: false }
+  return { doc: { ...doc, lines }, id }
+}
 export function deleteLine(doc, id) {
   const lines = { ...(doc.lines || {}) }
   delete lines[id]

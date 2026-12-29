@@ -18,7 +18,7 @@ const SEC = 20
 const GAP = 1
 const NSEC = 5
 const LEN = NSEC * SEC + (NSEC - 1) * GAP
-const VMAX = { rapido: 36, regional: 28, local: 22 }
+const VMAX = { rapido: 36, regional: 28, local: 22, subte: 17 }
 const ACC = 0.7
 // Tren que maneja o en el que viaja el usuario (como tramLive)
 export const trainLive = { trains: [], net: null, driven: null, ridden: null, inside: false, cabIn: false, ctl: { pref: 0, v: 0, stop: '', mode: 'manejar', ann: '', annT: 0, nextName: '', next: null } }
@@ -127,7 +127,7 @@ const M = {
 if (import.meta.env.DEV && typeof window !== 'undefined') queueMicrotask(() => (window.__trainLive = trainLive))
 export function Trains({ trainNet, lines, stations = [] }) {
   const net = useMemo(() => {
-    const n = buildTramNet(trainNet, lines, 'tren')
+    const n = buildTramNet(trainNet, lines, ['tren', 'subte'])
     // Las vías de entrada a las estaciones centrales son de todas las líneas que pasan por ahí
     for (const l of n.lines)
       for (let go = true; go; ) {
@@ -143,7 +143,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
     const rnd = mulberry(53)
     const trains = []
     const spawn = (ti, d, dir, line) => {
-      const tr = { ti, d, dir, v: 0, pause: rnd() * 6, lastStop: -1, line, vmax: VMAX[net.lines[line]?.type || 'local'] || 22 }
+      const tr = { ti, d, dir, v: 0, pause: rnd() * 6, lastStop: -1, line, sub: !!net.T[ti]?.sub, vmax: VMAX[net.lines[line]?.type || 'local'] || 22 }
       resetTrail(tr, net)
       trains.push(tr)
     }
@@ -151,7 +151,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
       net.lines.forEach((l, li) => {
         const ts = [...l.set]
         const tot = ts.reduce((t, i) => t + net.T[i].total, 0)
-        const n = Math.max(1, Math.min(4, Math.round(tot / 1800)))
+        // Subte: más seguido (una formación cada ~600 m de línea, máx. 6)
+        const n = l.sub ? Math.max(2, Math.min(6, Math.round(tot / 600))) : Math.max(1, Math.min(4, Math.round(tot / 1800)))
         for (let k = 0; k < n; k++) {
           // Un lugar libre: si en esa vía ya hay un tren (otra línea que la comparte), la siguiente vía de la línea
           // o corrido; si no, no lo pone (antes dos trenes nacían encimados y viajaban juntos)
@@ -159,7 +160,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           for (let m = 0; m < ts.length && !placed; m++) {
             const ti = ts[(Math.floor((k / n) * ts.length) + m) % ts.length]
             const T = net.T[ti]
-            for (const d of [T.total / 2, T.total * 0.15, T.total * 0.85]) {
+            for (const d of l.sub ? [0.5, 0.15, 0.85, 0.33, 0.67, 0.05, 0.95].map((f) => T.total * f) : [T.total / 2, T.total * 0.15, T.total * 0.85]) {
               if (T.total < LEN + 20) break
               if (trains.some((o) => o.ti === ti && Math.abs(o.d - d) < LEN + 60)) continue
               spawn(ti, d, k % 2 ? -1 : 1, li)
@@ -181,6 +182,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
     for (const t of net.T) {
       t.stops = []
       for (const s of stations) {
+        // Las estaciones de subte son solo del subte (y las de tren, solo del tren)
+        if (!!s.sub !== !!t.sub) continue
         let best = null
         for (let i = 1; i < t.pts.length; i++) {
           const A = t.pts[i - 1]
@@ -449,6 +452,8 @@ export function trainAt(ray, maxT = Infinity) {
   let best = null
   for (const tr of trainLive.trains) {
     for (const s of tr.secs || []) {
+      // Subte: desde arriba no se elige (está bajo tierra); caminando por la estación sí
+      if (tr.sub && o.y > s.y + 9) continue
       const vx = s.x - o.x
       const vy = s.y + 2.2 - o.y
       const vz = s.z - o.z

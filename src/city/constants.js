@@ -167,6 +167,7 @@ export const VARIANTS = {
     { id: 'chica', label: 'Estación chica', w: 20, d: 14, h: 6 },
   ],
   subte: [
+    { id: 'estacion', label: 'Estación subterránea (boca en la vereda, escaleras fijas y mecánicas, ascensores)', w: 13, d: 2.6, h: 1.1, walk: true },
     { id: 'central', label: 'Estación central', w: 24, d: 20, h: 7 },
     { id: 'entrada', label: 'Boca de subte', w: 5, d: 3, h: 1.1, walk: true },
   ],
@@ -567,7 +568,7 @@ export const rowSpacing = (type, variant) => {
   if (v == null) return 0
   return typeof v === 'number' ? v : v[variant || DEFAULT_VARIANTS[type]] || Math.max(...Object.values(v))
 }
-export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', concesionaria: 'autos', peluqueria: 'unisex', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', estadio: 'futbol_grande', club: 'barrio', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'central', colectivo: 'central', tranvia: 'central' }
+export const DEFAULT_VARIANTS = { casas: 'mezcla', edificios: 'mezcla', comercios: 'mezcla', restaurante: 'parrilla', banco: 'clasico', teatro: 'austro', cine: 'paris', mastil: 'ar', bar: 'cerveceria', disco: 'latino', supermercado: 'super', shopping: 'mediano', concesionaria: 'autos', peluqueria: 'unisex', mala: 'mediano', industria: 'mezcla', puente: 'arco', comisaria: 'chica', salud: 'salita', hotel: 'mediano_clasico', estadio: 'futbol_grande', club: 'barrio', servicio: 'nafta_mediana', estacionamiento: 'abierto', bomberos: 'chica', obelisco: 'buenosaires', parque: 'verde', agua: 'lago', montana: 'rocosa', bosque: 'mixto', arbol: 'redondo', puesto: 'mercado', carruaje: 'carroza', barco: 'barcaReal', torre: 'austro', puerta: 'medievalPrincipal', estatua: 'austro', fuente: 'imperial', castillo: 'praga', muralla: 'medieval', sendero: 'austro', costanera: 'paris', rotonda: 'calle', senal: 'pare', semaforo: 'brazo', luminaria: 'clasica', barrera: 'hormigon', pasoBajo: 'tren', calle: 'calle', via: 'tranviaCalle', pasoTipo: 'calle', aeropuerto: 'internacional', puerto: 'cruceros', carril: 'tranvia', tren: 'central', subte: 'estacion', colectivo: 'central', tranvia: 'central' }
 
 // Épocas para cualquier manzana con edificios
 export const ERAS = [{ id: 'mezcla', label: 'Mezcla' }, ...STYLE_ERAS, { id: 'original', label: 'Original' }]
@@ -687,7 +688,7 @@ export const TOOLS = [
   placeTool('bar', 'Elegí el estilo y hacé clic en una manzana'),
   placeTool('disco', 'Elegí el estilo y hacé clic en una manzana: al acercarte se escucha la música'),
   placeTool('tren', 'Elegí central o chica y hacé clic en una manzana (se acomoda a la calle)'),
-  placeTool('subte', 'Estación central en una manzana, o boca de subte sobre la vereda'),
+  placeTool('subte', 'Estación subterránea: poné la boca en la vereda; después armá la línea en 🧭 Líneas › Subte tocando las estaciones en orden (los túneles se hacen solos)'),
   placeTool('colectivo', 'Terminal en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
   placeTool('tranvia', 'Cochera central en una manzana, parada en la vereda, o parada en el medio de la calle (clic sobre la calle)'),
   { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Cuadra por cuadra: clic en cada esquina y la vía va siguiendo; Esc o doble clic termina. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },

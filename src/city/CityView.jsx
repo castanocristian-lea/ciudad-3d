@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Html } from '@react-three/drei'
-import { CAR_KIND_LIST, CAR_LOD_D, CUT_N, carGeos, carGeosLo, cityUniforms, cutUniforms, materials, geometries, sameCar, setLampLights, withGround } from './materials'
+import { CAR_KIND_LIST, CAR_LOD_D, CUT_N, carGeos, carGeosLo, cityUniforms, cutUniforms, materials, geometries, sameCar, setLampLights, subUniforms, SUB_N, withGround } from './materials'
 import { BASE_Y, SEG, WATER_Y, WORLD } from './constants'
 import { heightAt, terrainDirty } from './model'
 import { Signals, Traffic, live } from './Traffic'
@@ -212,6 +212,36 @@ function Uplights({ items }) {
       <instancedMesh key={'fx' + items.length} ref={fixes} args={[upFixGeo, upFixMat, items.length]} frustumCulled={false} raycast={() => null} />
     </>
   )
+}
+
+// Subte: luces fijas (tubos y paneles, siempre prendidos) y zonas sin faldones (las más cercanas a la cámara)
+const lightBoxMat = new THREE.MeshBasicMaterial({ color: '#fff3dc', toneMapped: false })
+// Piezas del subte: material liso (sin los sillares/tejas que el material de la ciudad le pone a lo grande y gris)
+const subMat = new THREE.MeshStandardMaterial({ roughness: 0.82, envMapIntensity: 0.3 })
+function SubZones({ zones }) {
+  const last = useRef(-1)
+  useFrame(({ camera, clock }) => {
+    const t = clock.elapsedTime
+    if (t - last.current < 0.5) return
+    last.current = t
+    const U = subUniforms
+    if (!zones?.length) {
+      U.uSubN.value = 0
+      return
+    }
+    const c = camera.position
+    const near = zones.length <= SUB_N ? zones : [...zones].sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z)).slice(0, SUB_N)
+    let top = -1e9
+    near.forEach((z, i) => {
+      U.uSubA.value[i].set(z.x, z.z, z.c, z.s)
+      U.uSubB.value[i].set(z.hw, z.hd, z.y0, z.y1)
+      top = Math.max(top, z.y1)
+    })
+    U.uSubN.value = near.length
+    U.uSubTop.value = top
+  })
+  useEffect(() => () => void (subUniforms.uSubN.value = 0), [])
+  return null
 }
 
 // Canchas iluminadas de noche (L.fieldLights {x,y,z,w,d,ry}): plano aditivo blanco con borde suave sobre el piso de
@@ -1529,6 +1559,9 @@ export function CityView({ layout, road, hoverId, showNames, hideCar }) {
       <Instanced items={discsPlain} geometry={geometries.disc} material={materials.asphalt} map={discMap} castShadow={false} />
       <Uplights items={layout.uplights || []} />
       <FieldLights items={layout.fieldLights || []} />
+      <SubZones zones={layout.subteZones} />
+      {!!layout.subBoxes?.length && <Chunked items={layout.subBoxes} geometry={geometries.box} material={subMat} map={boxMap} castShadow={false} receiveShadow={false} />}
+      {!!layout.lightBoxes?.length && <Instanced items={layout.lightBoxes} geometry={geometries.box} material={lightBoxMat} map={boxMap} castShadow={false} receiveShadow={false} />}
       <Smoke items={layout.smoke || []} />
       <LampLights lamps={layout.lamps} />
       <Instanced items={discsPaved} geometry={geometries.disc} material={materials.cobble} map={discMap} castShadow={false} />

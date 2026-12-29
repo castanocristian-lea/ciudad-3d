@@ -11,7 +11,7 @@ export const NETS = [
   { id: 'tranvia', label: 'Tranvía', icon: '🚋', color: '#ef5350', road: (r) => r.rail === 'tranvia' || r.lane === 'tranvia', stop: 'tranvia' },
   { id: 'tren', label: 'Tren', icon: '🚆', color: '#ba68c8', road: (r) => r.rail === 'tren' || r.lane === 'tren', stop: 'tren' },
   { id: 'colectivo', label: 'Colectivos (pronto)', icon: '🚌', color: '#ffb300', road: (r) => r.lane === 'colectivo' || r.lane === 'bus', stop: 'colectivo' },
-  { id: 'subte', label: 'Subte (pronto)', icon: '🚇', color: '#29b6f6', road: (r) => r.rail === 'subte' || r.lane === 'subte', stop: 'subte' },
+  { id: 'subte', label: 'Subte', icon: '🚇', color: '#29b6f6', road: (r) => r.rail === 'subte' || r.lane === 'subte', stop: 'subte' },
 ]
 
 // Rectángulo negro semitransparente sobre toda la pantalla (dibujado después de la ciudad)
@@ -49,7 +49,7 @@ export function NetOverlay({ layout, places, net }) {
   const N = NETS.find((n) => n.id === net)
   const data = useMemo(() => {
     if (!N) return null
-    const roads = layout.roads.filter(N.road)
+    const roads = N.id === 'subte' ? layout.subteRoutes || [] : layout.roads.filter(N.road)
     const lines = ribbon(roads.map((r) => r.pts), 1.6)
     const stops = N.stop ? Object.values(places || {}).filter((p) => p.type === N.stop) : []
     return { lines, stops }

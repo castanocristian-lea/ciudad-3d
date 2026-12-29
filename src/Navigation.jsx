@@ -104,7 +104,7 @@ export function Navigation({ terrain, walking, onWalk }) {
       camera.lookAt(t)
     }
     // Nunca bajo el pasto ni bajo el agua
-    if (terrain) {
+    if (terrain && !(import.meta.env.DEV && window.__noClamp)) {
       const g = Math.max(0, heightAt(terrain, camera.position.x, camera.position.z))
       if (camera.position.y < g + 4) (camera.position.y = g + 4), (changed = true)
       const gt = heightAt(terrain, t.x, t.z)

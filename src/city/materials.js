@@ -193,6 +193,17 @@ export const cutUniforms = {
   // Recuadro que cubre la máscara (x0, z0, lado): solo la zona con trincheras → píxeles de centímetros, no de 7 m
   uCutBox: { value: new THREE.Vector3(-WORLD / 2, -WORLD / 2, WORLD) },
 }
+// Subte (29/12): volúmenes subterráneos (vestíbulos, pasillos, hueco de la boca) donde los faldones de calles y
+// veredas (que bajan hasta BASE_Y) no se dibujan. CityView SubZones carga los SUB_N más cercanos a la cámara.
+export const SUB_N = 48
+export const subUniforms = {
+  uSubN: { value: 0 },
+  uSubTop: { value: -1e9 },
+  uSubA: { value: Array.from({ length: SUB_N }, () => new THREE.Vector4()) },
+  uSubB: { value: Array.from({ length: SUB_N }, () => new THREE.Vector4()) },
+}
+const SUB_GLSL = `uniform int uSubN; uniform float uSubTop; uniform vec4 uSubA[${SUB_N}]; uniform vec4 uSubB[${SUB_N}];`
+const SUB_TEST = (pos) => `if (uSubN > 0 && ${pos}.y < uSubTop) { for (int si = 0; si < ${SUB_N}; si++) { if (si >= uSubN) break; vec4 sA = uSubA[si]; vec4 sB = uSubB[si]; vec2 sdd = ${pos}.xz - sA.xy; if (abs(sdd.x * sA.z - sdd.y * sA.w) < sB.x && abs(sdd.x * sA.w + sdd.y * sA.z) < sB.y && ${pos}.y > sB.z && ${pos}.y < sB.w) discard; } }`
 const CUT_GLSL = `uniform sampler2D uCut; uniform sampler2D uCutIdx; uniform float uCutG; uniform float uCutOn; uniform vec3 uCutBox;`
 const CUT_TEST = (pos) => `if (uCutOn > 0.5) { vec2 cuv = (${pos}.xz - uCutBox.xy) / uCutBox.z; if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) { vec2 ctg = cuv * uCutG; vec2 cti = floor(ctg); vec4 cix = texture2D(uCutIdx, (cti + 0.5) / 128.0); if (cix.b > 0.5) { vec2 cau = (floor(cix.rg * 255.0 + 0.5) + (1.0 + (ctg - cti) * 254.0) / 256.0) / 16.0; if (texture2D(uCut, cau).r > 0.5) discard; } } }`
 
@@ -351,6 +362,7 @@ function withGround(mat, kind) {
     shader.uniforms.uCutBox = cutUniforms.uCutBox
     shader.uniforms.uCutIdx = cutUniforms.uCutIdx
     shader.uniforms.uCutG = cutUniforms.uCutG
+    Object.assign(shader.uniforms, subUniforms)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGPos;\nvarying vec3 vGNrm;')
       .replace(
@@ -370,6 +382,7 @@ function withGround(mat, kind) {
         varying vec3 vGPos;
         varying vec3 vGNrm;
         ${CUT_GLSL}
+        ${SUB_GLSL}
         float gHash(vec2 p){ p = mod(p, 1021.0); return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float gNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(gHash(i), gHash(i+vec2(1,0)), f.x), mix(gHash(i+vec2(0,1)), gHash(i+vec2(1,1)), f.x), f.y); }`,
@@ -381,7 +394,7 @@ function withGround(mat, kind) {
         // Metros por píxel: cada detalle más chico que ~2 píxeles se apaga (si no, "chispea" al mover la cámara)
         float gPx = length(fwidth(gq));
         #define GF(f) (1.0 - smoothstep(0.2, 0.5, gPx * (f)))
-        ${kind === 'terrain' ? CUT_TEST('vGPos') : ''}
+        ${kind === 'terrain' ? CUT_TEST('vGPos') : SUB_TEST('vGPos')}
         ${
           kind === 'grass'
             ? `float gn = gNoise(gq * 0.08) * 0.6 + mix(0.5, gNoise(gq * 0.5), GF(0.5)) * 0.3 + mix(0.5, gNoise(gq * 3.0), GF(3.0)) * 0.1;

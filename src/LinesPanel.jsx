@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { deleteLine, deriveEdges, saveLine } from './city/model'
+import { deleteLine, deriveEdges, saveLine, saveSubteLine } from './city/model'
+import { lineLetter } from './city/subte'
 import { draftKeys, lineDraft, useLineDraft } from './city/lineDraft'
 import { LINE_COLORS, lineColor } from './city/transit'
 import Timetable from './Timetable'
@@ -9,6 +10,7 @@ const KINDS = [
   { id: 'tren', label: '🚆 Trenes' },
   { id: 'tranvia', label: '🚋 Tranvías' },
   { id: 'colectivo', label: '🚌 Colectivos' },
+  { id: 'subte', label: '🚇 Subte' },
 ]
 const TYPES = [
   { id: 'rapido', label: '⚡ Rápido', hint: 'para en las estaciones centrales y en las que toques al armarla (con menos de 2 centrales para en todas), 130 km/h' },
@@ -17,7 +19,18 @@ const TYPES = [
 ]
 const PALETTE = ['#d32f2f', '#1976d2', '#388e3c', '#f9a825', '#7b1fa2', '#00838f', '#ef6c00', '#5d4037', '#c2185b', '#455a64']
 
-function lengthOf(doc, keys) {
+// Subte: largo aproximado entre estaciones (el túnel real curva un poco)
+function subteLen(doc, ids) {
+  let m = 0
+  for (let i = 1; i < ids.length; i++) {
+    const A = doc.places?.[ids[i - 1]]
+    const B = doc.places?.[ids[i]]
+    if (A && B) m += Math.hypot(A.x - B.x, A.z - B.z)
+  }
+  return m
+}
+function lengthOf(doc, keys, l) {
+  if (l?.kind === 'subte') return subteLen(doc, l.stations || [])
   const E = deriveEdges(doc)
   let m = 0
   for (const k of keys) {
@@ -42,7 +55,8 @@ export default function LinesPanel({ doc, apply }) {
         .sort((a, b) => a[1].num - b[1].num),
     [doc.lines, D.kind],
   )
-  const draft = useMemo(() => draftKeys(doc, D.kind, D.stops), [doc, D.kind, D.stops])
+  const sub = D.kind === 'subte'
+  const draft = useMemo(() => (sub ? { keys: [], broken: false } : draftKeys(doc, D.kind, D.stops)), [doc, D.kind, D.stops, sub])
   const start = (id) => {
     const l = id ? doc.lines[id] : null
     setForm({ id, name: l?.name || '', type: l?.type || (D.kind === 'tren' ? 'local' : undefined), color: l?.color || '' })
@@ -53,6 +67,19 @@ export default function LinesPanel({ doc, apply }) {
     lineDraft.set({ stops: [], stations: [], editing: null })
   }
   const save = () => {
+    if (sub) {
+      const stations = D.stops.length >= 2 ? D.stops : form.id ? doc.lines[form.id].stations : []
+      if (!stations?.length) return
+      let newId = null
+      apply((d) => {
+        const r = saveSubteLine(d, { id: form.id, stations, name: form.name.trim() || undefined, color: form.color || undefined })
+        newId = r.id
+        return r.doc
+      })
+      setForm(null)
+      lineDraft.set({ stops: [], stations: [], editing: null, show: newId })
+      return
+    }
     const keys = D.stops.length >= 2 ? draft.keys : form.id ? doc.lines[form.id].keys : []
     if (!keys.length) return
     let newId = null
@@ -86,7 +113,7 @@ export default function LinesPanel({ doc, apply }) {
       {!form && (
         <>
           <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
-            {!lines.length && <div className="text-white/45">Todavía no hay líneas de este tipo. Trazá vías y se arman solas, o creá una con el botón de abajo.</div>}
+            {!lines.length && <div className="text-white/45">{sub ? 'Todavía no hay líneas de subte. Poné estaciones (Transporte › Subte) y creá la línea con el botón de abajo.' : 'Todavía no hay líneas de este tipo. Trazá vías y se arman solas, o creá una con el botón de abajo.'}</div>}
             {lines.map(([id, l]) => (
               <div
                 key={id}
@@ -94,13 +121,14 @@ export default function LinesPanel({ doc, apply }) {
                 className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 ${D.show === id ? 'bg-white/20' : 'bg-white/5 hover:bg-white/10'}`}
               >
                 <span className="inline-block h-3 w-3 shrink-0 rounded-full" style={{ background: l.color || lineColor(l.num) }} />
-                <span className="font-semibold">Línea {l.num}</span>
+                <span className="font-semibold">Línea {sub ? lineLetter(l.num) : l.num}</span>
                 <span className="truncate text-white/60">
                   {l.name || ''}
-                  {l.type && D.kind === 'tren' ? ` · ${TYPES.find((t) => t.id === l.type)?.label || l.type}` : ''} · {km(lengthOf(doc, l.keys))}
+                  {l.type && D.kind === 'tren' ? ` · ${TYPES.find((t) => t.id === l.type)?.label || l.type}` : ''} · {km(lengthOf(doc, l.keys, l))}
+                  {sub ? ` · ${(l.stations || []).length} estaciones` : ''}
                 </span>
                 <span className="ml-auto flex gap-1">
-                  {D.kind !== 'colectivo' && (
+                  {D.kind !== 'colectivo' && !sub && (
                     <button title="Horarios" onClick={(e) => (e.stopPropagation(), setTt(id))} className="rounded bg-white/10 px-1.5 hover:bg-white/25">
                       🕒
                     </button>
@@ -131,7 +159,7 @@ export default function LinesPanel({ doc, apply }) {
       )}
       {form && (
         <div className="space-y-2 rounded-md bg-white/5 p-2">
-          <div className="font-semibold">{form.id ? `Cambiar línea ${doc.lines[form.id]?.num}` : 'Nueva línea'}</div>
+          <div className="font-semibold">{form.id ? `Cambiar línea ${sub ? lineLetter(doc.lines[form.id]?.num) : doc.lines[form.id]?.num}` : 'Nueva línea'}</div>
           <input
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -154,10 +182,18 @@ export default function LinesPanel({ doc, apply }) {
             ))}
           </div>
           <div className="rounded bg-black/30 p-2 text-[11px]">
-            <b>Recorrido:</b> hacé clic en el mapa, en orden, sobre la estación o punto de vía donde empieza, por dónde pasa y donde termina. Sigue solo las vías.
+            {sub ? (
+              <>
+                <b>Recorrido:</b> tocá las estaciones de subte en orden, de una punta a la otra. Los túneles, las curvas y la profundidad (también por debajo de los ríos) se hacen solos.
+              </>
+            ) : (
+              <>
+                <b>Recorrido:</b> hacé clic en el mapa, en orden, sobre la estación o punto de vía donde empieza, por dónde pasa y donde termina. Sigue solo las vías.
+              </>
+            )}
             <div className="mt-1 text-white/70">
-              {D.stops.length} {D.stops.length === 1 ? 'punto' : 'puntos'}
-              {D.stops.length >= 2 && ` · ${km(lengthOf(doc, draft.keys))}`}
+              {D.stops.length} {sub ? (D.stops.length === 1 ? 'estación' : 'estaciones') : D.stops.length === 1 ? 'punto' : 'puntos'}
+              {D.stops.length >= 2 && ` · ${km(sub ? subteLen(doc, D.stops) : lengthOf(doc, draft.keys))}`}
               {draft.broken && <span className="text-rose-300"> · un tramo no tiene vía que lo una</span>}
               {form.id && D.stops.length < 2 && ' · sin puntos nuevos queda el recorrido de antes'}
             </div>

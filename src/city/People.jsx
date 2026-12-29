@@ -187,7 +187,7 @@ export function buildWalkNet(doc, layout) {
   for (const f of layout.walkFloors || []) floors.push({ ...f, ry: f.ry || 0 })
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
   const block = new Map()
-  const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || [])]
+  const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || []), ...(layout.subBoxes || [])]
   for (const b of solid) {
     if (!b || !(b.h > 0.6) || !(b.w > 0) || !(b.d > 0)) continue
     const r = Math.hypot(b.w, b.d) / 2
@@ -216,7 +216,7 @@ export function buildWalkNet(doc, layout) {
   const homes = [...(layout?.houses || []), ...(layout?.towers || [])]
   const hs = Math.max(1, Math.floor(homes.length / 700))
   for (let i = 0; i < homes.length; i += hs) dests.push({ kind: 'home', x: homes[i].x, z: homes[i].z })
-  return { lines, bands, areas, floors, block, gy, low: lowSegs, dens: layout?.densAt, dests }
+  return { lines, bands, areas, floors, block, gy, low: lowSegs, dens: layout?.densAt, dests, holes: layout.walkHoles || [] }
 }
 
 const inRect = (a, x, z, m = 0) => {
@@ -246,7 +246,9 @@ export function walkFree(net, x, z, fromY) {
 // techo de una caja/edificio); null si ahí hay algo que choca a la altura del cuerpo (de y + 0,45 a y + 1,6)
 export function standOn(net, x, z, y, step = 0.5) {
   if (!net) return null
-  let best = walkAt(net, x, z, y + step)
+  // Hueco de una boca de subte: ahí no hay vereda ni terreno, solo los escalones
+  const hole = (net.holes || []).some((h) => inRect(h, x, z) && y < h.y1)
+  let best = hole ? null : walkAt(net, x, z, y + step)
   for (const f of net.floors || []) if (inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
   // Calzada de bajo nivel (trinchera): piso real abajo del terreno
   for (const s of net.low || []) {
@@ -259,7 +261,7 @@ export function standOn(net, x, z, y, step = 0.5) {
     const cy = s.a.y + (s.b.y - s.a.y) * t + 0.05
     if (cy <= y + step && (best == null || cy > best)) best = cy
   }
-  if (best == null) {
+  if (best == null && !hole) {
     const g = net.gy(x, z)
     // En la trinchera el terreno de arriba no es piso (antes la persona aparecía arriba de golpe)
     if (g > WATER_Y + 0.15 && (g <= y + step + 0.6 || !(net.low || []).length)) best = g + 0.02

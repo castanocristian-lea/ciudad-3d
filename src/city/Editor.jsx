@@ -382,9 +382,11 @@ function LinePreview({ doc }) {
       }
       return pts
     }
+    const stPts = (ids) => (ids || []).map((id) => doc.places?.[id]).filter(Boolean).map((q) => [q.x, (q.y || 0) + 3, q.z])
     const l = D.show && doc.lines?.[D.show]
-    if (l) out.push({ pts: toPts(l.keys), color: l.color || lineColor(l.num), w: 8, label: l.name || 'Línea ' + l.num })
-    if (D.editing && D.stops.length > 1) out.push({ pts: toPts(draftKeys(doc, D.kind, D.stops).keys), color: '#ffe14d', w: 9 })
+    if (l?.kind === 'subte') out.push({ pts: stPts(l.stations), color: l.color || lineColor(l.num), w: 8, label: l.name || 'Línea ' + String.fromCharCode(64 + l.num) })
+    else if (l) out.push({ pts: toPts(l.keys), color: l.color || lineColor(l.num), w: 8, label: l.name || 'Línea ' + l.num })
+    if (D.editing && D.stops.length > 1) out.push({ pts: D.kind === 'subte' ? stPts(D.stops) : toPts(draftKeys(doc, D.kind, D.stops).keys), color: '#ffe14d', w: 9 })
     return out.filter((p) => p.pts.length > 1)
   }, [doc, D])
   return (
@@ -406,7 +408,7 @@ function LinePreview({ doc }) {
       ))}
       {D.editing &&
         D.stops.map((n, i) => {
-          const N = doc.nodes[n]
+          const N = D.kind === 'subte' ? doc.places?.[n] : doc.nodes[n]
           if (!N) return null
           return (
             <group key={n + i} position={[N.x, (N.y || 0) + 6, N.z]}>
@@ -1672,6 +1674,18 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const D = lineDraft.get()
       const p = groundPoint(e)
       if (!D.editing || !p) return
+      if (D.kind === 'subte') {
+        // Subte: la estación de subte más cercana al clic (≤ 80 m)
+        let best = null
+        let bd = 80
+        for (const [id, q] of Object.entries(docRef.current.places || {})) {
+          if (q.type !== 'subte' || q.variant !== 'estacion') continue
+          const dd = Math.hypot(q.x - p.x, q.z - p.z)
+          if (dd < bd) (bd = dd), (best = id)
+        }
+        if (best && D.stops[D.stops.length - 1] !== best) lineDraft.set({ stops: [...D.stops, best] })
+        return
+      }
       const r = trackPointNode(docRef.current, D.kind, p.x, p.z)
       const n = r?.id
       if (r && r.doc !== docRef.current) {

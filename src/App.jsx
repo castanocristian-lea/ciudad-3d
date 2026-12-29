@@ -166,7 +166,8 @@ export default function App() {
     const l = lineShow && doc?.lines?.[lineShow]
     if (!l || driving || walking) return
     const pts = []
-    for (const k of l.keys) {
+    if (l.kind === 'subte') for (const s of l.stations || []) if (doc.places?.[s]) pts.push({ x: doc.places[s].x, y: doc.places[s].y || 0, z: doc.places[s].z })
+    for (const k of l.kind === 'subte' ? [] : l.keys) {
       const [a, b] = k.split('|')
       for (const q of sampleEdge(doc, a, b) || []) pts.push({ x: q.x, y: q.y || 0, z: q.z })
     }
@@ -407,7 +408,7 @@ export default function App() {
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Paradas de tranvía (los tranvías frenan ahí)
-  const trainStations = useMemo(() => Object.entries(doc?.places || {}).filter(([, q]) => q.type === 'tren').map(([id, q]) => ({ ...(layout?.platCenter?.[id] || { x: q.x, z: q.z }), id, name: q.name, central: (q.variant || 'central') === 'central' })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  const trainStations = useMemo(() => Object.entries(doc?.places || {}).filter(([, q]) => q.type === 'tren').map(([id, q]) => ({ ...(layout?.platCenter?.[id] || { x: q.x, z: q.z }), id, name: q.name, central: (q.variant || 'central') === 'central' })).concat(layout?.subteStops || []), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central').map((q) => ({ x: q.x, z: q.z, name: q.name })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const askName = useCallback((kind, id) => {

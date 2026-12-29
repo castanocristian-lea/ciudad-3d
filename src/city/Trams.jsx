@@ -39,7 +39,7 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, station: r.station, next: [[], []] })
+    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, station: r.station, sub: !!r.subte, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {
@@ -56,11 +56,11 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
   const byKey = {}
   T.forEach((t, i) => (byKey[t.key] = i))
   const lines = []
-  for (const [lid, l] of Object.entries(docLines || {}).filter(([, l]) => (l.kind || 'tranvia') === kind).sort((a, b) => a[1].num - b[1].num)) {
+  for (const [lid, l] of Object.entries(docLines || {}).filter(([, l]) => [].concat(kind).includes(l.kind || 'tranvia')).sort((a, b) => a[1].num - b[1].num)) {
     const set = new Set(l.keys.map((k) => byKey[k]).filter((i) => i !== undefined))
     if (!set.size) continue
     for (const i of set) (T[i].lines ||= []).push(lines.length)
-    lines.push({ id: lid, num: l.num, set, type: l.type || 'local', color: l.color, name: l.name, extra: l.stops || [] })
+    lines.push({ id: lid, num: l.num, set, type: l.type || (l.kind === 'subte' ? 'subte' : 'local'), sub: l.kind === 'subte', color: l.color, name: l.name, extra: l.stops || [] })
   }
   return { T, links, lines }
 }

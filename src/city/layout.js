@@ -86,6 +86,7 @@ function roundIsland(L, ro, y, r) {
 import { mulberry32, pick, range } from './random'
 import { ROUNDABOUT, deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
+import { buildSubte } from './subte'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -1367,6 +1368,7 @@ export function buildLayout(doc) {
     else if (p.type === 'bosque' || p.type === 'selva') forest(rnd, p, L, id, doc.terrain)
     else if (p.type === 'supermercado') supermarket(rnd, p, L, id)
     else if (p.type === 'shopping') shoppingMall(rnd, p, L, id)
+    else if (p.type === 'subte' && p.variant === 'estacion') addPlaceMeta(L, id, p, placeFrame(p), 13, 3, 2.6)
     else if (STATIONS[p.type]) station(rnd, p, L, id)
     else if (p.type === 'comisaria') police(rnd, p, L, id)
     else if (p.type === 'salud') health(rnd, p, L, id)
@@ -1967,6 +1969,7 @@ export function buildLayout(doc) {
   unhideSigns(L)
   lampsUnderRoofs(L)
   L.trainNet = buildTrainNet(L)
+  buildSubte(doc, L, { roadNear, placeFrame })
   L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
   for (const t of L.tramNet.tracks) {
