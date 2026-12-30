@@ -142,7 +142,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
       for (let go = true; go; ) {
         go = false
         n.T.forEach((t, i) => {
-          if (!t.station || l.set.has(i)) return
+          // Vías de taller: no son de ninguna línea (los trenes de línea no entran; se entra manejando)
+          if (!t.station || t.yard || l.set.has(i)) return
           for (const j of l.set) if ([n.T[j].a, n.T[j].b].some((x) => x === t.a || x === t.b)) (l.set.add(i), (go = true))
         })
       }

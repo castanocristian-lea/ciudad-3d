@@ -1395,6 +1395,7 @@ export function buildLayout(doc) {
     else if (p.type === 'salud') health(rnd, p, L, id)
     else if (p.type === 'hotel') hotel(rnd, p, L, id)
     else if (p.type === 'estadio' || p.type === 'club') sportsVenue(rnd, p, L, id, doc)
+    else if (p.type === 'tallerTren' || p.type === 'tallerSubte') railDepot(rnd, p, L, id)
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
@@ -4241,7 +4242,7 @@ function buildTrainNet(L) {
   const tracks = []
   for (const r of L.roads) {
     if (!(r.rail === 'tren' || r.lane === 'tren') || !r.pts || r.pts.length < 2 || !r.a) continue
-    tracks.push({ key: r.key, a: r.a, b: r.b, pts: r.pts, off: r.off || (r.rail ? 2.2 : (r.half || 5) / 2), cuts: [0, 0], station: r.station })
+    tracks.push({ key: r.key, a: r.a, b: r.b, pts: r.pts, off: r.off || (r.rail ? 2.2 : (r.half || 5) / 2), cuts: [0, 0], station: r.station, ...(L.__yards?.has(r.station) ? { yard: true } : {}) })
   }
   const at = {}
   tracks.forEach((t, i) => {
@@ -9303,6 +9304,118 @@ function connectDriveAreas(L, doc) {
 // Playa de hormigón, techo (marquesina) con banda de color e iluminación, islas con surtidores (rojos, con visor) y/o
 // cargadores (verdes, con pantalla y cable), minimercado con vidriera, cartel de precios en un tótem, autos cargando;
 // la grande suma lavadero, aire y agua y (eléctrica) café con mesas.
+// Talleres (30/12): nave de ladrillo con lucernarios, vías adentro (tren: las de connectStations, que dibuja
+// addRailTrack; subte: el recorrido de la línea por el medio + 2 vías de estacionamiento que se dibujan acá), fosas de
+// inspección, puente grúa, formaciones estacionadas del color de las líneas, oficinas adelante y cartel. Se entra por
+// atrás (−z), el frente (+z) con oficinas.
+export const depotTracks = (p) => {
+  const w = p.w || PLACES[p.type].w
+  if (p.type === 'tallerSubte') return [-9, -2, 2, 9]
+  const plat = []
+  for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) plat.push(lx)
+  const axes = plat.filter((_, k) => k % 2 === 1)
+  if (!axes.length) axes.push(plat[0] + 3.5)
+  return axes.flatMap((a) => [a - 3.5, a + 3.5])
+}
+function railDepot(rnd, p, L, id) {
+  const { w, d, h } = sizeOf(p)
+  const T = placeFrame(p)
+  const y = p.y || 0
+  const sub = p.type === 'tallerSubte'
+  ;(L.__yards ||= new Set()).add(id)
+  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), keep: true })
+  const BRICK = '#9c4a35'
+  const H = h - 2.5
+  const xs = depotTracks(p)
+  // Piso de hormigón (fino: los rieles quedan arriba) y fosas de inspección entre los rieles
+  B(0, 0, w, d, -0.05, 0.07, '#a9a6a0')
+  for (const tx of xs) B(tx, 0, 0.9, d - 10, 0.02, 0.006, '#1c1d1f')
+  // Paredes: costados con ventanal corrido, frente cerrado, atrás con un portón por vía
+  for (const sd of [-1, 1]) {
+    B(sd * (w / 2 - 0.15), 0, 0.3, d, 0, H, BRICK)
+    B(sd * (w / 2 - 0.02), 0, 0.06, d - 6, 3.2, 2.6, '#9fb6c4')
+    for (let z = -d / 2 + 6; z < d / 2 - 3; z += 6) B(sd * (w / 2 + 0.02), z, 0.1, 0.25, 3.1, 2.8, '#6d3326')
+  }
+  B(0, d / 2 - 0.15, w, 0.3, 0, H, BRICK)
+  const gw = sub ? 4.6 : 5.4
+  const cuts = xs.map((x) => [x - gw / 2, x + gw / 2]).sort((a, b) => a[0] - b[0])
+  let u = -w / 2
+  for (const [a0, a1] of cuts) {
+    if (a0 > u + 0.05) B((u + a0) / 2, -d / 2 + 0.15, a0 - u, 0.3, 0, H, BRICK)
+    // Marco del portón a rayas amarillas y negras
+    for (const sx of [a0, a1]) for (let k = 0; k < 6; k++) B(sx, -d / 2 + 0.32, 0.22, 0.06, k * 0.9, 0.9, k % 2 ? '#1b1b1b' : '#f2c230')
+    u = Math.max(u, a1)
+  }
+  if (w / 2 > u + 0.05) B((u + w / 2) / 2, -d / 2 + 0.15, w / 2 - u, 0.3, 0, H, BRICK)
+  const top = sub ? 5.2 : 6.4
+  B(0, -d / 2 + 0.15, w, 0.3, top, H - top, BRICK)
+  // Techo con lucernarios y cornisa
+  B(0, 0, w + 0.6, d + 0.6, H, 0.5, '#5f6368')
+  for (let z = -d / 2 + 6; z < d / 2 - 4; z += 10) {
+    B(0, z, w - 3, 3, H + 0.5, 1.4, '#a9c4d6')
+    B(0, z - 1.6, w - 3, 0.2, H + 0.5, 1.5, '#4b4f54')
+  }
+  B(0, 0, w + 0.9, 0.4, H - 0.6, 0.6, '#7a3a2a')
+  // Columnas entre pares de vías y luces colgadas sobre cada vía
+  const mids = []
+  for (let i = 0; i < xs.length - 1; i++) if (xs[i + 1] - xs[i] > 4.5) mids.push((xs[i] + xs[i + 1]) / 2)
+  for (const mx of mids) for (let z = -d / 2 + 6; z < d / 2 - 3; z += 12) B(mx, z, 0.26, 0.26, 0, H, '#5b6066')
+  for (const tx of xs) for (let z = -d / 2 + 8; z < d / 2 - 3; z += 14) L.lamps.push({ ...T.W(tx, z), y: y + H - 1.2 - 5.85, bare: true })
+  // Puente grúa amarillo con sus carriles
+  for (const sd of [-1, 1]) B(sd * (w / 2 - 0.8), 0, 0.4, d - 2, H - 2.2, 0.4, '#3d4248')
+  const gz = -d * 0.12
+  B(0, gz, w - 1.4, 1.0, H - 1.9, 0.9, '#f2c230')
+  for (const sd of [-1, 1]) B(sd * (w / 2 - 0.8), gz, 0.8, 2.6, H - 2.0, 0.6, '#e0b020')
+  B(xs[1] ?? 0, gz, 1.2, 1.4, H - 2.8, 0.9, '#2b2b2b')
+  // Formaciones estacionadas (no en las vías por donde entra el subte; en el tren queda una de cada tres libre)
+  const coachL = sub ? 16.5 : 20.2
+  const nC = Math.max(2, Math.min(sub ? 5 : 5, Math.floor((d - 12) / (coachL + 0.6))))
+  xs.forEach((tx, k) => {
+    if (sub ? Math.abs(tx) < 3 : k % 3 === 2) return
+    if (rnd() < 0.15) return
+    const col = lineColor(1 + Math.floor(rnd() * 8))
+    const W2 = sub ? 2.6 : 2.9
+    const z0 = -d / 2 + 6 + coachL / 2
+    for (let c = 0; c < nC; c++) {
+      const z = z0 + c * (coachL + 0.6)
+      if (z + coachL / 2 > d / 2 - 3) break
+      // Caja con paredes finas (piezas gruesas claras las dibuja el material como sillares de piedra)
+      const Hc = sub ? 2.6 : 2.9
+      for (let b = -1; b <= 1; b += 2) B(tx + b * 0.8, z, 0.26, coachL * 0.9, 0.35, 0.55, '#2a2c2f')
+      for (const sd of [-1, 1]) {
+        B(tx + sd * (W2 / 2 - 0.12), z, 0.24, coachL, 0.9, Hc, '#e9ebee')
+        B(tx + sd * (W2 / 2 + 0.01), z, 0.04, coachL - 0.6, 0.95, 0.35, col)
+        B(tx + sd * (W2 / 2 + 0.01), z, 0.04, coachL - 1.6, 1.9, sub ? 0.9 : 1.0, '#2a3540')
+      }
+      for (const ez of [-1, 1]) B(tx, z + ez * (coachL / 2 - 0.12), W2 - 0.5, 0.24, 0.9, Hc, '#e9ebee')
+      B(tx, z, W2, coachL, 0.9 + Hc, 0.24, '#8f959b')
+      if (c % 2 === 0) B(tx, z - coachL * 0.25, 1.2, 2.2, sub ? 3.8 : 4.1, 0.4, '#7d838a')
+    }
+  })
+  // Vías de estacionamiento del taller de subte (las de la línea las dibuja el túnel)
+  if (sub)
+    for (const tx of xs) {
+      if (Math.abs(tx) < 3) continue
+      B(tx, 0, 2.4, d - 4, 0, 0.04, '#55524d')
+      for (const g of [-0.72, 0.72]) B(tx + g, 0, 0.08, d - 4, 0.04, 0.14, '#8e9297')
+    }
+  // Bancos de trabajo y estanterías contra los costados, cajas afuera
+  for (const sd of [-1, 1]) for (let z = -d / 2 + 10; z < d / 2 - 8; z += 18) {
+    B(sd * (w / 2 - 0.7), z, 0.8, 3, 0, 0.9, '#55606a')
+    B(sd * (w / 2 - 0.6), z + 4, 0.6, 2.4, 0, 2.2, '#3c78a8')
+  }
+  // Oficinas adelante (afuera del frente) con puertas y cartel
+  B(0, d / 2 + 2.6, w * 0.7, 5, 0, 4.2, '#d8d2c4')
+  B(0, d / 2 + 2.6, w * 0.7 + 0.3, 5.3, 4.2, 0.35, '#8b857a')
+  for (let lx = -w * 0.3; lx <= w * 0.3; lx += 3.2) B(lx, d / 2 + 5.12, 1.6, 0.06, 1.4, 1.3, '#9fb6c4')
+  B(0, d / 2 + 5.14, 1.8, 0.06, 0, 2.3, '#4a3b2c')
+  L.lamps.push({ ...T.W(0, d / 2 + 5.6), y: y + 3.1 - 5.85, bare: true })
+  L.signs.push({ ...T.W(0, d / 2 + 5.2), y: y + 4.7, ry: p.ry || 0, w: Math.min(w * 0.6, 18), h: 1.5, text: sub ? 'TALLERES · SUBTE GOVINDA' : 'TALLERES · TRANSPORTES NACIONALES GOVINDA', bg: '#14324f', fg: '#ffffff' })
+  L.signs.push({ ...T.W(0, -d / 2 - 0.1), y: y + top + 0.6, ry: (p.ry || 0) + Math.PI, w: Math.min(w * 0.6, 14), h: 1.2, text: sub ? 'TALLER SUBTE' : 'TALLER TNG', bg: '#14324f', fg: '#ffffff' })
+  for (let k = 0; k < 4; k++) B(w / 2 + 3, -d / 2 + 8 + k * 2.4, 1.6, 1.6, 0, 1.2 + (k % 2) * 0.6, k % 2 ? '#7a5c3a' : '#5d6d7e')
+  addPlaceMeta(L, id, p, T, w, d, h)
+}
+
 function fuelStation(rnd, p, L, id) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
@@ -11020,7 +11133,66 @@ function station(rnd, p, L, id) {
   } else if (p.type === 'tren') {
     longPlatform(B, glow, L, T, p, w, d, yp, id, y)
     if (yp > y + 1.5) elevAccess(L, T, B, w, d, y, yp, p)
-    B(0, d / 2 - 4, w * 0.6, 7, y, h, '#d8c3a5', L.houses)
+    // Edificio HUECO (30/12 "no te deja entrar"): se entra por los dos accesos de la calle, adentro boletería y sala de
+    // espera, y por atrás una puerta al andén; si el andén está a la misma altura, el piso del edificio está a la altura
+    // del andén (escalones en la vereda) y una losa lo une al andén (sin el hueco de pasto que había)
+    {
+      const bw = w * 0.6, bd = 7, bz = d / 2 - 4
+      const flat = yp <= y + 1.5
+      const fy = flat ? yp + 0.8 : y + 0.12
+      const WALL = '#d8c3a5'
+      const TH = 0.28
+      const zf = bz + bd / 2, zb = bz - bd / 2
+      // Piso + zócalo
+      B(0, bz, bw, bd, y, fy - y, '#cfc7b8')
+      B(0, bz, bw - 0.6, bd - 0.6, fy - 0.01, 0.012, '#b9ad97')
+      // Frente con los dos accesos (1,8 m) y fondo con la puerta al andén (2,4 m)
+      const wallX = (z, holes) => {
+        let u = -bw / 2
+        for (const [c0, c1] of holes.map((c) => [c[0] - c[1] / 2, c[0] + c[1] / 2]).sort((a, b) => a[0] - b[0])) {
+          if (c0 > u + 0.05) B((u + c0) / 2, z, c0 - u, TH, fy, h - (fy - y), WALL)
+          B((c0 + c1) / 2, z, c1 - c0, TH, fy + 2.6, h - (fy - y) - 2.6, WALL)
+          u = c1
+        }
+        if (bw / 2 > u + 0.05) B((u + bw / 2) / 2, z, bw / 2 - u, TH, fy, h - (fy - y), WALL)
+      }
+      wallX(zf - TH / 2, [[-w * 0.18, 1.8], [w * 0.18, 1.8]])
+      wallX(zb + TH / 2, [[0, 2.4]])
+      for (const sd of [-1, 1]) {
+        B(sd * (bw / 2 - TH / 2), bz, TH, bd, fy, h - (fy - y), WALL)
+        for (const lz of [-1.6, 1.6]) B(sd * (bw / 2 + 0.01), bz + lz, 0.05, 1.4, fy + 1.0, 1.4, '#9fc4d6')
+      }
+      // Techo (losa + tejado de siempre)
+      B(0, bz, bw + 0.3, bd + 0.3, y + h - 0.25, 0.25, '#8b7d6b')
+      // Boletería (a la izquierda): mostrador, vidrio con ventanilla, cartel, empleado detrás
+      const bx = -bw / 2 + 2.2
+      B(bx, bz + 0.4, 3.6, 0.6, fy, 1.05, '#6d4c33')
+      B(bx, bz + 0.4, 3.6, 0.05, fy + 1.05, 1.2, '#cfe6f0')
+      B(bx, bz - 0.9, 3.8, 0.12, fy, 2.6, '#9c8a72')
+      L.signs.push({ ...T.W(bx, bz + 0.72), y: fy + 2.45, ry: p.ry, w: 2.6, h: 0.45, text: 'BOLETERÍA', bg: '#1f3a5f', fg: '#ffffff' })
+      // Sala de espera (a la derecha): bancos, reloj, tablero de salidas
+      for (const lz of [-1.2, 1.2]) B(bw / 2 - 2.6, bz + lz, 3, 0.55, fy + 0.42, 0.45, '#7a5a3a')
+      for (const lz of [-1.2, 1.2]) for (const lx of [-1.2, 1.2]) B(bw / 2 - 2.6 + lx, bz + lz, 0.1, 0.4, fy, 0.42, '#3a3a3a')
+      L.signs.push({ ...T.W(bw / 2 - 2.6, zb + TH + 0.02), y: fy + 2.5, ry: p.ry, w: 2.8, h: 0.45, text: 'SALA DE ESPERA', bg: '#1f3a5f', fg: '#ffffff' })
+      ;(L.boards ||= []).push({ ...T.W(bw / 2 - 2.6, zb + TH + 0.04), y: fy + 1.6, ry: p.ry, w: 1.6, h: 0.8, kind: 'train', id })
+      L.signs.push({ ...T.W(0, zb + TH + 0.02), y: fy + 2.85, ry: p.ry, w: 1.6, h: 0.4, text: '↑ ANDENES', bg: '#0b5aa8', fg: '#ffffff' })
+      for (const lx of [-bw / 4, bw / 4]) L.lamps.push({ ...T.W(lx, bz), y: y + h - 0.6 - 5.85, bare: true })
+      ;(L.walkFloors ||= []).push({ ...T.W(0, bz), w: bw - 0.4, d: bd - 0.2, ry: p.ry || 0, y: fy })
+      if (flat) {
+        // Escalones de la vereda a cada acceso
+        const st = Math.max(1, Math.ceil((fy - y) / 0.2))
+        for (const lx of [-w * 0.18, w * 0.18]) for (let k = 0; k < st; k++) B(lx, zf + 0.35 + (st - k - 1) * 0.32, 2.2, 0.34, y, ((k + 1) * (fy - y)) / st, '#bdb6a8')
+        // Losa del edificio al andén (sin hueco)
+        const z1 = -d / 2 + 5
+        if (zb - z1 > 0.05) {
+          B(0, (zb + z1) / 2, Math.min(bw, w), zb - z1 + 0.1, yp, 0.8, '#bdbdbd')
+          ;(L.walkFloors ||= []).push({ ...T.W(0, (zb + z1) / 2), w: Math.min(bw, w) - 0.2, d: zb - z1 + 0.2, ry: p.ry || 0, y: fy })
+        }
+      }
+      // La gente entra: vereda → acceso → hall → puerta del fondo → andén
+      const W3 = (lx, lz, yy) => ({ ...T.W(lx, lz), y: yy })
+      for (const lx of [-w * 0.18, w * 0.18]) (L.walkLinks ||= []).push([W3(lx, zf + 2.2, y + 0.15), W3(lx, zf - 0.6, fy + 0.02), W3(0, bz, fy + 0.02), W3(0, zb - 0.6, fy + 0.02), W3(0, -d / 2 + 3, yp + 0.82)])
+    }
     L.roofs.push({ ...T.W(0, d / 2 - 4), y: y + h, w: w * 0.66, d: 7.6, h: 2.6, ry: p.ry, color: '#8d3b2f' })
     for (const f of [0, Math.PI]) (L.boards ||= []).push({ ...T.W(w / 4, -d / 2 + 3), y: yp + 2.75, ry: p.ry + f, w: 1.9, h: 0.95, kind: 'train', id })
     ticketMachine(L, T, -w / 8, -d / 2 + 4.45, yp + 0.8, Math.PI)
@@ -11034,11 +11206,11 @@ function station(rnd, p, L, id) {
     // Accesos: puerta con número a cada lado del edificio, boletería con ventanilla y cartel del andén
     for (const [k, s2] of [[1, -1], [2, 1]]) {
       const lx = s2 * w * 0.18
-      B(lx, d / 2 - 0.45, 1.8, 0.1, y, 2.6, '#9fc4d6')
-      B(lx, d / 2 - 0.35, 2.2, 0.3, y + 2.6, 0.2, '#3a3f44')
-      L.signs.push({ ...T.W(lx, d / 2 - 0.15), y: y + 3.1, ry: p.ry, w: 1.8, h: 0.6, text: 'ACCESO ' + k, bg: '#1f3a5f', fg: '#ffffff' })
+      // Puertas de vidrio abiertas (corridas a los costados del vano)
+      for (const sd of [-1, 1]) B(lx + sd * 1.25, d / 2 - 0.45, 0.7, 0.06, y + (yp <= y + 1.5 ? yp + 0.8 - y : 0.12), 2.5, '#9fc4d6')
+      B(lx, d / 2 - 0.35, 2.2, 0.3, y + 2.6 + (yp <= y + 1.5 ? yp + 0.8 - y : 0), 0.2, '#3a3f44')
+      L.signs.push({ ...T.W(lx, d / 2 - 0.15), y: y + 3.1 + (yp <= y + 1.5 ? yp + 0.8 - y : 0), ry: p.ry, w: 1.8, h: 0.6, text: 'ACCESO ' + k, bg: '#1f3a5f', fg: '#ffffff' })
     }
-    B(0, d / 2 - 7.6, 2.4, 0.1, y + 1, 1.2, '#9fc4d6')
     L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: yp + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
     // Combinación con otras líneas (model.linkTrainTransfers → p.xfer): cartel del color de cada línea en el andén
     // (las dos caras) y en el frente

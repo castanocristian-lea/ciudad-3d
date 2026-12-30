@@ -39,7 +39,7 @@ export function buildTramNet(tn, docLines, kind = 'tranvia') {
     const total = acc[acc.length - 1]
     if (total < 1) continue
     idx[k] = T.length
-    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, station: r.station, sub: !!r.subte, next: [[], []] })
+    T.push({ key: r.key, pts: r.pts, acc, total, off: r.off, cuts: r.cuts, a: r.a, b: r.b, dens: r.dens || 0, station: r.station, yard: !!r.yard, sub: !!r.subte, next: [[], []] })
   }
   const links = []
   for (const l of tn?.links || []) {

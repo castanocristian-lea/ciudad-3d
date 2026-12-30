@@ -52,6 +52,8 @@ export const PLACES = {
   estadio: { label: 'Estadio', icon: '🏟️', w: 220, d: 170, h: 30, spot: true },
   club: { label: 'Club deportivo', icon: '⚽', w: 70, d: 55, h: 8, spot: true },
   servicio: { label: 'Estación de servicio', icon: '⛽', w: 40, d: 32, h: 6 },
+  tallerTren: { label: 'Taller de trenes', icon: '🛠️', w: 46, d: 112, h: 13, spot: true },
+  tallerSubte: { label: 'Taller de subte', icon: '🔧', w: 34, d: 84, h: 10, spot: true },
   bomberos: { label: 'Bomberos', icon: '🚒', w: 22, d: 24, h: 9 },
   obelisco: { label: 'Obelisco', icon: '🗼', w: 10, d: 10, h: 30, spot: true },
   torre: { label: 'Torre', icon: '🏰', w: 14, d: 14, h: 45, spot: true },
@@ -694,6 +696,8 @@ export const TOOLS = [
   { id: 'via', icon: '🛤️', label: 'Vías', variantKey: 'via', hint: 'Cuadra por cuadra: clic en cada esquina y la vía va siguiendo; Esc o doble clic termina. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'carril', icon: '🚌', label: 'Carriles', variantKey: 'carril', hint: 'Elegí el tipo y hacé clic (o arrastrá) sobre las calles: rieles de tranvía, carril bus o de emergencias' },
   placeTool('estacionamiento', 'Arrastrá un rectángulo (clic = 120 m): cocheras, pasillos, faroles y autos; hacé llegar calles hasta el borde o adentro y se unen solas'),
+  placeTool('tallerTren', 'Taller y cochera de trenes: hacé clic donde quieras (mejor cerca de una vía de tren): se engancha solo a la vía más cercana y los trenes pueden entrar'),
+  placeTool('tallerSubte', 'Taller de subte en la superficie: ponelo cerca de una cabecera de subte (≤ 600 m) y el túnel sube por una rampa hasta el taller'),
   placeTool('servicio', 'Elegí el tipo (nafta, eléctrica o las dos) y el tamaño, y hacé clic en una manzana: mira a la calle'),
   placeTool('estadio', 'Elegí el deporte y hacé clic donde lo quieras (queda donde hacés clic, G gira): cancha con líneas, tribunas con público, torres de luz y carteles'),
   placeTool('club', 'Elegí el tipo de club y hacé clic donde lo quieras (G gira): canchas, sede, alambrado, luces y socios'),
@@ -748,7 +752,7 @@ export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 // Menú de abajo, agrupado
 export const GROUPS = [
   { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Barrios, calles, avenidas, rotondas, puentes y niveles', tools: ['§Trazar', 'manzanas', 'calle', 'rotonda', 'puente', 'calles', '§Arriba o abajo', 'elevado', 'bajoNivel', '§Ordenar', 'unir'] },
-  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'subte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', 'servicio', 'estacionamiento', '§Vehículos', 'carruaje', 'barco'] },
+  { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'tallerTren', 'subte', 'tallerSubte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', 'servicio', 'estacionamiento', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
   { id: 'zonas', icon: '🏘️', label: 'Edificios', desc: 'Casas, edificios y comercios; escuelas, salud, seguridad, deporte e industria', tools: ['§Barrio', 'casas', 'edificios', 'comercios', 'vacio', '§Servicios', 'colegio', 'universidad', 'hospital', 'salud', 'hotel', 'comisaria', 'bomberos', 'carcel', '§Deporte', 'estadio', 'club', '§Industria', 'industria', 'parqueIndustrial'] },

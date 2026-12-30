@@ -121,6 +121,9 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   const lines = Object.entries(doc.lines || {})
     .filter(([, l]) => l.kind === 'subte')
     .sort((a, b) => a[1].num - b[1].num)
+  // Talleres de subte (30/12): cada uno se lo lleva la línea con la cabecera más cercana (≤ 600 m)
+  const depots = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'tallerSubte')
+  const usedDep = new Set()
   for (const [lid, l] of lines) {
     // Estación fundida con otra (misma o combinación): la línea pasa por la que quedó
     const ids = (l.stations || []).map((s) => (acc[s] && onLineIds.has(s) ? acc[s] : s)).filter((s) => ST[s] && !acc[s]).filter((s, i, a) => a[i - 1] !== s)
@@ -191,7 +194,47 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     const at = (i, v) => ({ x: st[i].C.x + st[i].t.x * v, z: st[i].C.z + st[i].t.z * v })
     const ranges = []
-    line(at(0, -st[0].h - SUBTE.TAIL), at(0, -st[0].h))
+    // ¿Taller cerca de una cabecera? → en esa punta, en vez de la cola, el túnel sigue hasta el taller y sube por
+    // una rampa (las vías entran por atrás de la nave y llegan hasta el frente)
+    let dep = null
+    for (const [did, dp] of depots) {
+      if (usedDep.has(did)) continue
+      for (const end of [0, n - 1]) {
+        const dd = Math.hypot(dp.x - st[end].C.x, dp.z - st[end].C.z)
+        if (dd < 600 && (!dep || dd < dep.dd)) dep = { did, dp, end, dd }
+      }
+    }
+    if (dep) usedDep.add(dep.did)
+    const depPath = () => {
+      const { dp, end } = dep
+      const T = placeFrame(dp)
+      const dd = dp.d || 84
+      const E = end === 0 ? at(0, -st[0].h) : at(n - 1, st[n - 1].h)
+      const t = end === 0 ? { x: -st[0].t.x, z: -st[0].t.z } : st[n - 1].t
+      const ux = Math.sin(dp.ry || 0), uz = Math.cos(dp.ry || 0)
+      const Bk = T.W(0, -dd / 2 - 3)
+      const Fr = T.W(0, dd / 2 - 5)
+      const D = Math.hypot(Bk.x - E.x, Bk.z - E.z)
+      const c1 = { x: E.x + t.x * D * 0.45, z: E.z + t.z * D * 0.45 }
+      const c2 = { x: Bk.x - ux * D * 0.45, z: Bk.z - uz * D * 0.45 }
+      const out = []
+      const m = Math.max(4, Math.ceil(D / SUBTE.STEP))
+      for (let j = 1; j <= m; j++) {
+        const u = j / m
+        const a = (1 - u) ** 3, b = 3 * (1 - u) ** 2 * u, c = 3 * (1 - u) * u * u, e = u ** 3
+        out.push({ x: a * E.x + b * c1.x + c * c2.x + e * Bk.x, z: a * E.z + b * c1.z + c * c2.z + e * Bk.z })
+      }
+      const m2 = Math.ceil(Math.hypot(Fr.x - Bk.x, Fr.z - Bk.z) / SUBTE.STEP)
+      for (let j = 1; j <= m2; j++) out.push({ x: Bk.x + ((Fr.x - Bk.x) * j) / m2, z: Bk.z + ((Fr.z - Bk.z) * j) / m2, shed: true })
+      return out
+    }
+    if (dep?.end === 0) {
+      const dpts = depPath().reverse()
+      for (const q of dpts) {
+        add(q.x, q.z)
+        if (q.shed) pts[pts.length - 1].shed = true
+      }
+    } else line(at(0, -st[0].h - SUBTE.TAIL), at(0, -st[0].h))
     for (let i = 0; i < n; i++) {
       const A0 = at(i, -st[i].h)
       const q0 = pts[pts.length - 1]
@@ -215,7 +258,12 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         }
       }
     }
-    line(at(n - 1, st[n - 1].h), at(n - 1, st[n - 1].h + SUBTE.TAIL))
+    if (dep?.end === n - 1 && n > 1)
+      for (const q of depPath()) {
+        add(q.x, q.z)
+        if (q.shed) pts[pts.length - 1].shed = true
+      }
+    else line(at(n - 1, st[n - 1].h), at(n - 1, st[n - 1].h + SUBTE.TAIL))
     // Perfil: entre estaciones recto, nunca menos de 3 m bajo el terreno o el lecho (ríos), pendiente máxima, andenes
     // planos
     const s = [0]
@@ -243,11 +291,24 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         for (let i = a; i <= b; i++) y[i] = m
       }
     }
+    // Rampa al taller: del andén de la cabecera sube parejo hasta el suelo del taller; adentro de la nave, a nivel
+    if (dep) {
+      const yG = dep.dp.y || 0
+      const idx = dep.end === 0 ? [...pts.keys()].slice(0, ranges[0][0] + 1).reverse() : [...pts.keys()].slice(ranges[n - 1][1])
+      const i0 = idx[0]
+      const iB = idx.find((i) => pts[i].shed) ?? idx[idx.length - 1]
+      const sB = Math.abs(s[iB] - s[i0]) || 1
+      for (const i of idx) {
+        const f = Math.min(1, Math.abs(s[i] - s[i0]) / sB)
+        y[i] = pts[i].shed ? yG : y[i0] + (yG - y[i0]) * (f * f * (3 - 2 * f) * 0.35 + f * 0.65)
+      }
+    }
     pts.forEach((q, i) => (q.y = y[i]))
     // Cabeceras (30/12, "que arme una combinación de vías para que el subte dé la vuelta"): en la cola de cada punta,
     // pasando el andén, un cambio en X (dos diagonales que unen las dos vías) y paragolpes al fondo. El subte entra a la
     // cola, pega la vuelta y vuelve por la otra vía al andén de enfrente.
-    for (const [E, dir, yE] of [[at(0, -st[0].h), { x: -st[0].t.x, z: -st[0].t.z }, y[ranges[0][0]]], [at(n - 1, st[n - 1].h), st[n - 1].t, y[ranges[n - 1][1]]]]) {
+    for (const [E, dir, yE, endI] of [[at(0, -st[0].h), { x: -st[0].t.x, z: -st[0].t.z }, y[ranges[0][0]], 0], [at(n - 1, st[n - 1].h), st[n - 1].t, y[ranges[n - 1][1]], n - 1]]) {
+      if (dep && dep.end === endI) continue
       const rv = { x: dir.z, z: -dir.x }
       const W = (u, v) => ({ x: E.x + dir.x * v + rv.x * u, z: E.z + dir.z * v + rv.z * u })
       const piece = (u0, v0, u1, v1, du, w, h, yy, c) => {
@@ -273,7 +334,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     L.subteRoutes.push({ id: lid, num: l.num, color, pts })
     const inSt = new Uint8Array(pts.length)
     for (const [a, b] of ranges) for (let i = a; i < b; i++) inSt[i] = 1
-    tunnel(L, pts, inSt, color)
+    for (let i = 0; i < pts.length - 1; i++) if (pts[i].shed && pts[i + 1].shed) inSt[i] = 1
+    tunnel(L, pts, inSt, color, g0)
     st.forEach((q, i) => {
       const F = frame(q.C, q.t)
       const yR = y[ranges[i][0]]
@@ -969,7 +1031,7 @@ function carveJoined(L) {
 }
 
 // Túnel: piso, paredes, bóveda, vías dobles y luces, salvo en los andenes (los dibuja la estación)
-function tunnel(L, pts, inSt, color) {
+function tunnel(L, pts, inSt, color, g0) {
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
     const B = pts[i + 1]
@@ -989,6 +1051,20 @@ function tunnel(L, pts, inSt, color) {
       P(tk, -0.02, 2.4, 0.03, '#55524d')
     }
     if (inSt[i]) continue
+    // Cerca de la superficie (rampa al taller): trinchera abierta = muros hasta el suelo, sin techo, y el terreno se
+    // recorta encima
+    const gM = g0 ? g0((A.x + B.x) / 2, (A.z + B.z) / 2) : 1e9
+    if (my + 6.8 > gM) {
+      P(0, -0.5, 10.2, 0.5, '#3e3d3b')
+      const wh = Math.max(0.9, gM - my + 1.0)
+      for (const sd of [-1, 1]) {
+        P(sd * 5.1, -0.5, 0.28, wh + 0.5, CONC)
+        P(sd * 5.1, wh - 0.05, 0.4, 0.12, '#8a8781')
+      }
+      if (gM > my - 0.3) L.cuts.push({ ...at(0), w: 10.8, d: len + 0.3, ry })
+      if (i % 4 === 0) for (const sd of [-1, 1]) L.lamps.push({ ...at(sd * 5.3), y: my + wh + 0.3 - 5.85, bare: true })
+      continue
+    }
     P(0, -0.5, 10.2, 0.5, '#3e3d3b')
     for (const sd of [-1, 1]) {
       P(sd * 5.1, -0.5, 0.28, 6.9, CONC)

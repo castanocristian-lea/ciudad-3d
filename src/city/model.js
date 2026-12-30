@@ -3473,7 +3473,7 @@ export const platformTail = (d) => Math.max(0, 118 - (d - Math.min(18, d * 0.4))
 
 export function connectStations(doc) {
   let out = doc
-  const gone = Object.entries(doc.streets || {}).filter(([, st]) => st.station && doc.places?.[st.station]?.type !== 'tren')
+  const gone = Object.entries(doc.streets || {}).filter(([, st]) => st.station && doc.places?.[st.station]?.type !== 'tren' && doc.places?.[st.station]?.type !== 'tallerTren')
   if (gone.length) {
     out = { ...out, streets: { ...out.streets } }
     for (const [k] of gone) delete out.streets[k]
@@ -3481,10 +3481,13 @@ export function connectStations(doc) {
   }
   for (const [pid, p0] of Object.entries(doc.places || {})) {
     let p = p0
-    if (p.type !== 'tren' || (p.variant || 'central') !== 'central') continue
-    const w = p.w || 60
-    const d = p.d || 44
-    const sig = 'v6:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
+    // Taller de trenes (30/12): se arma igual que la central (vías adentro + garganta + enganche), sin hall adelante ni
+    // andenes afuera: las vías llegan casi hasta el frente de la nave
+    const yard = p.type === 'tallerTren'
+    if (!yard && (p.type !== 'tren' || (p.variant || 'central') !== 'central')) continue
+    const w = p.w || (yard ? 46 : 60)
+    const d = p.d || (yard ? 112 : 44)
+    const sig = (yard ? 'y1:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -3497,11 +3500,11 @@ export function connectStations(doc) {
     let c = Math.cos(p.ry || 0)
     let sn = Math.sin(p.ry || 0)
     const W2 = (lx, lz) => ({ x: p.x + lx * c + lz * sn, z: p.z - lx * sn + lz * c })
-    const fd = Math.min(18, d * 0.4)
+    const fd = yard ? 0 : Math.min(18, d * 0.4)
     const back = d - fd
     const bz = -d / 2 + back / 2
     // Andenes del largo del tren (5 coches ≈ 104 m + margen): siguen afuera, detrás del edificio; la garganta arranca en R0
-    const R0 = -d / 2 - platformTail(d)
+    const R0 = -d / 2 - (yard ? 0 : platformTail(d))
     // Andenes como los dibuja station(): lx = −w/2 + 5 + 7k; vías en lx + 3,5. Eje en andenes impares = 2 vías c/u
     const plat = []
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) plat.push(lx)
@@ -3685,7 +3688,7 @@ export function connectStations(doc) {
         net.push(A, Bn)
       }
     })
-    const sig2 = 'v6:' + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig2 = (yard ? 'y1:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     for (const en of entries) if (en.hook) out = hookStation(out, pid, en.E)
     out.places[pid] = { ...out.places[pid], ...p, net, netSig: sig2 + '|' + looseNear(out, p).join(',') }
   }
