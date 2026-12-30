@@ -204,7 +204,69 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       nodePos[x.a] ||= x.r.pts[0]
       nodePos[x.b] ||= x.r.pts[x.r.pts.length - 1]
     }
-    return { R, at, nodeR, nodePos }
+    // Carriles auxiliares de los accesos a autopista (30/12): esquina con 2 tramos de autopista que siguen derecho y
+    // calles comunes. auxIn[i|n] = la autopista i llega a n con la calle a su derecha (los que salen se corren al
+    // carril auxiliar antes); auxOut[i|n] = sale de n con la calle a su derecha (los que entran van por el auxiliar)
+    const auxIn = {}
+    const auxOut = {}
+    {
+      const isH = (x) => x.r.kind === 'autopista' || x.r.kind === 'autovia'
+      const dirAt = (x, n) => {
+        // rumbo saliendo de n, a ~12 m
+        const p = x.r.pts
+        const fromA = x.a === n
+        let acc = 0
+        let i = fromA ? 0 : p.length - 1
+        const st = fromA ? 1 : -1
+        const O = p[i]
+        let Q = O
+        while (acc < 12 && i + st >= 0 && i + st < p.length) {
+          const N2 = p[i + st]
+          acc += Math.hypot(N2.x - Q.x, N2.z - Q.z)
+          Q = N2
+          i += st
+        }
+        const l = Math.hypot(Q.x - O.x, Q.z - O.z) || 1
+        return { x: (Q.x - O.x) / l, z: (Q.z - O.z) / l }
+      }
+      const right = (u, w) => w.x * -u.z + w.z * u.x
+      for (const [n, list] of Object.entries(at)) {
+        const hs = list.filter((i) => isH(R[i]))
+        const cs = list.filter((i) => !isH(R[i]) && !R[i].r.gas && !R[i].r.hidden)
+        if (hs.length !== 2 || !cs.length) continue
+        const d0 = dirAt(R[hs[0]], n), d1 = dirAt(R[hs[1]], n)
+        if (d0.x * d1.x + d0.z * d1.z > -0.85) continue
+        for (const c of cs) {
+          const dc = dirAt(R[c], n)
+          for (const h of hs) {
+            const dh = dirAt(R[h], n) // saliendo por h
+            if (right(dh, dc) > 0.1) auxOut[h + '|' + n] = Math.min(150, R[h].total * 0.45)
+            const din = { x: -dh.x, z: -dh.z } // llegando por h
+            if (right(din, dc) > 0.1) auxIn[h + '|' + n] = Math.min(150, R[h].total * 0.45)
+          }
+        }
+      }
+    }
+    // Rotondas: componentes de tramos del anillo unidos por sus nodos → ringOf[i] (tramo), ringAt[nodo], ringLen[c]
+    const ringOf = {}
+    const ringAt = {}
+    const ringLen = {}
+    {
+      const par = {}
+      const f = (a) => (par[a] === undefined || par[a] === a ? ((par[a] = a), a) : (par[a] = f(par[a])))
+      R.forEach((x) => {
+        if (x.ok && x.r.ring) par[f(x.a)] = f(x.b)
+      })
+      R.forEach((x, i) => {
+        if (!x.ok || !x.r.ring) return
+        const c = f(x.a)
+        ringOf[i] = c
+        ringAt[x.a] = ringAt[x.b] = c
+        ringLen[c] = (ringLen[c] || 0) + x.total
+      })
+    }
+    const auxNode = new Set(Object.keys(auxOut).map((k) => k.split('|')[1]))
+    return { R, at, nodeR, nodePos, auxIn, auxOut, auxNode, ringOf, ringAt, ringLen }
   }, [roads, signs])
 
   // En una calle con "prohibido el paso" no aparecen autos (28/12 "no respetan la señal de prohibido ingreso": los que
@@ -313,6 +375,12 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
     for (const x of R) if (x.ok && isHwy(x)) hwyNode.add(x.a), hwyNode.add(x.b)
     // Carga del anillo cerca de cada nodo (autos del anillo a < 30 m): con el anillo lleno nadie más se mete
     const ringLoad = {}
+    // Ocupación de cada rotonda entera (autos en el anillo × 7,5 m sobre el largo del anillo)
+    const ringCnt = {}
+    for (const s of st) {
+      const c = net.ringOf[s.ri]
+      if (c !== undefined) ringCnt[c] = (ringCnt[c] || 0) + 1
+    }
     for (const s of st) {
       const x = R[s.ri]
       if (!x.r.ring) continue
@@ -321,14 +389,20 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         if (N && Math.hypot(N.x - s.x, N.z - s.z) < 30) ringLoad[n] = (ringLoad[n] || 0) + 1
       }
     }
+    // ringOut[n] = hay un auto del anillo recién pasado n (< 9 m): no hay lugar para entrar ahí. exitBusy[i|n] = la
+    // calle i tiene un auto casi quieto a < 10 m de su boca en n (salir por ahí dejaría al del anillo frenado adentro)
+    const ringOut = {}
+    const exitBusy = {}
     for (const s of st) {
       const x = R[s.ri]
+      const fromStart = s.dir > 0 ? s.d : x.total - s.d
+      const nStart = s.dir > 0 ? x.a : x.b
       if (x.r.ring) {
         const toEnd = s.dir > 0 ? x.total - s.d : s.d
-        const fromStart = s.dir > 0 ? s.d : x.total - s.d
         if (toEnd < 6 + s.v * 1.6) ringNear[s.dir > 0 ? x.b : x.a] = true
-        if (fromStart < 5) ringNear[s.dir > 0 ? x.a : x.b] = true
-      }
+        if (fromStart < 5) ringNear[nStart] = true
+        if (fromStart < 9) ringOut[nStart] = true
+      } else if (fromStart < 10 + (CAR_KINDS[s.c.kind]?.L || 4.5) && s.v < 1.5) exitBusy[s.ri + '|' + nStart] = true
     }
     for (const s of st) {
       const x = R[s.ri]
@@ -348,6 +422,28 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
         const remain = s.dir > 0 ? x.total - s.d : s.d
         const node = s.dir > 0 ? x.b : x.a
         let want = s.vmax
+        // Carril auxiliar (30/12): el que va a salir se corre a la derecha antes del acceso y afloja; el que entró va por
+        // el auxiliar y se pasa a la autopista antes de que se termine
+        if (isHwy(x)) {
+          const ai = net.auxIn[s.ri + '|' + node]
+          if (ai && remain < ai) {
+            if (s.exitDec !== node) {
+              s.exitDec = node
+              s.exitAux = !s.em && (s.seed >>> 4) % 3 === 0
+            }
+            if (s.exitAux) {
+              s.offT = x.r.half + 1.5
+              want = Math.min(want, 13 + remain * 0.08)
+            }
+          }
+          if (s.auxUntil != null) {
+            const from = s.dir > 0 ? s.d : x.total - s.d
+            if (from > s.auxUntil) {
+              s.offT = laneOff(x.r)
+              s.auxUntil = null
+            }
+          }
+        }
         // Semáforo en la esquina a la que llega
         if (s.em) want = s.vmax * 1.45
         if ((at[node]?.length || 0) >= 4 && !s.em && !hwyNode.has(node)) {
@@ -362,12 +458,17 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           const stop = remain - (nodeR[node] + 2)
           // Anillo cargado (≥ 4 autos a < 30 m del nodo): espera de verdad (antes a los 4 s se metía igual y la
           // rotonda se llenaba hasta trabarse en círculo); solo si pasan 25 s se mete
-          const full = (ringLoad[node] || 0) >= 4
-          if ((ringNear[node] || full) && stop > -1.5) {
+          // (30/12 "solución integral"): solo entra si no viene nadie por el anillo, hay lugar justo después de la entrada
+          // y el anillo no está lleno; ya no se mete a la fuerza (último recurso: 45 s). Llegando rápido, afloja antes
+          const rc = net.ringAt[node]
+          const full = (ringLoad[node] || 0) >= 4 || (rc !== undefined && (ringCnt[rc] || 0) * 7.5 > net.ringLen[rc] * 0.5)
+          if (stop < 70) want = Math.min(want, 7 + Math.max(0, stop) * 0.35)
+          if ((ringNear[node] || ringOut[node] || full) && stop > -1.5) {
             s.yieldT = (s.yieldT || 0) + k
-            if (s.yieldT < (full ? 25 : 4)) want = Math.min(want, Math.max(0, stop) * 0.9)
+            // (sin meterse a la fuerza: con el anillo lleno, entrar es trabarlo entero; se vacía solo porque los de adentro salen)
+            if (!full || s.yieldT < 120) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
-        } else if (!isHwy(x) && !x.r.gas && hwyNode.has(node) && (at[node]?.length || 0) >= 3) {
+        } else if (!isHwy(x) && !x.r.gas && hwyNode.has(node) && !net.auxNode?.has(node) && (at[node]?.length || 0) >= 3) {
           // Incorporación a la autopista (30/12 captura 15:13 "los autos quedan trabados en la unión"): espera antes del
           // borde hasta que no venga nadie por la autopista (como al entrar a una rotonda; tras 12 s se mete igual)
           const stop = remain - (nodeR[node] + 2)
@@ -630,9 +731,27 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             if (nH !== 2 || nr.r.gas || x.r.gas || isHwy(nr) === isHwy(x) && isHwy(x)) return true
             const hi = hd(x, node, false)
             const ho = hd(nr, node, true)
-            return ho.x * -hi.z + ho.z * hi.x > 0.3 && !(isHwy(x) === false && isHwy(nr) === false && ho.x * hi.x + ho.z * hi.z > 0.5)
+            // w a la derecha de u
+            const right = (u, w) => w.x * -u.z + w.z * u.x
+            // Calle → calle: no se cruza derecho la autopista
+            if (!isHwy(x) && !isHwy(nr)) return !(ho.x * hi.x + ho.z * hi.z > 0.5)
+            // Entrar: la calle tiene que quedar a la derecha de la mano por la que sale (30/12, calle en diagonal: el
+            // giro de 145° a la mano de enfrente también "doblaba a la derecha" y cruzaba el separador)
+            if (!isHwy(x)) return right(ho, { x: -hi.x, z: -hi.z }) > 0.1
+            // Salir: la calle sale del lado derecho de la mano por la que viene
+            return right(hi, ho) > 0.1
           }
-          const opts1b = opts1.filter(accessOk)
+          // Con carril auxiliar: de la autopista a la calle solo el que se corrió al auxiliar, y ese sale sí o sí
+          const exitHere = isHwy(x) && net.auxIn[s.ri + '|' + node]
+          const exitOk = (i) => !exitHere || isHwy(R[i]) || (s.exitAux && s.exitDec === node)
+          // Del anillo no se sale a una calle con la boca trabada: sigue dando la vuelta (si no, frena adentro del anillo
+          // y la rotonda se traba en círculo)
+          const ringExitOk = (i) => !x.r.ring || R[i].r.ring || !exitBusy[i + '|' + node]
+          let opts1b = opts1.filter((i) => accessOk(i) && exitOk(i) && ringExitOk(i))
+          if (exitHere && s.exitAux && s.exitDec === node) {
+            const st = opts1b.filter((i) => !isHwy(R[i]))
+            if (st.length) opts1b = st
+          }
           if (opts1b.length) opts1.splice(0, opts1.length, ...opts1b)
           // Caminos de camiones de industrias: solo camiones (1 de cada 3 que pasan)
           {
@@ -641,7 +760,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           }
           const opts2 = opts1.filter((i) => !R[i].r.gas || R[i].r.gasPass || (s.seed >>> 8) % 6 === 0)
           const pool = opts2.length ? opts2 : opts1.length ? opts1 : opts
-          let ni = pool.length ? pool[s.seed % pool.length] : s.ri
+          // (30/12, rotondas trabadas de raíz): se sortea con los bits ALTOS de la semilla. Los bajos de este generador se
+          // repiten en ciclos cortos (el último alterna 0,1,0,1…): en un anillo con salidas cada 2 nodos había autos que
+          // nunca sacaban "salir" y giraban para siempre hasta llenar la rotonda
+          let ni = pool.length ? pool[(s.seed >>> 16) % pool.length] : s.ri
+          // Ya dio casi una vuelta entera al anillo: sale en la primera salida que pueda
+          if (x.r.ring && (s.ringRun || 0) > (net.ringLen[net.ringOf[s.ri]] || 1e9) * 0.75) {
+            const ex = pool.filter((i) => !R[i].r.ring)
+            if (ex.length) ni = ex[(s.seed >>> 16) % ex.length]
+          }
           // Fin de una calle de mano única sin salida (ej. rampa de autopista que termina en un estacionamiento, 29/12):
           // no pega la vuelta a contramano; "entra" (desaparece) y sigue en otra calle cualquiera de la ciudad
           if (!pool.length && x.r.oneway) {
@@ -656,6 +783,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
             }
           }
           const nx = R[ni]
+          s.ringRun = nx.r.ring ? (x.r.ring ? (s.ringRun || 0) + x.total : 0) : 0
           if (nx.a === node) (s.dir = 1), (s.d = Math.min(over, nx.total))
           else (s.dir = -1), (s.d = Math.max(0, nx.total - over))
           s.ri = ni
@@ -663,6 +791,15 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           s.passed = -1
           s.waitT = 0
           s.offT = laneOff(nx.r)
+          s.exitAux = false
+          s.auxUntil = null
+          // Entró a la autopista por un acceso con carril auxiliar: arranca en el auxiliar
+          const ao = !isHwy(x) && isHwy(nx) && net.auxOut[ni + '|' + node]
+          if (ao) {
+            s.offT = nx.r.half + 1.5
+            s.off = s.offT
+            s.auxUntil = Math.max(10, ao - 45)
+          }
           s.vmax = (VMAX[nx.r.kind] || 12) * (0.85 + (s.seed % 10) / 33)
         }
       }

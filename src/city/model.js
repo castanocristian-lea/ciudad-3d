@@ -2221,11 +2221,30 @@ export function smartTraffic(doc) {
     const Q = N[o]
     const l = Math.hypot(P.x - Q.x, P.z - Q.z) || 1
     if (l < distBack + 6) return
-    const ux = (P.x - Q.x) / l
-    const uz = (P.z - Q.z) / l
+    let ux = (P.x - Q.x) / l
+    let uz = (P.z - Q.z) / l
     const hw = hwOf(e)
-    const x = P.x - ux * distBack - uz * (hw + 1.3)
-    const z = P.z - uz * distBack + ux * (hw + 1.3)
+    // Calle curva (30/12, "la señal en el medio de la calle"): el punto y el rumbo salen de la curva real, no de la
+    // recta entre las esquinas
+    let B0 = { x: P.x - ux * distBack, z: P.z - uz * distBack }
+    const C = out.curves?.[e.key]
+    if (C) {
+      const bz = (t) => ({ x: (1 - t) ** 2 * P.x + 2 * (1 - t) * t * C.x + t * t * Q.x, z: (1 - t) ** 2 * P.z + 2 * (1 - t) * t * C.z + t * t * Q.z })
+      let acc = 0, prev = P, t = 0
+      for (let i = 1; i <= 200 && acc < distBack; i++) {
+        t = i / 200
+        const q = bz(t)
+        acc += Math.hypot(q.x - prev.x, q.z - prev.z)
+        prev = q
+      }
+      const q2 = bz(Math.max(0, t - 0.01))
+      const dl = Math.hypot(q2.x - prev.x, q2.z - prev.z) || 1
+      ux = (q2.x - prev.x) / dl
+      uz = (q2.z - prev.z) / dl
+      B0 = prev
+    }
+    const x = B0.x - uz * (hw + 1.3)
+    const z = B0.z + ux * (hw + 1.3)
     const fy = Math.atan2(-ux, -uz)
     out = addPlace(out, { type: 'senal', variant, x, y: Math.max(0, heightAt(out.terrain, x, z)), z, ry: fy - Math.PI / 2, auto: 'smart', ...extra })
   }
@@ -2246,7 +2265,12 @@ export function smartTraffic(doc) {
     const main = Math.max(rank(dirs[through[0]].e), rank(dirs[through[1]].e))
     if (rank(stem) > main) continue
     const R = Math.max(...list.map(hwOf))
-    sign(main > rank(stem) ? 'pare' : 'ceda', stem, n, R + 4)
+    // Calle que llega en diagonal (30/12): el cartel va donde la calle ya salió de la otra (R / seno del ángulo; antes
+    // caía en el separador de la autopista) y si entra a una autopista/autovía en diagonal es una incorporación = Ceda
+    const sd = dirs[3 - through[0] - through[1]]
+    const sn = Math.max(0.3, Math.abs(sd.x * dirs[through[0]].z - sd.z * dirs[through[0]].x))
+    const hwyMain = [dirs[through[0]].e, dirs[through[1]].e].some((e) => e.kind === 'autopista' || e.kind === 'autovia')
+    sign(main > rank(stem) && !(hwyMain && sn < 0.75) ? 'pare' : 'ceda', stem, n, Math.min(80, R / sn + 4))
   }
   // 3) Velocidad máxima 60 al principio de cada avenida (en los dos sentidos)
   for (const l of streetLines(out).lines) {

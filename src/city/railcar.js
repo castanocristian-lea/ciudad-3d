@@ -96,8 +96,44 @@ export const EXTRA_MATS = {
 // iluminado), y antes de salir se cierran con una luz roja arriba de cada puerta y un pitido. tr.door 0…1,
 // tr.doorWarn = cerrándose. Lo llaman las simulaciones de tranvías y trenes (también subte) en cada cuadro.
 // tr.stopHere = la pausa es de una parada/cabecera (no un semáforo).
-export function doorStep(tr, k, cam, beep) {
+// Lado del andén (30/12 "las puertas solo se tienen que abrir del lado del andén"): al parar se mira a cada costado
+// (±(medio ancho + 0,9) m, en cada módulo) qué tan alto queda el piso donde se puede pisar (railEnv.standOn sobre la red
+// de caminar). El andén es el lado alto, cerca del piso del vehículo: tr.doorSide = 1 (derecha), −1 (izquierda) o 0
+// (los dos, andén central o de los dos lados / no se sabe)
+export const railEnv = { net: null, standOn: null }
+function platformSide(tr, halfW, floorH) {
+  // Parada conocida (tranvía): el andén/refugio queda del lado donde está el lugar de la parada
+  if (tr.stopPos && tr.secs?.length && !tr.endAt) {
+    const sc = tr.secs[Math.floor(tr.secs.length / 2)]
+    const lat = (tr.stopPos.x - sc.x) * Math.cos(sc.ry) - (tr.stopPos.z - sc.z) * Math.sin(sc.ry)
+    if (Math.abs(lat) > 0.6) return Math.sign(lat)
+  }
+  const N = railEnv.net
+  if (!N || !railEnv.standOn || !tr.secs?.length) return 0
+  const score = [0, 0]
+  for (const sc of tr.secs) {
+    const rx = Math.cos(sc.ry)
+    const rz = -Math.sin(sc.ry)
+    ;[1, -1].forEach((sd, i) => {
+      let best = -9
+      for (const ext of [0.9, 1.6]) {
+        const x = sc.x + rx * sd * (halfW + ext)
+        const z = sc.z + rz * sd * (halfW + ext)
+        const h = railEnv.standOn(N, x, z, sc.y + floorH + 0.4, floorH + 1.2)
+        if (h != null) best = Math.max(best, h - sc.y)
+      }
+      // piso a la altura de la puerta (± 0,6 m) = andén
+      if (best > floorH * 0.5 && best < floorH + 0.6) score[i]++
+    })
+  }
+  if (import.meta.env.DEV) tr.doorDbg = score.join('/') + ' n' + !!N
+  if (score[0] && !score[1]) return 1
+  if (score[1] && !score[0]) return -1
+  return 0
+}
+export function doorStep(tr, k, cam, beep, halfW = 1.4, floorH = 1.0) {
   const open = tr.stopHere && tr.pause > 3.2 && Math.abs(tr.v || 0) < 0.05
+  if (open && (tr.door || 0) <= 0.001) tr.doorSide = platformSide(tr, halfW, floorH)
   const d0 = tr.door || 0
   tr.door = Math.max(0, Math.min(1, d0 + (open ? 1 : -1) * k * (open ? 1.2 : 0.9)))
   tr.doorWarn = !open && tr.door > 0.001 && !!tr.stopHere
@@ -116,13 +152,18 @@ export function doorStep(tr, k, cam, beep) {
   }
 }
 // Hojas de puerta: el vano oscuro detrás, dos hojas que se corren y la luz roja de cierre
+// (30/12) cada costado por separado (side ±1 = x local): se abre solo el del andén (tr.doorSide)
 export function doorParts(add, y, dz, W, H, L, glassY, glassH) {
-  add('all', 'gap', 0, y, dz, W - 0.005, H, L, 'box', 0, { gap: true })
-  for (const sl of [-1, 1]) {
-    add('all', 'livery', 0, y, dz + (sl * L) / 4, W, H, L / 2, 'box', 0, { slide: sl })
-    add('all', 'glass', 0, glassY, dz + (sl * L) / 4, W + 0.02, glassH, L / 2 - 0.15, 'box', 0, { slide: sl })
+  const t = 0.16
+  for (const sd of [-1, 1]) {
+    const x = sd * (W / 2 - t / 2)
+    add('all', 'gap', x, y, dz, t - 0.005, H, L, 'box', 0, { gap: true, side: sd })
+    for (const sl of [-1, 1]) {
+      add('all', 'livery', x, y, dz + (sl * L) / 4, t, H, L / 2, 'box', 0, { slide: sl, side: sd })
+      add('all', 'glass', sd * (W / 2 - t / 2 + 0.01), glassY, dz + (sl * L) / 4, t + 0.02, glassH, L / 2 - 0.15, 'box', 0, { slide: sl, side: sd })
+    }
+    add('all', 'seam', sd * (W / 2), y, dz, 0.03, H - 0.02, 0.04, 'box', 0, { closed: true, side: sd })
   }
-  add('all', 'seam', 0, y, dz, W + 0.03, H - 0.02, 0.04, 'box', 0, { closed: true })
   add('all', 'doorLamp', 0, y + H / 2 + 0.16, dz, W + 0.05, 0.1, 0.22, 'box', 0, { lamp: true })
 }
 
@@ -226,7 +267,9 @@ export function perCount(per, N) {
   return per === 'all' ? N : per === 'cab' ? 2 : per === 'link' ? N - 1 : per === 'panto' ? 2 : 1
 }
 // Matriz de la pieza p en el coche s ({x,y,z,ry,rx}); cabinas: z desde la punta (SEC/2), la de atrás espejada
-export function partMatrix(o, s, p, SEC, mirror, door = 0, warn = false) {
+export function partMatrix(o, s, p, SEC, mirror, door = 0, warn = false, side = 0) {
+  // Puerta de un costado que no es el del andén: queda cerrada (side del vehículo; el coche espejado lo da vuelta)
+  if (p.side && side && p.side * (mirror ? -1 : 1) !== side) door = 0
   o.position.set(s.x, s.y, s.z)
   o.rotation.order = 'YXZ'
   o.rotation.set(s.rx || 0, s.ry, 0)

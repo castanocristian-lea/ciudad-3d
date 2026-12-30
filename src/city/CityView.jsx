@@ -1338,6 +1338,24 @@ function euroTexture(kind, text, back) {
       g.moveTo(128 - 72, 128 - 72)
       g.lineTo(128 + 72, 128 + 72)
       g.stroke()
+    } else if (kind === 'derecha') {
+      // Giro obligatorio a la derecha (30/12, accesos a autopista): disco azul con flecha blanca que sube y dobla
+      g.fillStyle = BL
+      g.fill()
+      g.strokeStyle = '#fff'
+      g.lineWidth = 30
+      g.lineCap = 'butt'
+      g.beginPath()
+      g.moveTo(98, 212)
+      g.lineTo(98, 128)
+      g.quadraticCurveTo(98, 98, 128, 98)
+      g.lineTo(160, 98)
+      g.stroke()
+      g.fillStyle = '#fff'
+      g.beginPath()
+      g.moveTo(152, 56), g.lineTo(212, 98), g.lineTo(152, 140)
+      g.closePath()
+      g.fill()
     } else if (kind === 'unico') {
       g.fillStyle = BL
       g.fill()

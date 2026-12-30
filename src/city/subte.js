@@ -92,6 +92,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   L.subteZones = []
   L.subteRoutes = []
   L.subteStops = []
+  const sign0 = (L.signs ||= []).length
+  const board0 = (L.boards ||= []).length
   const g0 = (x, z) => heightAt(doc.terrain, x, z)
   // cid = boca que se está dibujando (descanso y pasillos): al final, las paredes de una que caen dentro del piso de
   // otra se sacan (dos accesos de la misma estación cuyos pasillos se juntan quedan en un solo espacio)
@@ -472,6 +474,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   cid = null
   carveJoined(L)
+  hangSigns(L, sign0, board0)
 
   function stationDraw(s) {
     // (lands: descansos de todas las bocas, ver abajo)
@@ -527,7 +530,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const ax = -w / 2 - 1.7
     L.glass.push(T.box(ax, 0, 1.8, 1.8, p.y, 2.6, '#ffffff'))
     L.subBoxes.push(T.box(ax, 0, 2.0, 2.0, p.y + 2.6, 0.18, '#2b2f33'))
-    L.subBoxes.push(T.box(ax, 0.92, 1.0, 0.05, p.y, 2.2, '#9aa3aa'))
+    ;(L.elevators ||= []).push({ ...T.W(ax, 0), ry: (p.ry || 0) + Math.PI, w: 1.6, y0: yM, y1: p.y })
     L.signs.push({ ...T.W(ax, 1.02), y: p.y + 2.35, ry: p.ry || 0, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
     L.glass.push(T.box(ax, 0, 1.8, 1.8, yM, p.y - yM, '#ffffff'))
     // --- Descanso de abajo (bajo la vereda) y pasillos a cada vestíbulo
@@ -909,6 +912,11 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         const u = sd * u0
         const ww = kind === 'esc' ? 1.0 : 1.5
         if (kind === 'esc') {
+          // Escalera que anda (city/lifts.js): la de adentro sube, la de afuera baja; los escalones se mueven y llevan a
+          // la persona parada (L.escalators: punta de abajo → punta de arriba)
+          const B0 = F.W(u, -run / 2)
+          const B1 = F.W(u, run / 2)
+          ;(L.escalators ||= []).push({ x0: B0.x, z0: B0.z, y0: yP + 0.06, x1: B1.x, z1: B1.z, y1: yM + 0.06, w: ww, dir: u0 < 6 ? 1 : -1 })
           box(F, u, -run / 2 - 0.6, ww, 1.2, yP, 0.08, '#8d9196')
           box(F, u, run / 2 + 0.6, ww, 1.2, yM, 0.08, '#8d9196')
           slope(F, u, -run / 2, yP - 0.75, run / 2, yM - 0.75, ww + 0.3, 0.75, '#5b6168')
@@ -917,8 +925,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
             slope(F, u + e * (ww / 2 + 0.05), -run / 2 - 0.6, yP + 0.08, run / 2 + 0.6, yM + 0.08, 0.05, 0.9, '#ffffff', L.glass)
             slope(F, u + e * (ww / 2 + 0.05), -run / 2 - 0.6, yP + 0.98, run / 2 + 0.6, yM + 0.98, 0.08, 0.07, '#1b1d20')
           }
-          const n = Math.ceil(rise / 0.2)
-          for (let i = 0; i < n; i++) floor(F, u, -run / 2 + (run * (i + 0.5)) / n, ww, run / n, yP + (rise * (i + 1)) / n)
+          // (sin pisos escalonados: la altura sobre la escalera la da lifts.escAt, pareja con la rampa)
         } else {
           const n = Math.ceil(rise / 0.17)
           const td = run / n
@@ -933,7 +940,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       }
       // Ascensor del andén al vestíbulo
       L.glass.push({ ...F.W(sd * 8.8, vA + 1.2), y: yP, w: 1.9, d: 1.9, h: yM + 2.6 - yP, ry: F.ry, color: '#ffffff' })
-      box(F, sd * 8.8, vA + 1.2, 1.7, 1.7, yP + 0.05, 2.3, '#b0b7bd')
+      // Cabina que anda (city/lifts.js): se llama, sube y baja; puerta del lado −v (al vestíbulo)
+      ;(L.elevators ||= []).push({ ...F.W(sd * 8.8, vA + 1.2), ry: F.ry, w: 1.7, y0: yP, y1: yM })
       box(F, sd * 8.8, vA + 1.2, 2.0, 2.0, yM + 2.6, 0.15, '#2b2f33')
       sign(F, sd * 8.8, vA + 0.2, yM + 2.25, '-t', 1.2, 0.28, 'ASCENSOR', '#0b5aa8')
       // Cartel sobre las escaleras
@@ -972,6 +980,67 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
 
 // Pasillos que se juntan: cada pared de una boca (cid) que cae dentro del piso de OTRA boca se corta ahí (la franja azul
 // también); así dos accesos que se encuentran quedan en un solo espacio, sin paredes cruzadas
+// Carteles colgados (30/12 "en el subte hay mucho cartel flotante"): todo cartel o tablero del subte con techo encima
+// (losa de L.subBoxes a menos de 6 m) y que no está pegado a una pared lleva dos varillas hasta el techo y un caño
+// arriba del cartel. Las caras dobles (dos carteles casi en el mismo lugar) comparten las varillas.
+function hangSigns(L, sign0, board0) {
+  const C = 8
+  const G = new Map()
+  for (const b of L.subBoxes) {
+    if (b.h > 0.6 || Math.min(b.w, b.d) < 1.2 || b.rx) continue
+    const r = Math.hypot(b.w, b.d) / 2
+    for (let cx = Math.floor((b.x - r) / C); cx <= Math.floor((b.x + r) / C); cx++)
+      for (let cz = Math.floor((b.z - r) / C); cz <= Math.floor((b.z + r) / C); cz++) {
+        const k = cx * 100003 + cz
+        if (!G.has(k)) G.set(k, [])
+        G.get(k).push(b)
+      }
+  }
+  const walls = []
+  for (const b of L.subBoxes) if (b.h > 1.5 && Math.min(b.w, b.d) < 0.6) walls.push(b)
+  const WG = new Map()
+  for (const b of walls) {
+    const r = Math.hypot(b.w, b.d) / 2
+    for (let cx = Math.floor((b.x - r) / C); cx <= Math.floor((b.x + r) / C); cx++)
+      for (let cz = Math.floor((b.z - r) / C); cz <= Math.floor((b.z + r) / C); cz++) {
+        const k = cx * 100003 + cz
+        if (!WG.has(k)) WG.set(k, [])
+        WG.get(k).push(b)
+      }
+  }
+  const inB = (b, x, z, pad = 0) => {
+    const c = Math.cos(b.ry || 0), sn = Math.sin(b.ry || 0)
+    const dx = x - b.x, dz = z - b.z
+    const lx = dx * c - dz * sn, lz = dx * sn + dz * c
+    return Math.abs(lx) <= b.w / 2 + pad && Math.abs(lz) <= b.d / 2 + pad
+  }
+  const ceilAt = (x, z, top) => {
+    let best = Infinity
+    for (const b of G.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []) {
+      if (b.y < top - 0.05 || b.y - top > 6 || b.y >= best) continue
+      if (inB(b, x, z)) best = b.y
+    }
+    return best
+  }
+  const onWall = (x, z, y) => (WG.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []).some((b) => y > b.y && y < b.y + b.h && inB(b, x, z, 0.12))
+  const done = []
+  const hang = (S) => {
+    const top = S.y + S.h / 2
+    if (onWall(S.x, S.z, S.y)) return
+    if (done.some((o) => Math.abs(o.x - S.x) < 0.2 && Math.abs(o.z - S.z) < 0.2 && Math.abs(o.y - S.y) < 0.1)) return
+    const ux = Math.cos(S.ry || 0), uz = -Math.sin(S.ry || 0) // ancho del cartel
+    const e = Math.max(0.1, S.w / 2 - 0.25)
+    const pts = [-e, e].map((t) => ({ x: S.x + ux * t, z: S.z + uz * t }))
+    const ceil = Math.min(...pts.map((q) => ceilAt(q.x, q.z, top)))
+    if (!isFinite(ceil) || ceil - top < 0.08) return
+    done.push(S)
+    for (const q of pts) L.subBoxes.push({ x: q.x, z: q.z, y: top, w: 0.035, d: 0.035, h: ceil - top, ry: S.ry || 0, color: '#8a9096' })
+    L.subBoxes.push({ x: S.x, z: S.z, y: top, w: S.w * 0.96, d: 0.05, h: 0.05, ry: S.ry || 0, color: '#5f6368' })
+  }
+  for (let i = sign0; i < L.signs.length; i++) hang(L.signs[i])
+  for (let i = board0; i < (L.boards || []).length; i++) if (L.boards[i].kind === 'subte') hang(L.boards[i])
+}
+
 function carveJoined(L) {
   const floors = L.walkFloors.filter((f) => f.cid)
   const inF = (f, x, z, m) => {

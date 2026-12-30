@@ -1,4 +1,5 @@
 import { Boards } from './city/Boards'
+import { Lifts } from './city/lifts'
 import { setClockPreset } from './city/clock'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -93,7 +94,8 @@ import { Drive, DriveHud } from './Drive'
 import { live } from './city/Traffic'
 import DriveThru from './DriveThru'
 import TicketMachines from './TicketMachines'
-import { People, buildWalkNet, crowd } from './city/People'
+import { People, buildWalkNet, crowd, standOn } from './city/People'
+import { railEnv } from './city/railcar.js'
 import { TramDrive, TramHud, Trams, tramLive } from './city/Trams'
 import { TrainDrive, TrainHud, Trains, trainLive } from './city/Trains'
 import { XingSignals } from './city/railXing'
@@ -407,6 +409,9 @@ export default function App() {
   docNowRef.current = doc
   const navigating = tool === 'mirar' || space || walking || !!driving
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Puertas de trenes/tranvías: se abren del lado del andén (railcar.platformSide mira la red de caminar)
+  railEnv.net = walkNet
+  railEnv.standOn = standOn
   // Paradas de tranvía (los tranvías frenan ahí)
   const trainStations = useMemo(() => Object.entries(doc?.places || {}).filter(([, q]) => q.type === 'tren').map(([id, q]) => ({ ...(layout?.platCenter?.[id] || { x: q.x, z: q.z }), id, name: q.name, xfer: [...(q.xfer || []), ...(layout?.subteNear?.[id] || [])], central: (q.variant || 'central') === 'central' })).concat(layout?.subteStops || []), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   const tramStops = useMemo(() => Object.values(doc?.places || {}).filter((q) => q.type === 'tranvia' && q.variant !== 'central').map((q) => ({ x: q.x, z: q.z, name: q.name })), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -492,6 +497,7 @@ export default function App() {
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             {layout && <Trains trainNet={layout.trainNet} lines={doc.lines} stations={trainStations} />}
             {layout?.boards && <Boards boards={layout.boards} doc={doc} />}
+            {layout && (layout.escalators?.length || layout.elevators?.length) ? <Lifts layout={layout} /> : null}
             {layout && <XingSignals data={layout.railX} trainLive={trainLive} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
             <CityView layout={layout} road={doc.road} hoverId={tool === 'mirar' || navigating ? null : hoverId} showNames={showNames} hideCar={driving?.mine ? { mine: true, mineIdx: driving.mineIdx } : driving?.src || driving} />

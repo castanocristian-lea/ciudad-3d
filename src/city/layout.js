@@ -1002,6 +1002,7 @@ export function buildLayout(doc) {
         // rumbo de los puntos (de a hacia b) en esta punta y su derecha (rx = tz, rz = −tx, como spans)
         const t = n === e.a ? me.d : { x: -me.d.x, z: -me.d.z }
         const side = { '-1': 2, 1: 2 }
+        const acc = {}
         for (const o of os) {
           if (o === hwyO[0]) continue
           const sd = o.d.x * t.z - o.d.z * t.x > 0 ? 1 : -1
@@ -1011,8 +1012,27 @@ export function buildLayout(doc) {
           const sn = Math.max(0.25, Math.abs(o.d.x * me.d.z - o.d.z * me.d.x))
           const hc = o.hw || half
           side[sd] = Math.max(side[sd], Math.min(70, (c > 0 ? (hw * c) / sn : 0) + hc / sn + 2))
+          acc[sd] = true
+          // Señales del acceso (una vez por calle): giro obligatorio a la derecha en la boca y "→ AUTOPISTA" antes
+          const sk = n + '>' + o.key
+          if (!(L.__accSigns ||= new Set()).has(sk)) {
+            L.__accSigns.add(sk)
+            const P0 = n === e.a ? pts[0] : pts[pts.length - 1]
+            const rt = { x: o.d.z, z: -o.d.x } // derecha de quien llega por la calle
+            const fy = Math.atan2(o.d.x, o.d.z)
+            const put = (dist, h, sg) => {
+              const x = P0.x + o.d.x * dist + rt.x * (hc + 1.4)
+              const z = P0.z + o.d.z * dist + rt.z * (hc + 1.4)
+              const y = Math.max(P0.y - 0.3, heightAt(doc.terrain, x, z))
+              L.boxes.push({ x, y, z, w: 0.09, d: 0.09, h: h + 0.4, ry: fy, color: '#7a7f85' })
+              L.signs.push({ x: x + o.d.x * 0.07, z: z + o.d.z * 0.07, y: y + h, ry: fy, ...sg })
+            }
+            const back = Math.min(70, hw / sn + 5)
+            put(back, 2.1, { w: 0.75, h: 0.75, euro: 'derecha', text: '' })
+            put(back + 25, 2.4, { w: 2.6, h: 0.75, text: (sd > 0 ? '' : '') + '→ AUTOPISTA', bg: '#1f6b3a', fg: '#ffffff' })
+          }
         }
-        return { med: 0, side, all }
+        return { med: 0, side, all, acc }
       }
       addHighway(L, pts, hw, e.kind, trimAt(e.a), trimAt(e.b))
       continue
@@ -1483,6 +1503,7 @@ export function buildLayout(doc) {
   removeInsideBuildings(L)
   if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L, blockedAt)
   clearPolesFromRoads(L, doc)
+  clipLinesOnHighways(L)
   piersOffRoads(L, doc.terrain)
   tramBedRuns(L, doc.terrain)
   clearStationPlatforms(L, doc)
@@ -3426,6 +3447,130 @@ function addWaterRails(L, pts, hw, terrain) {
 // Autopista: barrera New Jersey en el medio, 3 carriles por lado, guardarraíl y columnas de luz.
 // Autovía: cantero verde con árboles, 2 carriles por lado.
 const HW = { autopista: { med: 0.9, n: 3 }, autovia: { med: 2.2, n: 2 } }
+export const AUX_W = 3.6
+export const AUX_TAPER = 45
+export const auxLen = (total) => Math.min(150, total * 0.45)
+// Carril auxiliar de un acceso: asfalto (joinPolys) de hw − 0,3 a hw + AUX_W que en la punta se angosta a 0, línea
+// discontinua que lo separa, borde y baranda de afuera siguiéndolo. from0 = arranca en la punta a de pts
+function auxLane(L, pts, total, hw, sd, from0, open, aL) {
+  const d0 = from0 ? 0.3 : total - aL
+  const d1 = from0 ? aL : total - 0.3
+  const wAt = (d) => {
+    const u = from0 ? d : total - d // distancia desde la boca
+    return u > aL - AUX_TAPER ? Math.max(0, (AUX_W * (aL - u)) / AUX_TAPER) : AUX_W
+  }
+  for (const sp of spans(pts, d0, d1).out) {
+    const n = Math.max(1, Math.ceil(sp.l / 4))
+    let acc0 = null
+    for (let i = 0; i < n; i++) {
+      const P = (t) => ({ x: sp.a.x + (sp.b.x - sp.a.x) * t, y: sp.a.y + (sp.b.y - sp.a.y) * t, z: sp.a.z + (sp.b.z - sp.a.z) * t })
+      const A = P(i / n), B = P((i + 1) / n)
+      // distancia a lo largo de este pedacito (aprox: por la proyección sobre el tramo)
+      if (acc0 === null) acc0 = distAlong(pts, sp.a)
+      const dA = acc0 + (sp.l * i) / n, dB = acc0 + (sp.l * (i + 1)) / n
+      const wA = wAt(dA), wB = wAt(dB)
+      if (wA < 0.05 && wB < 0.05) continue
+      const o = (Q, off) => [Q.x + sp.rx * sd * off, Q.z + sp.rz * sd * off]
+      const hull = convexHull2([o(A, hw - 0.3), o(B, hw - 0.3), o(B, hw + wB), o(A, hw + wA)])
+      if (hull.length >= 3) (L.joinPolys ||= []).push({ pts: hull, y: (A.y + B.y) / 2 })
+      const piece = { ...sp, a: A, b: B, l: sp.l / n }
+      const wm = (wA + wB) / 2
+      // borde de afuera y baranda corridos con el carril
+      const u = from0 ? (dA + dB) / 2 : total - (dA + dB) / 2
+      // (el borde de afuera arranca pasada la boca de la calle, si no la cruzaba)
+      if (u > open) strip(L, piece, sd * (hw + wm - 0.6), 0.16, 0.045, 0.012, '#e6e3da')
+      if (u > open) {
+        strip(L, piece, sd * (hw + wm - 0.15), 0.12, 0.55, 0.3, '#b8bec4')
+        L.boxes[L.boxes.length - 1].grd = true
+      }
+      // separación con la autopista: discontinua corta (cada 4 m) hasta que empieza la punta
+      if (u < aL - AUX_TAPER && i % 1 === 0 && Math.floor(dA / 4) !== Math.floor(dB / 4))
+        L.dashes.push({ x: A.x + sp.rx * sd * (hw - 0.6), y: A.y + 0.07, z: A.z + sp.rz * sd * (hw - 0.6), ry: sp.ry })
+    }
+  }
+}
+function distAlong(pts, Q) {
+  let acc = 0, best = Infinity, bd = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1]
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1e-6
+    const t = Math.max(0, Math.min(1, ((Q.x - a.x) * (b.x - a.x) + (Q.z - a.z) * (b.z - a.z)) / (l * l)))
+    const dd = Math.hypot(a.x + (b.x - a.x) * t - Q.x, a.z + (b.z - a.z) * t - Q.z)
+    if (dd < best) (best = dd), (bd = acc + t * l)
+    acc += l
+  }
+  return bd
+}
+// Líneas pintadas de calles que se meten en el asfalto de una autopista/autovía (30/12: en los accesos en diagonal
+// el borde y el eje de la calle seguían hasta la esquina y cruzaban los carriles): se sacan los tramos que caen
+// dentro (hasta el carril auxiliar, half + AUX_W) y no van paralelos a la autopista
+function clipLinesOnHighways(L) {
+  const G = new Map()
+  const C = 32
+  for (const r of L.roads || []) {
+    if (r.kind !== 'autopista' && r.kind !== 'autovia') continue
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const A = r.pts[i], B = r.pts[i + 1]
+      const sg = { A, B, half: r.half + AUX_W }
+      for (let cx = Math.floor((Math.min(A.x, B.x) - 20) / C); cx <= Math.floor((Math.max(A.x, B.x) + 20) / C); cx++)
+        for (let cz = Math.floor((Math.min(A.z, B.z) - 20) / C); cz <= Math.floor((Math.max(A.z, B.z) + 20) / C); cz++) {
+          const k = cx * 100003 + cz
+          if (!G.has(k)) G.set(k, [])
+          G.get(k).push(sg)
+        }
+    }
+  }
+  if (!G.size) return
+  // ¿(x,z,y) dentro de una autopista con rumbo distinto (|cos| < 0,97)? → true
+  const onHwy = (x, z, y, tx, tz) => {
+    for (const sg of G.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []) {
+      const dx = sg.B.x - sg.A.x, dz = sg.B.z - sg.A.z
+      const l2 = dx * dx + dz * dz || 1
+      const t = Math.max(0, Math.min(1, ((x - sg.A.x) * dx + (z - sg.A.z) * dz) / l2))
+      const px = sg.A.x + dx * t, pz = sg.A.z + dz * t
+      if (Math.hypot(x - px, z - pz) > sg.half) continue
+      if (Math.abs(sg.A.y + (sg.B.y - sg.A.y) * t - y) > 1.5) continue
+      const l = Math.sqrt(l2)
+      if (Math.abs((dx * tx + dz * tz) / l) < 0.97) return true
+    }
+    return false
+  }
+  const isLine = (b) => (b.color === '#e6e3da' || b.color === '#f1d25a' || b.color === '#ffffff') && b.h <= 0.05 && Math.min(b.w, b.d) <= 0.25 && !b.keep
+  const out = []
+  for (const b of L.boxes) {
+    if (!isLine(b)) {
+      out.push(b)
+      continue
+    }
+    const alongD = b.d >= b.w
+    const len = alongD ? b.d : b.w
+    const ux = alongD ? Math.sin(b.ry || 0) : Math.cos(b.ry || 0)
+    const uz = alongD ? Math.cos(b.ry || 0) : -Math.sin(b.ry || 0)
+    const n = Math.max(1, Math.round(len / 1.5))
+    const keep = []
+    for (let i = 0; i < n; i++) {
+      const t = -len / 2 + (i + 0.5) * (len / n)
+      keep.push(!onHwy(b.x + ux * t, b.z + uz * t, b.y, ux, uz))
+    }
+    if (keep.every(Boolean)) {
+      out.push(b)
+      continue
+    }
+    let i = 0
+    while (i < n) {
+      if (!keep[i]) { i++; continue }
+      let j = i
+      while (j < n && keep[j]) j++
+      const a = -len / 2 + (i * len) / n, c = -len / 2 + (j * len) / n
+      const m = (a + c) / 2
+      out.push({ ...b, x: b.x + ux * m, z: b.z + uz * m, ...(alongD ? { d: c - a } : { w: c - a }) })
+      i = j
+    }
+  }
+  L.boxes = out
+  L.dashes = (L.dashes || []).filter((d) => !onHwy(d.x, d.z, d.y, Math.sin(d.ry || 0), Math.cos(d.ry || 0)))
+}
+
 function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
   const H = HW[kind]
   const total = pathLen(pts)
@@ -3446,8 +3591,29 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
     for (const sd of [-1, 1]) strip(L, sp, sd * (H.med + 0.3), 0.14, 0.045, 0.012, '#f1d25a')
   }
   for (const sd of [-1, 1]) {
-    const a0 = T0.side[sd]
-    const a1 = T1.side[sd]
+    let a0 = T0.side[sd]
+    let a1 = T1.side[sd]
+    // Carril auxiliar (30/12, "los autos no salen directo a la autopista, siempre tienen un carril adicional que
+    // después se termina"): del lado de la calle, de la boca hasta AUX_LEN, con la punta en diagonal (AUX_TAPER);
+    // el borde y la baranda de siempre arrancan después
+    for (const [T, from0] of [[T0, true], [T1, false]]) {
+      if (!T.acc?.[sd]) continue
+      const aL = auxLen(total)
+      if (aL < 40) continue
+      auxLane(L, pts, total, hw, sd, from0, from0 ? a0 : a1, aL)
+      if (from0) a0 = Math.max(a0, aL)
+      else a1 = Math.max(a1, aL)
+    }
+    // Acceso de una calle (30/12, "ese tipo de unión es el que falla"): donde se abre el borde, línea discontinua de
+    // incorporación (corta, cada 4 m) siguiendo el borde de la autopista
+    for (const [T, a, from0] of [[t0, a0, true], [t1, a1, false]]) {
+      if (typeof T !== 'object' || a < 4 || a >= total) continue
+      for (const sp of spans(pts, from0 ? 0.5 : total - a, from0 ? a : total - 0.5).out)
+        for (let d = 1; d < sp.l; d += 4) {
+          const t = d / sp.l
+          L.dashes.push({ x: sp.a.x + (sp.b.x - sp.a.x) * t + sp.rx * sd * (hw - 0.6), y: sp.a.y + (sp.b.y - sp.a.y) * t + 0.07, z: sp.a.z + (sp.b.z - sp.a.z) * t + sp.rz * sd * (hw - 0.6), ry: sp.ry })
+        }
+    }
     if (total < a0 + a1 + 1) continue
     for (const sp of spans(pts, a0, total - a1).out) {
       strip(L, sp, sd * (hw - 0.6), 0.16, 0.045, 0.012, '#e6e3da')
@@ -9377,7 +9543,8 @@ function connectDriveAreas(L, doc) {
         const along = t * Math.max(0, len - 8)
         const E = W(nx * half + (nz ? along : 0) * 1, nz * half + (nx ? along : 0))
         const rn = roadNear(L, E.x, E.z, true, 30)
-        if (!rn || rn.lane === 'tranvia' || rn.lane === 'tren') continue
+        // (calle con carril de tranvía sí: los autos van por los costados; vía suelta y carril de tren no)
+        if (!rn || rn.lane === 'tren') continue
         // La calle tiene que estar hacia afuera de ese lado
         const ox = rn.closest.x - A.x
         const oz = rn.closest.z - A.z
@@ -9400,18 +9567,26 @@ function connectDriveAreas(L, doc) {
       const ux = (C2.x - E.x) / (l || 1)
       const uz = (C2.z - E.z) / (l || 1)
       const ry = Math.atan2(ux, uz)
+      // Bajada en rampa (30/12 captura 19:01 "las entradas están como elevadas y no entra el auto"): la playa suele
+      // quedar arriba de la calle (losa de la manzana, terreno); el asfalto baja parejo desde el borde de la playa hasta
+      // el cordón (antes iba plano a la altura de la playa y terminaba en un escalón contra la calle)
+      const yR = rn.yAt(C2.x, C2.z) + 0.06
       if (gap > 0.4) {
-        const k = Math.ceil(gap / 4)
+        const k = Math.max(1, Math.ceil(gap / 2))
+        const pl = gap / k
+        const rx = Math.atan((A.y - yR) / gap)
         for (let i = 0; i < k; i++) {
-          const t = ((i + 0.5) / k) * gap
+          const t = (i + 0.5) * pl
           const x = E.x + ux * t
           const z = E.z + uz * t
+          const top = A.y + ((yR - A.y) * t) / gap
           const g = Math.max(WATER_Y + 0.1, heightAt(doc.terrain, x, z))
-          L.boxes.push({ x, y: Math.min(g, A.y) - 0.4, z, w: 6, d: gap / k + 0.15, h: Math.max(0.56, A.y - g + 0.5), ry, color: '#3a3c40', keep: true, drive: true })
+          const h = Math.max(0.5, top - g + 0.5)
+          L.boxes.push({ x, y: top - h, z, w: 6, d: pl / Math.cos(rx) + 0.12, h, ry, rx, color: '#3a3c40', keep: true, drive: true })
         }
       }
       const S = { x: E.x - ux * 2, z: E.z - uz * 2 }
-      L.roads.push({ key: 'drv:' + ai + ':' + made, pts: [{ x: S.x, y: A.y, z: S.z }, { x: E.x, y: A.y, z: E.z }, { x: C2.x, y: rn.yAt(C2.x, C2.z), z: C2.z }], half: 3, hidden: true, lotJoin: true, noTraffic: true, a: 'drv:' + ai + ':' + made + ':i', b: 'drv:' + ai + ':' + made + ':o' })
+      L.roads.push({ key: 'drv:' + ai + ':' + made, pts: [{ x: S.x, y: A.y, z: S.z }, { x: E.x, y: A.y, z: E.z }, { x: C2.x, y: yR - 0.06, z: C2.z }], half: 3, hidden: true, lotJoin: true, noTraffic: true, a: 'drv:' + ai + ':' + made + ':i', b: 'drv:' + ai + ':' + made + ':o' })
       made++
       if (made >= 3) break
     }
@@ -10970,6 +11145,7 @@ function elevAccess(L, T, B, w, d, y, yp, p) {
   B(xe, ze, 2.2, 2.2, y, H + 2.6, '#ffffff', (L.glass ||= []))
   for (const [ox, oz] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) B(xe + ox, ze + oz, 0.12, 0.12, y, H + 2.6, '#3a3f44')
   B(xe, ze, 2.5, 2.5, y + H + 2.6, 0.25, '#3a3f44')
+  ;(L.elevators ||= []).push({ ...T.W(xe, ze), ry: p.ry || 0, w: 1.9, y0: y, y1: top })
   B(xe, ze - 1.5, 1.6, 0.8, top - 0.3, 0.3, '#c9c5bc')
   L.signs.push({ ...T.W(xe, ze + 1.2), y: y + 2.7, ry: p.ry || 0, w: 1.6, h: 0.45, text: 'ASCENSOR', bg: '#1f3a5f', fg: '#ffffff' })
   wf.push({ ...T.W(0, pz), w, d: 4, ry: p.ry || 0, y: top })

@@ -5,6 +5,7 @@ import { SIDEWALK_H } from './city/constants'
 import { NAV } from './Navigation'
 import { Html } from '@react-three/drei'
 import { crowd, standOn, walkAt } from './city/People'
+import { ESC_V, escAt, liftFloor, liftNear, pressLift } from './city/lifts'
 import { tramLive } from './city/Trams'
 import { trainLive } from './city/Trains'
 import { live } from './city/Traffic'
@@ -50,6 +51,8 @@ function vehicleNear(x, y, z) {
 export function StreetView({ active, roads, onExit, net, avatar, start, onBoard }) {
   const [hint, setHint] = useState(null)
   const hintRef = useRef(null)
+  const [liftHint, setLiftHint] = useState(null)
+  const liftRef = useRef(null)
   const hintT = useRef(0)
   const { camera, gl, controls } = useThree()
   const keys = useRef(new Set())
@@ -129,6 +132,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     const kd = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
       if (e.key === 'Escape') return onExit()
+      // Enter junto a un ascensor: llamarlo / mandarlo al otro piso
+      if (e.key === 'Enter' && liftRef.current) return pressLift(liftRef.current)
       // Enter = subirse al tranvía/tren detenido al lado (de pasajero)
       if (e.key === 'Enter' && hintRef.current && onBoard) {
         const h = hintRef.current
@@ -185,6 +190,12 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       if ((h?.v || null) !== (hintRef.current?.v || null)) setHint(h)
       hintRef.current = h
     }
+    {
+      const lh = liftNear(f.x, f.z, f.y)
+      const key = lh ? lh.text + lh.x : ''
+      if (key !== (liftRef.current ? liftRef.current.text + liftRef.current.x : '')) setLiftHint(lh)
+      liftRef.current = lh
+    }
     const run = K.has('ShiftLeft') || K.has('ShiftRight')
     const av = avRef.current
     const N = netRef.current
@@ -209,6 +220,13 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     }
     const ground = (x, z) => {
       if (solidAt(x, z)) return null
+      // Ascensor: adentro se pisa la cabina; el hueco sin cabina no se pasa
+      const lf = liftFloor(x, z, f.y)
+      if (lf === false) return null
+      if (lf !== null) return lf
+      // Escalera mecánica: la altura de la rampa (pareja, sin escalones en el aire); la baranda no se cruza
+      const es = escAt(x, z, f.y)
+      if (es) return es.side ? null : es.y
       if (N) return standOn(N, x, z, f.y)
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
@@ -223,6 +241,21 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       if (ground(f.x + mv.x, f.z + mv.z) != null) (f.x += mv.x), (f.z += mv.z)
       else if (ground(f.x + mv.x, f.z) != null) f.x += mv.x
       else if (ground(f.x, f.z + mv.z) != null) f.z += mv.z
+    }
+    // Escalera mecánica: parado (o caminando) te lleva en su sentido
+    if (!jump.current.air) {
+      const es = escAt(f.x, f.z, f.y)
+      if (es && !es.side) {
+        const e = es.e
+        const nx = f.x + e.ux * e.dir * ESC_V * k
+        const nz = f.z + e.uz * e.dir * ESC_V * k
+        if (ground(nx, nz) != null) (f.x = nx), (f.z = nz)
+        const e2 = escAt(f.x, f.z, f.y)
+        if (e2 && !e2.side) f.y = e2.y
+      }
+      // Ascensor: la cabina te lleva
+      const lf = liftFloor(f.x, f.z, f.y)
+      if (typeof lf === 'number') f.y = lf
     }
     // Vertical: en el aire cae con gravedad y aterriza en lo más alto que tenga debajo (vereda, banco, muro, techo…);
     // en el piso sigue la altura (si de golpe queda > 0,6 m abajo, cae)
@@ -263,6 +296,12 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     camera.rotation.order = 'YXZ'
     camera.rotation.set(look.current.pitch, look.current.yaw, 0)
   })
+  if (active && liftHint)
+    return (
+      <Html position={[liftHint.x, liftHint.y + 2.9, liftHint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
+        <div className="whitespace-nowrap rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white shadow-lg">🛗 {liftHint.text}</div>
+      </Html>
+    )
   if (!active || !hint || !onBoard) return null
   return (
     <Html position={[hint.x, hint.y + 4.2, hint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>

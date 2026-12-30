@@ -399,6 +399,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         if (best && !t.stops.some((d0) => Math.abs(d0 - best.d) < 25)) {
           t.stops.push(best.d)
           t.stopNames.push(s.name || 'Parada')
+          ;(t.stopPos ||= []).push({ x: s.x, z: s.z })
         }
       }
       // Semáforos sueltos al lado de la vía (≤ 12 m)
@@ -446,7 +447,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
     const { trams, rnd } = sim
     for (const tr of trams) {
       if (tr === tramLive.driven) continue
-      doorStep(tr, k, state.camera.position, doorBeep)
+      doorStep(tr, k, state.camera.position, doorBeep, 1.3, 0.28)
       const t = net.T[tr.ti]
       const onLink = tr.li !== undefined && tr.li !== null
       const h = headOf(tr, net)
@@ -470,8 +471,9 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
       // Parada: frena con el tranvía centrado en la parada (la cabeza medio tranvía más allá) y espera unos segundos
       let toStop = Infinity
       let stopKey = null
+      let stopPos = null
       if (!onLink)
-        for (const sd of t.stops || []) {
+        for (const [si, sd] of (t.stops || []).entries()) {
           const key = `${tr.ti}|${Math.round(sd)}|${tr.dir}`
           if (tr.lastStop === key) continue
           const aim = Math.max(t.cuts[0], Math.min(t.total - t.cuts[1], sd + (tr.dir * LEN) / 2))
@@ -479,6 +481,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           if (dd > -2 && dd < 60 && dd < toStop) {
             toStop = dd
             stopKey = key
+            stopPos = t.stopPos?.[si] || null
           }
         }
       // Semáforos: en la esquina a la que llega (si tiene) y los sueltos al lado de la vía; amarillo cerca = pasa
@@ -514,6 +517,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           tr.pause = 10 + rnd() * 8
           tr.stopHere = true
           tr.lastStop = stopKey
+          tr.stopPos = stopPos
         }
       }
       if (tr.v > 0) {
@@ -600,7 +604,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           if (cab && si === 0 && per !== 'link') return
           const mir = partOn(per, si, NSEC, 1)
           if (mir === null) return
-          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0)
+          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0, tr.doorSide || 0)
           if (p.m === 'red') m.setColorAt(c, tmpColor.set(net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num)))
           m.setMatrixAt(c++, o.matrix)
         })
@@ -1002,7 +1006,7 @@ export function TramDrive({ tram, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} door={() => tram.door} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} door={(sd) => (tram.doorSide && sd && sd !== tram.doorSide ? 0 : tram.door)} />
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 2.7, SEC / 2 - 0.6]} />
     </>
   )

@@ -242,7 +242,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
         tr.secs = sections(tr)
         continue
       }
-      doorStep(tr, k, state.camera.position, doorBeep)
+      doorStep(tr, k, state.camera.position, doorBeep, 1.45, 1.2)
       if (tr.pause > 0) {
         tr.pause -= k
         tr.v = 0
@@ -351,7 +351,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           if (si === 0 && per !== 'link' && tr === trainLive.driven && trainLive.cabIn) return
           const mir = partOn(per, si, NSEC, 2)
           if (mir === null) return
-          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0)
+          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0, tr.doorSide || 0)
           if (p.m === 'livery') m.setColorAt(c, tmp.set(col))
           m.setMatrixAt(c++, o.matrix)
         })
@@ -763,7 +763,7 @@ export function TrainDrive({ train, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} door={() => train.door} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} door={(sd) => (train.doorSide && sd && sd !== train.doorSide ? 0 : train.door)} />
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 3.8, SEC / 2 - 0.8]} />
     </>
   )

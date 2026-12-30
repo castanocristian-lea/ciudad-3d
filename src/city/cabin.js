@@ -252,11 +252,12 @@ function Pieces({ list, door }) {
   const refs = useRef([])
   useFrame(() => {
     if (!door) return
-    const dv = door() || 0
     list.forEach((e, i) => {
       const ex = e[9]
       const o = refs.current[i]
       if (!ex || !o) return
+      // (cada costado: door(lado) da 0 en el que no es el del andén)
+      const dv = door(Math.sign(e[1])) || 0
       if (ex.slide) o.position.z = e[3] + ex.slide * ex.amt * dv
       if (ex.closed) o.visible = dv < 0.05
     })
