@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './railcar.js'
+import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
@@ -15,7 +15,7 @@ function xferText(xf) {
   return ` Combinación con ${joinY(parts)}.`
 }
 import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
-import { makeTramSound, trainHorn } from './sound'
+import { doorBeep, makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
 import { airportSignTexture, lineColor, lineSignTexture, logoTexture, makeNextPool, planeSideTexture } from './transit'
@@ -242,6 +242,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
         tr.secs = sections(tr)
         continue
       }
+      doorStep(tr, k, state.camera.position, doorBeep)
       if (tr.pause > 0) {
         tr.pause -= k
         tr.v = 0
@@ -264,6 +265,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           if (ahead < 1.2) {
             tr.v = 0
             tr.pause = type === 'rapido' ? 30 : 22
+            tr.stopHere = true
             tr.lastStop = key
           }
         }
@@ -310,6 +312,9 @@ export function Trains({ trainNet, lines, stations = [] }) {
           // Cabecera: espera y vuelve (la cabeza pasa a ser la otra punta del tren)
           tr.v = 0
           tr.pause = 35 + rnd() * 15
+          // Fin del recorrido: puertas abiertas, bajan todos (People) y se anuncia (TrainDrive de pasajero)
+          tr.endAt = true
+          tr.stopHere = true
           reverseOnTrack(tr, net, LEN)
           tr.lastStop = -1
           paceAtTerminal(tr, trains, net, net.lines[tr.line]?.type || 'local', 16)
@@ -346,7 +351,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           if (si === 0 && per !== 'link' && tr === trainLive.driven && trainLive.cabIn) return
           const mir = partOn(per, si, NSEC, 2)
           if (mir === null) return
-          partMatrix(o, s, p, SEC, mir === 1)
+          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0)
           if (p.m === 'livery') m.setColorAt(c, tmp.set(col))
           m.setMatrixAt(c++, o.matrix)
         })
@@ -561,10 +566,27 @@ export function TrainDrive({ train, onExit }) {
     trainLive.ctl.stop = ''
   }
 
+  // Bajarse (30/12 "que no sea a lo bestia"): de pasajero, con el vehículo en marcha o las puertas cerradas, te bajás en
+  // la próxima parada (cuando abre las puertas); manejando, solo detenido
+  useEffect(() => {
+    trainLive.ctl.requestExit = () => {
+      const C = trainLive.ctl
+      const rider = C.mode === 'pasajero'
+      const v = Math.abs(train.v || 0)
+      if (v < 0.05 && (!rider || (train.door || 0) > 0.5)) return onExit()
+      C.wantExit = rider
+      C.ann = rider ? 'Te bajás en la próxima parada (cuando se abran las puertas)' : 'Frená para bajarte'
+      C.annT = performance.now()
+    }
+    return () => {
+      if (trainLive.ctl) trainLive.ctl.requestExit = null
+    }
+  }, [train, onExit])
+
   useEffect(() => {
     const down = (e) => {
       if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return
-      if (e.key === 'Escape' || e.code === 'KeyB') return onExit()
+      if (e.key === 'Escape' || e.code === 'KeyB') return trainLive.ctl.requestExit ? trainLive.ctl.requestExit() : onExit()
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault()
         trainHorn()
@@ -641,6 +663,10 @@ export function TrainDrive({ train, onExit }) {
         A.arr = next.name
         say(`Llegando a ${/^estaci[oó]n\b/i.test(next.name) ? '' : 'estación '}${next.name}.` + xferText(next.xfer))
       }
+      if (rider && trainLive.ctl.wantExit && Math.abs(train.v || 0) < 0.05 && (train.door || 0) > 0.6) {
+        trainLive.ctl.wantExit = false
+        return onExit()
+      }
       if (rider && A.exitAt && performance.now() > A.exitAt) {
         A.exitAt = 0
         return onExit()
@@ -690,7 +716,7 @@ export function TrainDrive({ train, onExit }) {
       // Sentado en el asiento de la ventana (adentro del coche, ojos a la altura de la ventana): mira adelante o al
       // costado con ← →
       // Sentado o caminando por el coche (riderStep); en una puerta, detenido, se baja
-      const E = riderStep(riderR.current, roomParts, K, k, Math.abs(train.v) < 0.05 && ((train.pause || 0) > 0.5 || train.endAt))
+      const E = riderStep(riderR.current, roomParts, K, k, Math.abs(train.v) < 0.05 && ((train.door || 0) > 0.5 || train.endAt))
       C.hint = riderR.current.hint
       if (E.exit) return onExit()
       const a = s0.ry + E.yaw
@@ -808,7 +834,7 @@ export function TrainHud({ onExit }) {
           </button>
         )}
         {modes}
-        <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">
+        <button onClick={() => (trainLive.ctl.requestExit ? trainLive.ctl.requestExit() : onExit())} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">
           Bajarse
         </button>
       </div>

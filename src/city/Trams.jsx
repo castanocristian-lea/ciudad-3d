@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount } from './railcar.js'
+import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, riderStart, riderStep } from './cabin.js'
 import { lineColor, lineSignTexture, logoTexture, makeNextPool } from './transit'
@@ -10,7 +10,7 @@ import { signalAxis } from './layout'
 import { cityUniforms } from './materials'
 import { headwayAt } from './timetable'
 import { clockMin, clockSec } from './clock'
-import { makeTramSound, stationChime, tramBell } from './sound'
+import { doorBeep, makeTramSound, stationChime, tramBell } from './sound'
 
 // Tranvías: circulan por toda vía de tranvía (vía suelta, calle con tranvía, avenida o bulevar con tranvía) y se pueden manejar.
 // tramLive.trams = los tranvías (posición de cada módulo); tramLive.driven = el que maneja el usuario.
@@ -446,6 +446,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
     const { trams, rnd } = sim
     for (const tr of trams) {
       if (tr === tramLive.driven) continue
+      doorStep(tr, k, state.camera.position, doorBeep)
       const t = net.T[tr.ti]
       const onLink = tr.li !== undefined && tr.li !== null
       const h = headOf(tr, net)
@@ -511,6 +512,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         if (toStop < 1) {
           tr.v = 0
           tr.pause = 10 + rnd() * 8
+          tr.stopHere = true
           tr.lastStop = stopKey
         }
       }
@@ -519,6 +521,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
         if (r === 'end') {
           // Terminal: espera y vuelve
           tr.endAt = true
+          tr.stopHere = true
           tr.v = 0
           tr.pause = 8 + rnd() * 6
           turnAround(tr, net)
@@ -597,7 +600,7 @@ export function Trams({ tramNet, lines, stops = [], lightNodes = {}, lightSpots 
           if (cab && si === 0 && per !== 'link') return
           const mir = partOn(per, si, NSEC, 1)
           if (mir === null) return
-          partMatrix(o, s, p, SEC, mir === 1)
+          partMatrix(o, s, p, SEC, mir === 1, tr.door || 0, tr.doorWarn && Math.floor(state.clock.elapsedTime * 4) % 2 === 0)
           if (p.m === 'red') m.setColorAt(c, tmpColor.set(net.lines[tr.line]?.color || lineColor(net.lines[tr.line]?.num)))
           m.setMatrixAt(c++, o.matrix)
         })
@@ -793,10 +796,27 @@ export function TramDrive({ tram, onExit }) {
     }
   }, [tram, controls, camera])
 
+  // Bajarse (30/12 "que no sea a lo bestia"): de pasajero, con el vehículo en marcha o las puertas cerradas, te bajás en
+  // la próxima parada (cuando abre las puertas); manejando, solo detenido
+  useEffect(() => {
+    tramLive.ctl.requestExit = () => {
+      const C = tramLive.ctl
+      const rider = C.mode === 'pasajero'
+      const v = Math.abs(tram.v || 0)
+      if (v < 0.05 && (!rider || (tram.door || 0) > 0.5)) return onExit()
+      C.wantExit = rider
+      C.ann = rider ? 'Te bajás en la próxima parada (cuando se abran las puertas)' : 'Frená para bajarte'
+      C.annT = performance.now()
+    }
+    return () => {
+      if (tramLive.ctl) tramLive.ctl.requestExit = null
+    }
+  }, [tram, onExit])
+
   useEffect(() => {
     const down = (e) => {
       if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA') return
-      if (e.key === 'Escape' || e.code === 'KeyB') return onExit()
+      if (e.key === 'Escape' || e.code === 'KeyB') return tramLive.ctl.requestExit ? tramLive.ctl.requestExit() : onExit()
       // Espacio = campana (como la bocina del auto)
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault()
@@ -871,6 +891,10 @@ export function TramDrive({ tram, onExit }) {
         A.here = null
         announce(`Próxima estación: ${next.name}.`)
       }
+      if (rider && tramLive.ctl.wantExit && Math.abs(tram.v || 0) < 0.05 && (tram.door || 0) > 0.6) {
+        tramLive.ctl.wantExit = false
+        return onExit()
+      }
       if (rider && A.exitAt && performance.now() > A.exitAt) {
         A.exitAt = 0
         return onExit()
@@ -892,7 +916,7 @@ export function TramDrive({ tram, onExit }) {
       const fz = Math.cos(m.ry)
       if (view.current === 'adentro') {
         // Sentado o caminando por el módulo (riderStep); en la puerta, detenido, se baja
-        const E = riderStep(riderR.current, roomParts, K, k, Math.abs(tram.v) < 0.05 && ((tram.pause || 0) > 0.5 || tram.endAt))
+        const E = riderStep(riderR.current, roomParts, K, k, Math.abs(tram.v) < 0.05 && ((tram.door || 0) > 0.5 || tram.endAt))
         tramLive.ctl.hint = riderR.current.hint
         if (E.exit) return onExit()
         const px = m.x + fz * E.x + fx * E.z
@@ -1033,7 +1057,7 @@ export function TramHud({ onExit }) {
             <div className="text-white/55">W caminar · A/D girar · Enter sentarte o bajar en la puerta · C cámara · P manejar · Esc bajarse</div>
           </div>
           {modes}
-          <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
+          <button onClick={() => (tramLive.ctl.requestExit ? tramLive.ctl.requestExit() : onExit())} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
         </div>
       </>
     )
@@ -1054,7 +1078,7 @@ export function TramHud({ onExit }) {
       </div>
       <button onClick={() => tramBell(2)} title="Campana (Espacio)" className="rounded-full bg-white/15 px-2.5 py-1 text-lg hover:bg-white/25">🔔</button>
       {modes}
-      <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
+      <button onClick={() => (tramLive.ctl.requestExit ? tramLive.ctl.requestExit() : onExit())} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
     </div>
     </>
   )

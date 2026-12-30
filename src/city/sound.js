@@ -296,3 +296,26 @@ export function trainHorn() {
     o.stop(t0 + 1.55)
   }
 }
+
+// Pitido de cierre de puertas (30/12): 3 tonos cortos agudos; vol = 0…1 según la distancia
+export function doorBeep(vol = 1) {
+  const a = audio()
+  if (!a || vol <= 0.01) return
+  const out = a.createGain()
+  out.gain.value = 0.22 * vol
+  out.connect(a.destination)
+  for (let k = 0; k < 3; k++) {
+    const t0 = a.currentTime + k * 0.32
+    const o = a.createOscillator()
+    const g = a.createGain()
+    o.type = 'sine'
+    o.frequency.value = k % 2 ? 1760 : 2093
+    g.gain.setValueAtTime(0.0001, t0)
+    g.gain.linearRampToValueAtTime(1, t0 + 0.015)
+    g.gain.setValueAtTime(1, t0 + 0.17)
+    g.gain.linearRampToValueAtTime(0.0001, t0 + 0.2)
+    o.connect(g).connect(out)
+    o.start(t0)
+    o.stop(t0 + 0.22)
+  }
+}

@@ -400,7 +400,7 @@ function project(line, x, z) {
 const stoppedVehicles = () => {
   const out = []
   for (const [list, cap] of [[tramLive.trams || [], 40], [trainLive.trains || [], 120]])
-    for (const v of list) if (v.secs?.length && (v.pause || 0) > 1 && Math.abs(v.v || 0) < 0.05 && v !== tramLive.driven && v !== trainLive.driven) out.push({ v, cap })
+    for (const v of list) if (v.secs?.length && (v.door || 0) > 0.7 && Math.abs(v.v || 0) < 0.05 && v !== tramLive.driven && v !== trainLive.driven) out.push({ v, cap })
   return out
 }
 function boardStep(sim) {
@@ -420,9 +420,10 @@ function boardStep(sim) {
   for (const { v, cap } of stopped) {
     const mid = v.secs[Math.floor(v.secs.length / 2)]
     const here = Math.round(mid.x / 30) + ',' + Math.round(mid.z / 30)
-    // Bajan
+    // Bajan (con las puertas abiertas): en la cabecera TODOS; en las otras paradas, algunos. Aparecen en una puerta y
+    // caminan hasta la vereda/andén (p.go), no saltan
     for (const p of people) {
-      if (p.ride !== v || p.rideFrom === here || rnd() > 0.3) continue
+      if (p.ride !== v || (!v.endAt && (p.rideFrom === here || rnd() > 0.3))) continue
       const sc = v.secs[Math.floor(rnd() * v.secs.length)]
       let best = null
       for (const sd of [-1, 1]) {
@@ -432,12 +433,20 @@ function boardStep(sim) {
           const b = l.box
           if (b && (x < b[0] - 12 || x > b[2] + 12 || z < b[1] - 12 || z > b[3] + 12)) return
           const q = project(l, x, z)
-          if (q.d < 12 && (!best || q.d < best.d)) best = { li, s: q.s, d: q.d }
+          if (q.d < 12 && (!best || q.d < best.d)) best = { li, s: q.s, d: q.d, sd }
         })
       }
       p.ride = null
       p.gx = undefined
       p.goal = null
+      // Puerta del lado del andén/vereda
+      {
+        const sd = best?.sd ?? (rnd() < 0.5 ? 1 : -1)
+        const fw = (rnd() - 0.5) * 6
+        p.x = sc.x + Math.cos(sc.ry) * 1.7 * sd + Math.sin(sc.ry) * fw
+        p.z = sc.z - Math.sin(sc.ry) * 1.7 * sd + Math.cos(sc.ry) * fw
+        p.y = best ? along(lines[best.li], best.s).y : sc.y ?? p.y
+      }
       // Andén con gente propia (subte) al lado: baja ahí y se queda en el andén
       let ai = -1
       ;(sim.areas || []).forEach((a, k) => {
@@ -447,9 +456,14 @@ function boardStep(sim) {
         const a = sim.areas[ai]
         p.mode = 'area'
         p.ai = ai
-        p.lx = p.tx = (rnd() - 0.5) * a.w * 0.9
-        p.lz = p.tz = (rnd() - 0.5) * a.d * 0.9
-        p.wait = rnd() * 3
+        // Arranca en la puerta (en coordenadas del andén) y camina a un lugar del andén
+        const c = Math.cos(a.ry), sn = Math.sin(a.ry)
+        const dx = p.x - a.x, dz = p.z - a.z
+        p.lx = Math.max(-a.w / 2, Math.min(a.w / 2, dx * c - dz * sn))
+        p.lz = Math.max(-a.d / 2, Math.min(a.d / 2, dx * sn + dz * c))
+        p.tx = (rnd() - 0.5) * a.w * 0.9
+        p.tz = (rnd() - 0.5) * a.d * 0.9
+        p.wait = 0
         continue
       }
       if (best) {
@@ -457,6 +471,7 @@ function boardStep(sim) {
         p.li = best.li
         p.s = best.s
         p.dir = rnd() < 0.5 ? 1 : -1
+        p.go = { li: best.li, s: best.s }
       }
     }
     // Suben
@@ -468,11 +483,19 @@ function boardStep(sim) {
       const waiting = inStop || p.waitUntil > sim.now
       const r = waiting ? 16 : 11
       if (!v.secs.some((sc) => Math.hypot(sc.x - p.x, sc.z - p.z) < r && Math.abs((sc.y ?? p.y) - p.y) < 4)) continue
-      if (rnd() > (waiting ? 0.9 : 0.08)) continue
-      p.waitUntil = 0
+      if (p.go || rnd() > (waiting ? 0.9 : 0.08)) continue
+      // Camina hasta la puerta más cercana y recién ahí sube (si se cierran antes, se queda esperando)
+      let D = null
+      for (const sc of v.secs)
+        for (const sd of [-1, 1])
+          for (const fw of [-3, 3]) {
+            const x = sc.x + Math.cos(sc.ry) * 1.6 * sd + Math.sin(sc.ry) * fw
+            const z = sc.z - Math.sin(sc.ry) * 1.6 * sd + Math.cos(sc.ry) * fw
+            const dd = Math.hypot(x - p.x, z - p.z)
+            if (!D || dd < D.dd) D = { x, z, dd, y: p.y }
+          }
       p.goal = null
-      p.ride = v
-      p.rideFrom = here
+      p.go = { veh: v, x: D.x, y: D.y, z: D.z, from: here }
       n++
     }
     riders.set(v, n)
@@ -837,6 +860,46 @@ export function People({ net, enabled, onSelect, look }) {
         for (const m of [R.legs, R.arms, R.shoes, R.hands]) m.setMatrixAt(i * 2, dummy.matrix), m.setMatrixAt(i * 2 + 1, dummy.matrix)
         pick.current?.setMatrixAt(i, dummy.matrix)
         continue
+      }
+      // Caminando a una puerta (para subir) o de la puerta a la vereda/andén (bajó)
+      if (p.go) {
+        const g = p.go
+        let tx = g.x, ty = g.y, tz = g.z
+        if (!g.veh) {
+          const q = along(lines[g.li], g.s)
+          tx = q.x
+          ty = q.y
+          tz = q.z
+        }
+        const dx = tx - p.x, dz = tz - p.z
+        const dd = Math.hypot(dx, dz)
+        if (g.veh && ((g.veh.door || 0) < 0.25 || Math.abs(g.veh.v || 0) > 0.05)) {
+          // Se cerraron las puertas: se queda esperando el próximo
+          p.go = p.mode === 'line' && lines[p.li] ? { li: p.li, s: p.s } : null
+          p.waitUntil = t + 120 + rnd() * 240
+          if (p.mode === 'area') {
+            const a = net.areas[p.ai]
+            const c = Math.cos(a.ry), sn = Math.sin(a.ry)
+            p.lx = p.tx = (p.x - a.x) * c - (p.z - a.z) * sn
+            p.lz = p.tz = (p.x - a.x) * sn + (p.z - a.z) * c
+          }
+        } else if (dd < 0.35) {
+          p.go = null
+          if (g.veh) {
+            p.ride = g.veh
+            p.rideFrom = g.from
+            p.waitUntil = 0
+            continue
+          }
+        } else {
+          const st = Math.min(dd, 1.5 * k)
+          p.x += (dx / dd) * st
+          p.z += (dz / dd) * st
+          p.y += (ty - p.y) * Math.min(1, k * 4)
+          p.ry = Math.atan2(dx, dz)
+          pose(p, p.x, p.y, p.z, p.ry, Math.sin(t * 8 + p.ph) * 0.45, i, R)
+          continue
+        }
       }
       if (p.mode === 'line') {
         let l = lines[p.li]

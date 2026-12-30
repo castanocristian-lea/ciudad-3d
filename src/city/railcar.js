@@ -32,11 +32,47 @@ export const EXTRA_MATS = {
   rubber: new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.95 }),
   seam: new THREE.MeshStandardMaterial({ color: '#0e1012', roughness: 0.6 }),
   bogie: new THREE.MeshStandardMaterial({ color: '#2a2c2f', roughness: 0.7, metalness: 0.4 }),
+  gap: new THREE.MeshStandardMaterial({ color: '#1e2024', roughness: 0.8, emissive: '#fff2d8', emissiveIntensity: 0.12 }),
+  doorLamp: new THREE.MeshStandardMaterial({ color: '#ff2a1a', emissive: '#ff2a1a', emissiveIntensity: 3 }),
+}
+
+// Puertas (30/12): en cada parada se abren (dos hojas corredizas que se separan; el vano muestra el interior
+// iluminado), y antes de salir se cierran con una luz roja arriba de cada puerta y un pitido. tr.door 0…1,
+// tr.doorWarn = cerrándose. Lo llaman las simulaciones de tranvías y trenes (también subte) en cada cuadro.
+// tr.stopHere = la pausa es de una parada/cabecera (no un semáforo).
+export function doorStep(tr, k, cam, beep) {
+  const open = tr.stopHere && tr.pause > 3.2 && Math.abs(tr.v || 0) < 0.05
+  const d0 = tr.door || 0
+  tr.door = Math.max(0, Math.min(1, d0 + (open ? 1 : -1) * k * (open ? 1.2 : 0.9)))
+  tr.doorWarn = !open && tr.door > 0.001 && !!tr.stopHere
+  if (tr.doorWarn && !tr.beeped) {
+    tr.beeped = true
+    const s = tr.secs?.[0]
+    const dd = s && cam ? Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z) : 1e9
+    if (beep && dd < 70) beep(Math.max(0, 1 - dd / 70))
+  }
+  if (open) tr.beeped = false
+  // No arranca hasta que las puertas estén cerradas
+  if (tr.door > 0.001 && (tr.pause || 0) <= 0) tr.pause = 0.02
+  if (tr.door <= 0.001 && (tr.pause || 0) <= 0.02 && tr.stopHere) {
+    tr.stopHere = false
+    tr.endAt = false
+  }
+}
+// Hojas de puerta: el vano oscuro detrás, dos hojas que se corren y la luz roja de cierre
+export function doorParts(add, y, dz, W, H, L, glassY, glassH) {
+  add('all', 'gap', 0, y, dz, W - 0.03, H, L, 'box', 0, { gap: true })
+  for (const sl of [-1, 1]) {
+    add('all', 'livery', 0, y, dz + (sl * L) / 4, W, H, L / 2, 'box', 0, { slide: sl })
+    add('all', 'glass', 0, glassY, dz + (sl * L) / 4, W + 0.02, glassH, L / 2 - 0.15, 'box', 0, { slide: sl })
+  }
+  add('all', 'seam', 0, y, dz, W + 0.03, H - 0.02, 0.04, 'box', 0, { closed: true })
+  add('all', 'doorLamp', 0, y + H / 2 + 0.16, dz, W + 0.05, 0.1, 0.22, 'box', 0, { lamp: true })
 }
 
 export function trainParts(SEC) {
   const P = []
-  const add = (per, m, x, y, z, w, h, l, geo, rx) => P.push({ per, m, x, y, z, w, h, l, geo, rx })
+  const add = (per, m, x, y, z, w, h, l, geo, rx, ex) => P.push({ per, m, x, y, z, w, h, l, geo, rx, ...ex })
   // Bogies (2 por coche) con 4 ruedas cada uno
   for (const bz of [-SEC / 2 + 3, SEC / 2 - 3]) {
     add('all', 'bogie', 0, 0.78, bz, 2.4, 0.42, 3.0)
@@ -58,11 +94,7 @@ export function trainParts(SEC) {
   add('all', 'roof', 0, 4.42, SEC / 4, 1.5, 0.28, 3.2)
   // Puertas dobles (2 por lado) del color de la línea, con ventana y junta
   const DOORS = [-SEC / 4, SEC / 4]
-  for (const dz of DOORS) {
-    add('all', 'livery', 0, 2.38, dz, 2.9, 2.32, 1.5)
-    add('all', 'glass', 0, 3.0, dz, 2.92, 0.95, 1.2)
-    add('all', 'seam', 0, 2.38, dz, 2.93, 2.3, 0.04)
-  }
+  for (const dz of DOORS) doorParts(add, 2.38, dz, 2.9, 2.32, 1.5, 3.0, 0.95)
   // Parantes entre ventanas (cada ~2,3 m, no sobre las puertas)
   for (let z = -SEC / 2 + 1.1; z <= SEC / 2 - 1.0; z += 2.3) if (DOORS.every((d) => Math.abs(z - d) > 1.1)) add('all', 'silver', 0, 3.12, z, 2.9, 0.8, 0.2)
   // Fuelle entre coches
@@ -89,7 +121,7 @@ export function trainParts(SEC) {
 
 export function tramParts(SEC) {
   const P = []
-  const add = (per, m, x, y, z, w, h, l, geo, rx) => P.push({ per, m, x, y, z, w, h, l, geo, rx })
+  const add = (per, m, x, y, z, w, h, l, geo, rx, ex) => P.push({ per, m, x, y, z, w, h, l, geo, rx, ...ex })
   // Bogie de piso bajo y ruedas que asoman bajo la pollera
   add('all', 'bogie', 0, 0.3, 0, 2.0, 0.34, 2.6)
   for (const wz of [-0.95, 0.95]) for (const wx of [-0.72, 0.72]) add('all', 'steel', wx, 0.34, wz, 0.12, 0.66, 0.66, 'wheel')
@@ -102,9 +134,7 @@ export function tramParts(SEC) {
   add('all', 'roof', 0, 3.22, SEC / 4, 1.4, 0.3, 2.4)
   // Puerta doble por módulo
   const dz = -SEC / 4
-  add('all', 'red', 0, 1.64, dz, 2.52, 2.44, 1.3)
-  add('all', 'glass', 0, 1.98, dz, 2.54, 1.5, 1.0)
-  add('all', 'seam', 0, 1.64, dz, 2.55, 2.4, 0.04)
+  doorParts((per, m, ...r) => add(per, m === 'livery' ? 'red' : m, ...r), 1.64, dz, 2.52, 2.44, 1.3, 1.98, 1.5)
   for (let z = -SEC / 2 + 0.6; z <= SEC / 2 - 0.5; z += 1.55) if (Math.abs(z - dz) > 0.9) add('all', 'cream', 0, 2.03, z, 2.52, 1.32, 0.13)
   // Fuelle entre módulos
   add('link', 'rubber', 0, 1.8, -SEC / 2 - 0.25, 2.1, 2.4, 0.75)
@@ -140,7 +170,7 @@ export function perCount(per, N) {
   return per === 'all' ? N : per === 'cab' ? 2 : per === 'link' ? N - 1 : per === 'panto' ? 2 : 1
 }
 // Matriz de la pieza p en el coche s ({x,y,z,ry,rx}); cabinas: z desde la punta (SEC/2), la de atrás espejada
-export function partMatrix(o, s, p, SEC, mirror) {
+export function partMatrix(o, s, p, SEC, mirror, door = 0, warn = false) {
   o.position.set(s.x, s.y, s.z)
   o.rotation.order = 'YXZ'
   o.rotation.set(s.rx || 0, s.ry, 0)
@@ -148,9 +178,13 @@ export function partMatrix(o, s, p, SEC, mirror) {
   const cab = p.per === 'cab' || p.per === 'front' || p.per === 'back'
   o.translateX(p.x)
   o.translateY(p.y)
-  o.translateZ(cab ? SEC / 2 + p.z : p.z)
+  o.translateZ((cab ? SEC / 2 + p.z : p.z) + (p.slide ? p.slide * door * p.l * 0.92 : 0))
   if (p.rx) o.rotateX(p.rx)
-  o.scale.set(p.w, p.h, p.l)
+  let l = p.l
+  if (p.gap) l *= Math.max(0.001, door)
+  if (p.closed && door > 0.02) l = 0.001
+  if (p.lamp && !warn) l = 0.001
+  o.scale.set(p.w, p.h, l)
   o.updateMatrix()
   return o.matrix
 }
