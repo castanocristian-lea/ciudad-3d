@@ -330,17 +330,17 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         for (let i = a; i <= b; i++) y[i] = m
       }
     }
-    // Rampa al taller: del andén de la cabecera sube parejo hasta el suelo del taller; adentro de la nave, a nivel
+    // Taller BAJO TIERRA (30/12, "los talleres de subte tienen que ser bajo tierra"): las vías siguen a la altura del
+    // andén de la cabecera (sin rampa) hasta la nave, que es una caverna (railDepot con under); arriba solo el pabellón
+    // de acceso y ventilación
     if (dep) {
-      const yG = dep.dp.y || 0
       const idx = dep.end === 0 ? [...pts.keys()].slice(0, ranges[0][0] + 1).reverse() : [...pts.keys()].slice(ranges[n - 1][1])
       const i0 = idx[0]
-      const iB = idx.find((i) => pts[i].shed) ?? idx[idx.length - 1]
-      const sB = Math.abs(s[iB] - s[i0]) || 1
-      for (const i of idx) {
-        const f = Math.min(1, Math.abs(s[i] - s[i0]) / sB)
-        y[i] = pts[i].shed ? yG : y[i0] + (yG - y[i0]) * (f * f * (3 - 2 * f) * 0.15 + f * 0.85)
-      }
+      for (const i of idx) y[i] = Math.min(y[i0], cap[i])
+      const shedI = idx.filter((i) => pts[i].shed)
+      const yS = shedI.length ? Math.min(...shedI.map((i) => y[i])) : y[i0]
+      for (const i of shedI) y[i] = yS
+      ;(L.subDepots ||= []).push({ id: dep.did, y: yS })
     }
     pts.forEach((q, i) => (q.y = y[i]))
     // Cabeceras (30/12, "que arme una combinación de vías para que el subte dé la vuelta"): en la cola de cada punta,

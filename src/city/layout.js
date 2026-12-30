@@ -1423,7 +1423,9 @@ export function buildLayout(doc) {
     else if (p.type === 'salud') health(rnd, p, L, id)
     else if (p.type === 'hotel') hotel(rnd, p, L, id)
     else if (p.type === 'estadio' || p.type === 'club') sportsVenue(rnd, p, L, id, doc)
-    else if (p.type === 'tallerTren' || p.type === 'tallerSubte') railDepot(rnd, p, L, id)
+    else if (p.type === 'tallerTren') railDepot(rnd, p, L, id)
+    // (el de subte va bajo tierra: lo dibuja después de buildSubte, a la altura de sus vías)
+    else if (p.type === 'tallerSubte') (L.__subDepotPend ||= []).push([id, p])
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
@@ -2022,7 +2024,12 @@ export function buildLayout(doc) {
   unhideSigns(L)
   lampsUnderRoofs(L)
   L.trainNet = buildTrainNet(L)
+  clearTreesOnRails(L, doc)
   buildSubte(doc, L, { roadNear, placeFrame })
+  for (const [id, p] of L.__subDepotPend || []) {
+    const sd = (L.subDepots || []).find((q) => q.id === id)
+    railDepot(mulberry32(p.seed), p, L, id, { under: true, y: sd ? sd.y : (p.y || 0) - 14 })
+  }
   L.railX = findRailCrossings(L, doc)
   L.densAt = makeDensity(L)
   for (const t of L.tramNet.tracks) {
@@ -2054,6 +2061,45 @@ export function buildLayout(doc) {
 }
 
 // Ningún árbol ni farol adentro de un edificio (los generadores a veces se pisan)
+// Sin árboles sobre las vías ni dentro de los talleres (30/12: el bosque atravesaba el techo del taller de trenes):
+// árboles sin keep a < 3,6 m del eje de una vía de tren (a nivel, ±3 m de altura) o dentro de un taller (+ 2 m)
+function clearTreesOnRails(L, doc) {
+  const C = 24
+  const G = new Map()
+  const put = (x, z, v) => {
+    const k = Math.floor(x / C) * 100003 + Math.floor(z / C)
+    if (!G.has(k)) G.set(k, [])
+    G.get(k).push(v)
+  }
+  for (const t of L.trainNet?.tracks || []) {
+    if (t.subte) continue
+    const P = t.pts
+    for (let i = 0; i < P.length - 1; i++) {
+      const A = P[i], B = P[i + 1]
+      const l = Math.hypot(B.x - A.x, B.z - A.z)
+      for (let u = 0; u <= l; u += C / 2) put(A.x + ((B.x - A.x) * u) / (l || 1), A.z + ((B.z - A.z) * u) / (l || 1), { A, B, off: (t.off || 0) + 3.6 })
+    }
+  }
+  const yards = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'tallerTren')
+  const nearRail = (x, z, y) => {
+    for (const s of G.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []) {
+      const dx = s.B.x - s.A.x, dz = s.B.z - s.A.z
+      const l2 = dx * dx + dz * dz || 1
+      const u = Math.max(0, Math.min(1, ((x - s.A.x) * dx + (z - s.A.z) * dz) / l2))
+      if (Math.hypot(s.A.x + dx * u - x, s.A.z + dz * u - z) < s.off && Math.abs(s.A.y + (s.B.y - s.A.y) * u - y) < 3) return true
+    }
+    return false
+  }
+  const inYard = (x, z) =>
+    yards.some(([, p]) => {
+      const { w, d } = sizeOf(p)
+      const c = Math.cos(p.ry || 0), sn = Math.sin(p.ry || 0)
+      const dx = x - p.x, dz = z - p.z
+      return Math.abs(dx * c - dz * sn) < w / 2 + 2 && Math.abs(dx * sn + dz * c) < d / 2 + 8
+    })
+  L.trees = L.trees.filter((t) => t.keep || !(nearRail(t.x, t.z, t.y ?? 0) || inYard(t.x, t.z)))
+}
+
 function removeInsideBuildings(L) {
   const C = 16
   const grid = new Map()
@@ -2601,7 +2647,7 @@ function makeInRoad(L) {
 // Acceso peatonal: todo edificio/lugar suelto que mira a una calle pero quedó separado de la vereda por pasto
 // (ej. la estación central frente a la avenida) lleva una explanada de baldosas desde su frente hasta la vereda,
 // y la gente la usa (walkLinks)
-const NO_FORECOURT = new Set(['arbol', 'barco', 'carruaje', 'puesto', 'mastil', 'senal', 'semaforo', 'luminaria', 'barrera', 'pasoBajo', 'rotonda', 'parque', 'bosque', 'agua', 'montana', 'aeropuerto', 'puerto', 'barrio', 'obelisco', 'estatua', 'fuente', 'torre', 'puerta', 'castillo', 'muralla', 'sendero', 'costanera', 'baranda'])
+const NO_FORECOURT = new Set(['arbol', 'barco', 'carruaje', 'puesto', 'mastil', 'senal', 'semaforo', 'luminaria', 'barrera', 'pasoBajo', 'rotonda', 'parque', 'bosque', 'agua', 'montana', 'aeropuerto', 'puerto', 'barrio', 'obelisco', 'estatua', 'fuente', 'torre', 'puerta', 'castillo', 'muralla', 'sendero', 'costanera', 'baranda', 'tallerSubte'])
 // Veredas automáticas (28/12, captura 13:24 "cuando construyo así sin cuadrados sumale veredas"): calles comunes sin
 // manzana al costado donde hay edificios/locales sueltos → vereda continua de baldosas con cordón del lado de los
 // edificios, desde el cordón hasta el frente (mín. SIDEWALK_W, máx. 14 m), estirada 8 m antes y después de la fila.
@@ -9610,13 +9656,34 @@ export const depotTracks = (p) => {
   if (!axes.length) axes.push(plat[0] + 3.5)
   return axes.flatMap((a) => [a - 3.5, a + 3.5])
 }
-function railDepot(rnd, p, L, id) {
+// under (30/12, taller de subte bajo tierra): la nave es una caverna a la altura y de las vías (L.subBoxes, luces
+// siempre prendidas en L.lightBoxes, sin ventanales ni lucernarios); arriba queda un pabellón de acceso y ventilación
+function railDepot(rnd, p, L, id, opt = {}) {
   const { w, d, h } = sizeOf(p)
   const T = placeFrame(p)
-  const y = p.y || 0
+  const under = !!opt.under
+  const y = under ? opt.y : p.y || 0
   const sub = p.type === 'tallerSubte'
   ;(L.__yards ||= new Set()).add(id)
-  const B = (lx, lz, bw, bd, by, bh, c, list = L.boxes) => list.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), keep: true })
+  const B = (lx, lz, bw, bd, by, bh, c, list = under ? L.subBoxes : L.boxes) => list.push({ ...T.box(lx, lz, bw, bd, y + by, bh, c), keep: true })
+  if (under) {
+    L.lightBoxes ||= []
+    // Pabellón en la superficie: acceso del personal, rejillas de ventilación y cartel
+    const yg = p.y || 0
+    const S = (lx, lz, bw, bd, by, bh, c) => L.boxes.push({ ...T.box(lx, lz, bw, bd, yg + by, bh, c), keep: true })
+    S(0, d / 2 - 8, 14, 9, 0, 4.2, '#c9c3b6')
+    S(0, d / 2 - 8, 14.6, 9.6, 4.2, 0.4, '#5f6368')
+    S(0, d / 2 - 3.45, 1.8, 0.1, 0, 2.3, '#3d4a55')
+    for (const lx of [-4.6, 4.6]) S(lx, d / 2 - 3.46, 2.4, 0.06, 1.3, 1.2, '#9fb6c4')
+    L.signs.push({ ...T.W(0, d / 2 - 3.35), y: yg + 3.3, ry: p.ry || 0, w: 8, h: 0.9, text: 'TALLERES · SUBTE GOVINDA', bg: '#14324f', fg: '#ffffff' })
+    L.lamps.push({ ...T.W(0, d / 2 - 2.9), y: yg + 2.7 - 5.85, bare: true })
+    for (let k = 0; k < 4; k++) {
+      const lz = -d / 2 + 10 + ((d - 30) * k) / 3
+      S(-w / 4, lz, 4, 4, 0, 0.9, '#8d9196')
+      S(-w / 4, lz, 4.2, 4.2, 0.9, 0.12, '#3a3d42')
+      for (let g = -1.6; g <= 1.6; g += 0.4) S(-w / 4 + g, lz, 0.06, 4, 0.95, 0.08, '#2b2e33')
+    }
+  }
   const BRICK = '#9c4a35'
   const H = h - 2.5
   const xs = depotTracks(p)
@@ -9625,9 +9692,11 @@ function railDepot(rnd, p, L, id) {
   for (const tx of xs) B(tx, 0, 0.9, d - 10, 0.02, 0.006, '#1c1d1f')
   // Paredes: costados con ventanal corrido, frente cerrado, atrás con un portón por vía
   for (const sd of [-1, 1]) {
-    B(sd * (w / 2 - 0.15), 0, 0.3, d, 0, H, BRICK)
-    B(sd * (w / 2 - 0.02), 0, 0.06, d - 6, 3.2, 2.6, '#9fb6c4')
-    for (let z = -d / 2 + 6; z < d / 2 - 3; z += 6) B(sd * (w / 2 + 0.02), z, 0.1, 0.25, 3.1, 2.8, '#6d3326')
+    B(sd * (w / 2 - 0.15), 0, 0.3, d, 0, H, under ? '#bdb8ae' : BRICK)
+    if (!under) {
+      B(sd * (w / 2 - 0.02), 0, 0.06, d - 6, 3.2, 2.6, '#9fb6c4')
+      for (let z = -d / 2 + 6; z < d / 2 - 3; z += 6) B(sd * (w / 2 + 0.02), z, 0.1, 0.25, 3.1, 2.8, '#6d3326')
+    } else for (let z = -d / 2 + 6; z < d / 2 - 3; z += 12) B(sd * (w / 2 - 0.35), z, 0.12, 2.4, 1.2, 1.4, '#e9eef2')
   }
   B(0, d / 2 - 0.15, w, 0.3, 0, H, BRICK)
   const gw = sub ? 4.6 : 5.4
@@ -9642,18 +9711,19 @@ function railDepot(rnd, p, L, id) {
   if (w / 2 > u + 0.05) B((u + w / 2) / 2, -d / 2 + 0.15, w / 2 - u, 0.3, 0, H, BRICK)
   const top = sub ? 5.2 : 6.4
   B(0, -d / 2 + 0.15, w, 0.3, top, H - top, BRICK)
-  // Techo con lucernarios y cornisa
+  // Techo con lucernarios y cornisa (bajo tierra: losa con luces corridas)
   B(0, 0, w + 0.6, d + 0.6, H, 0.5, '#5f6368')
-  for (let z = -d / 2 + 6; z < d / 2 - 4; z += 10) {
+  if (under) for (const tx of xs) L.lightBoxes.push({ ...T.W(tx, 0), y: y + H - 0.09, w: 0.5, d: d - 8, h: 0.08, ry: p.ry || 0 })
+  for (let z = -d / 2 + 6; z < d / 2 - 4 && !under; z += 10) {
     B(0, z, w - 3, 3, H + 0.5, 1.4, '#a9c4d6')
     B(0, z - 1.6, w - 3, 0.2, H + 0.5, 1.5, '#4b4f54')
   }
-  B(0, 0, w + 0.9, 0.4, H - 0.6, 0.6, '#7a3a2a')
+  if (!under) B(0, 0, w + 0.9, 0.4, H - 0.6, 0.6, '#7a3a2a')
   // Columnas entre pares de vías y luces colgadas sobre cada vía
   const mids = []
   for (let i = 0; i < xs.length - 1; i++) if (xs[i + 1] - xs[i] > 4.5) mids.push((xs[i] + xs[i + 1]) / 2)
   for (const mx of mids) for (let z = -d / 2 + 6; z < d / 2 - 3; z += 12) B(mx, z, 0.26, 0.26, 0, H, '#5b6066')
-  for (const tx of xs) for (let z = -d / 2 + 8; z < d / 2 - 3; z += 14) L.lamps.push({ ...T.W(tx, z), y: y + H - 1.2 - 5.85, bare: true })
+  if (!under) for (const tx of xs) for (let z = -d / 2 + 8; z < d / 2 - 3; z += 14) L.lamps.push({ ...T.W(tx, z), y: y + H - 1.2 - 5.85, bare: true })
   // Puente grúa amarillo con sus carriles
   for (const sd of [-1, 1]) B(sd * (w / 2 - 0.8), 0, 0.4, d - 2, H - 2.2, 0.4, '#3d4248')
   const gz = -d * 0.12
@@ -9696,6 +9766,14 @@ function railDepot(rnd, p, L, id) {
   for (const sd of [-1, 1]) for (let z = -d / 2 + 10; z < d / 2 - 8; z += 18) {
     B(sd * (w / 2 - 0.7), z, 0.8, 3, 0, 0.9, '#55606a')
     B(sd * (w / 2 - 0.6), z + 4, 0.6, 2.4, 0, 2.2, '#3c78a8')
+  }
+  if (under) {
+    // Oficina y depósito adentro, contra el frente
+    B(-w / 4, d / 2 - 3.5, w * 0.35, 5, 0, 3.2, '#d8d2c4')
+    B(-w / 4, d / 2 - 6.02, 1.0, 0.06, 0, 2.2, '#4a3b2c')
+    L.signs.push({ ...T.W(0, d / 2 - 0.35), y: y + 4.2, ry: (p.ry || 0) + Math.PI, w: 10, h: 1.0, text: 'TALLER SUBTE', bg: '#14324f', fg: '#ffffff' })
+    addPlaceMeta(L, id, p, T, w, d, h)
+    return
   }
   // Oficinas adelante (afuera del frente) con puertas y cartel
   B(0, d / 2 + 2.6, w * 0.7, 5, 0, 4.2, '#d8d2c4')

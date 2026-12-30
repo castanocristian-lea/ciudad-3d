@@ -167,6 +167,15 @@ export function advance(tr, net, dist, pref, rnd) {
       opts = opts.filter((li) => ls.has(net.links[li].j) && net.links[li].j !== tr.ti)
       if (!opts.length) return 'end'
     }
+    // Tren de maniobras del taller (tr.allow = vías por donde puede ir; tr.prefer = las que elige si puede)
+    if (tr.allow) {
+      opts = opts.filter((li) => tr.allow.has(net.links[li].j))
+      if (!opts.length) return 'end'
+      if (tr.prefer) {
+        const pf = opts.filter((li) => tr.prefer.has(net.links[li].j))
+        if (pf.length) opts = pf
+      }
+    }
     let pick
     // tr.nextPick = desvío ya decidido de antemano (los trenes miran adelante para frenar antes de la estación)
     if (pref === null || pref === undefined) pick = tr.nextPick !== undefined && opts.includes(tr.nextPick) ? tr.nextPick : opts[Math.floor(rnd() * opts.length)]

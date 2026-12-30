@@ -3524,7 +3524,7 @@ export function connectStations(doc) {
     if (!yard && (p.type !== 'tren' || (p.variant || 'central') !== 'central')) continue
     const w = p.w || (yard ? 46 : 60)
     const d = p.d || (yard ? 112 : 44)
-    const sig = (yard ? 'y1:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
+    const sig = (yard ? 'y2:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',') + '|' + looseNear(out, p).join(',')
     if (p.netSig === sig && (p.net || []).every((n) => out.nodes[n])) {
       // Ya armada: solo falta engancharla si quedó suelta
       out = hookStation(out, pid, p.net[0])
@@ -3648,7 +3648,9 @@ export function connectStations(doc) {
         const L0 = loc(out.nodes[m])
         return L0.lz < d / 2 - 4 && !inBlockKey(out, tE.find((e) => e.a === m || e.b === m)?.key || '')
       })
-      .slice(0, axes.length)
+      // Taller (30/12, "quedan raras las vías de los talleres"): UNA sola garganta con una vía de acceso (antes cada
+      // punta suelta cercana se llevaba un grupo y quedaban vías sueltas abiertas en abanico con paragolpes)
+      .slice(0, yard ? 1 : axes.length)
       .sort((a, b) => loc(out.nodes[a]).lx - loc(out.nodes[b]).lx)
     const G = Math.max(1, cands.length)
     const groups = []
@@ -3725,7 +3727,7 @@ export function connectStations(doc) {
         net.push(A, Bn)
       }
     })
-    const sig2 = (yard ? 'y1:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
+    const sig2 = (yard ? 'y2:' : 'v6:') + [p.x, p.z, p.ry || 0, w, d].map((v) => Math.round(v * 10)).join(',')
     for (const en of entries) if (en.hook) out = hookStation(out, pid, en.E)
     out.places[pid] = { ...out.places[pid], ...p, net, netSig: sig2 + '|' + looseNear(out, p).join(',') }
   }

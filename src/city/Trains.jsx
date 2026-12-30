@@ -75,7 +75,7 @@ function stopAhead(tr, net, type, rnd) {
   for (let lvl = 0; lvl < 6 && dist < 1500; lvl++) {
     const t = net.T[ti]
     let best = null
-    for (const st of t.stops) {
+    for (const st of tr.depot ? [] : t.stops) {
       if (type === 'rapido' && net.lines[tr.line]?.express && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
       if (lvl === 0 && ti === tr.ti && tr.ti * 1000 + Math.round(st.d) === tr.lastStop) continue
       const a = (st.d - d) * dir + (st.central ? 0 : LEN / 2)
@@ -87,6 +87,11 @@ function stopAhead(tr, net, type, rnd) {
     const lim = limit(t, end)
     let opts = t.next[end]
     if (tr.line !== undefined && net.lines[tr.line]) opts = opts.filter((li) => net.lines[tr.line].set.has(net.links[li].j) && net.links[li].j !== ti)
+    if (tr.allow) {
+      opts = opts.filter((li) => tr.allow.has(net.links[li].j))
+      const pf = tr.prefer ? opts.filter((li) => tr.prefer.has(net.links[li].j)) : []
+      if (pf.length) opts = pf
+    }
     dist += Math.max(0, (lim - d) * dir)
     if (!opts.length) return dist - 2
     let pick = opts[0]
@@ -189,6 +194,33 @@ export function Trains({ trainNet, lines, stations = [] }) {
         spawn(ti, net.T[ti].total / 2, k % 2 ? -1 : 1, undefined)
       }
     }
+    // Talleres (30/12, "adentro tienen que entrar y salir trenes de verdad"): un tren de maniobras por taller. Espera
+    // en una vía de adentro, sale por la garganta a la vía principal, recorre 300–600 m, pega la vuelta y vuelve a
+    // entrar por el mismo camino a una vía del taller (tr.allow / tr.prefer filtran los desvíos en advance)
+    {
+      const yards = {}
+      net.T.forEach((t, i) => {
+        if (t.yard && !t.sub) (yards[t.station] ||= []).push(i)
+      })
+      for (const [pid, ys] of Object.entries(yards)) {
+        const dead = ys.filter((i) => !net.T[i].next[0].length || !net.T[i].next[1].length)
+        if (!dead.length) continue
+        const ti = dead.reduce((a, b) => (net.T[b].total > net.T[a].total ? b : a), dead[Math.floor(rnd() * dead.length)])
+        const T = net.T[ti]
+        const endB = T.next[1].length ? 0 : 1
+        const d = Math.max(2, Math.min(T.total - 2, endB ? T.total - LEN - 4 : LEN + 4))
+        spawn(ti, d, endB ? -1 : 1, undefined)
+        const tr = trains[trains.length - 1]
+        const yset = new Set(ys)
+        const all = new Set()
+        net.T.forEach((t, i) => {
+          if (!t.sub && (!t.yard || t.station === pid)) all.add(i)
+        })
+        tr.depot = { pid, yset, all, main: new Set([...all].filter((i) => !yset.has(i))), phase: 'wait', run: 0, want: 0, path: [] }
+        tr.vmax = 11
+        tr.pause = 20 + rnd() * 70
+      }
+    }
     // Paradas: estaciones de tren a ≤ 26 m de una vía (centrales: además la punta de su andén)
     for (const t of net.T) {
       t.stops = []
@@ -253,8 +285,38 @@ export function Trains({ trainNet, lines, stations = [] }) {
       const onLink = tr.li !== undefined && tr.li !== null
       const type = net.lines[tr.line]?.type || 'local'
       let target = tr.vmax
+      const D = tr.depot
+      if (D) {
+        if (D.phase === 'wait') {
+          // Sale del taller
+          D.phase = 'out'
+          D.run = 0
+          D.want = 300 + rnd() * 300
+          D.path = [tr.ti]
+          tr.allow = D.all
+          tr.prefer = D.main
+        }
+        if (!onLink && D.path[D.path.length - 1] !== tr.ti) D.path.push(tr.ti)
+        if (D.phase === 'out' && !onLink && !D.yset.has(tr.ti)) {
+          D.run += tr.v * k
+          // Frena de a poco hasta el punto de la vuelta
+          target = Math.min(target, Math.sqrt(2 * DEC * Math.max(0, D.want - D.run)) + 0.05)
+          if (D.run >= D.want - 0.5 && tr.v < 0.3) {
+            tr.v = 0
+            tr.pause = 15 + rnd() * 15
+            reverseOnTrack(tr, net, LEN)
+            D.phase = 'in'
+            tr.allow = new Set([...D.path, ...D.yset])
+            tr.prefer = D.yset
+            pushTrail(tr, headOf(tr, net))
+            tr.secs = sections(tr)
+            continue
+          }
+        }
+      }
+
       // Próxima parada adelante en esta vía
-      if (!onLink) {
+      if (!onLink && !D) {
         for (const st of t.stops) {
           if (type === 'rapido' && net.lines[tr.line]?.express && !st.central && !net.lines[tr.line]?.extra?.includes(st.id)) continue
           const key = tr.ti * 1000 + Math.round(st.d)
@@ -309,7 +371,20 @@ export function Trains({ trainNet, lines, stations = [] }) {
       tr.v = target > tr.v ? Math.min(target, tr.v + ACC * k) : Math.max(target, tr.v - DEC * 3 * k)
       if (tr.v > 0.01) {
         const r = advance(tr, net, tr.v * k, null, rnd)
-        if (r === 'end') {
+        if (r === 'end' && D) {
+          // Maniobras: en el taller (fondo de la vía) descansa un rato largo; en una punta de la vía principal pega la
+          // vuelta y entra
+          tr.v = 0
+          const inYard = D.yset.has(tr.ti)
+          tr.pause = inYard && D.phase === 'in' ? 120 + rnd() * 240 : 15
+          reverseOnTrack(tr, net, LEN)
+          if (inYard && D.phase === 'in') D.phase = 'wait'
+          else {
+            D.phase = 'in'
+            tr.allow = D.path.length > 1 ? new Set([...D.path, ...D.yset]) : D.all
+            tr.prefer = D.yset
+          }
+        } else if (r === 'end') {
           // Cabecera: espera y vuelve (la cabeza pasa a ser la otra punta del tren)
           tr.v = 0
           tr.pause = 35 + rnd() * 15
