@@ -1605,7 +1605,7 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       const l = Math.hypot(dx, dz)
       if (l < 0.5) return
       checkpoint()
-      const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : toolDef.place === 'sendero' ? { type: 'sendero', variant: variant || 'austro', w: PATH_W[variant || 'austro'], ...(options.pathRoof === 'con' ? { roof: true } : {}) } : toolDef.place === 'costanera' ? { type: 'costanera', variant: variant || 'paris', w: COSTA_W[variant || 'paris'] } : { type: 'baranda', w: 0.4 }
+      const lineExtra = toolDef.place === 'muralla' ? { type: 'muralla', variant: variant || 'medieval', w: WALL_W[variant || 'medieval'] } : toolDef.place === 'sendero' ? { type: 'sendero', variant: variant || 'austro', w: PATH_W[variant || 'austro'], ...(options.pathRoof === 'con' ? { roof: true } : {}), ...(options.pathLevel === 'bajo' ? { lv: -4.2 } : {}) } : toolDef.place === 'costanera' ? { type: 'costanera', variant: variant || 'paris', w: COSTA_W[variant || 'paris'] } : { type: 'baranda', w: 0.4 }
       const curve = railAlongStreet(docRef.current, ch, p)
       if (X) {
         // Estirar la misma línea: se agregan puntos en la punta elegida

@@ -285,6 +285,8 @@ export default function Toolbar({ tool, setTool, options, setOptions, canUndo, c
               <>
                 <Title>Techo</Title>
                 <Chips items={[{ id: 'sin', label: 'Sin techo' }, { id: 'con', label: 'Con techo (de su época)' }]} value={options.pathRoof || 'sin'} onPick={set('pathRoof')} color="bg-amber-500" />
+                <Title>Nivel</Title>
+                <Chips items={[{ id: 'nivel', label: 'A nivel' }, { id: 'bajo', label: 'Bajo nivel (escaleras y túnel bajo calles)' }]} value={options.pathLevel || 'nivel'} onPick={set('pathLevel')} color="bg-amber-500" />
               </>
             )}
             {turnable && (

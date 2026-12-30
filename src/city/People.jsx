@@ -150,7 +150,7 @@ export function buildWalkNet(doc, layout) {
       }
     }
   }
-  for (const q of Object.values(doc.places || {})) {
+  for (const [qid, q] of Object.entries(doc.places || {})) {
     if (q.type === 'sendero') {
       let pts = q.pts?.length > 1 ? q.pts : null
       if (!pts) {
@@ -172,6 +172,17 @@ export function buildWalkNet(doc, layout) {
       const E = pts[pts.length - 1]
       dense.push({ x: E.x, z: E.z, y: gy(E.x, E.z) + 0.08 })
       const hw = (PATH_W[q.variant || 'austro'] || 3) / 2
+      // Sendero bajo nivel: el recorrido con sus alturas (layout.lowPaths) y es piso de trinchera (el terreno de arriba
+      // no cuenta)
+      const lp = layout?.lowPaths?.[qid]
+      if (lp) {
+        lines.push({ pts: lp.pts, kind: 'sendero' })
+        for (let i = 0; i < lp.pts.length - 1; i++) {
+          bands.push({ a: lp.pts[i], b: lp.pts[i + 1], half: hw, sw: 0.2, path: true })
+          lowSegs.push({ a: lp.pts[i], b: lp.pts[i + 1], half: hw })
+        }
+        continue
+      }
       lines.push({ pts: dense, kind: 'sendero' })
       for (let i = 0; i < dense.length - 1; i++) bands.push({ a: dense[i], b: dense[i + 1], half: hw, sw: 0.2, path: true })
     } else if (q.type === 'parque' && q.w && q.d) {
@@ -360,6 +371,62 @@ export function personAt(ray, maxT = Infinity) {
 }
 
 // Punto de una línea a una distancia s desde el principio
+// Gente donde se mira (30/12 "casi no hay gente caminando"): la ciudad tiene ~500 personas para decenas de km de
+// veredas → cerca de la cámara quedaban pocas. Cada 0,4 s, hasta 6 que caminan a > 900 m de la cámara (sin viajar,
+// esperar ni ir a una puerta) se mudan a un punto de vereda/sendero a 140–480 m (grilla de 64 m de puntos de las
+// líneas, armada una vez). Misma cantidad de gente: mismo costo.
+function recycleNear(sim, cam) {
+  const { lines, people, rnd } = sim
+  if (!sim.lgrid) {
+    const G = new Map()
+    lines.forEach((l, li) => {
+      if (l.kind === 'cebra') return
+      for (let s = 0; s < l.len; s += 24) {
+        const q = along(l, s)
+        const k = Math.floor(q.x / 64) * 100003 + Math.floor(q.z / 64)
+        if (!G.has(k)) G.set(k, [])
+        G.get(k).push(li, s)
+      }
+    })
+    sim.lgrid = G
+    sim.rcI = 0
+  }
+  // Celdas cercanas (se rehacen si la cámara se movió > 60 m)
+  if (!sim.rcCam || Math.hypot(cam.x - sim.rcCam.x, cam.z - sim.rcCam.z) > 60) {
+    sim.rcCam = { x: cam.x, z: cam.z }
+    const near = []
+    const cx = Math.floor(cam.x / 64), cz = Math.floor(cam.z / 64)
+    for (let gx = cx - 8; gx <= cx + 8; gx++)
+      for (let gz = cz - 8; gz <= cz + 8; gz++) {
+        const c = sim.lgrid.get(gx * 100003 + gz)
+        if (c) near.push(c)
+      }
+    sim.rcNear = near
+  }
+  if (!sim.rcNear.length || cam.y > 900) return
+  let moved = 0
+  for (let n = 0; n < 60 && moved < 6; n++) {
+    const p = people[(sim.rcI = (sim.rcI + 1) % people.length)]
+    if (!p || p.mode !== 'line' || p.ride || p.go || p.waitUntil || p.inside || p === crowd.hidden || p.x === undefined) continue
+    if (Math.hypot(p.x - cam.x, p.z - cam.z) < 900) continue
+    const c = sim.rcNear[Math.floor(rnd() * sim.rcNear.length)]
+    const j = Math.floor(rnd() * (c.length / 2)) * 2
+    const li = c[j], s = c[j + 1] + rnd() * 20
+    const q = along(lines[li], Math.min(s, lines[li].len))
+    const dd = Math.hypot(q.x - cam.x, q.z - cam.z)
+    if (dd < 140 || dd > 480) continue
+    p.li = li
+    p.s = Math.min(s, lines[li].len)
+    p.dir = rnd() < 0.5 ? 1 : -1
+    p.x = q.x
+    p.z = q.z
+    p.y = q.y
+    p.goal = null
+    p.gx = undefined
+    moved++
+  }
+}
+
 function along(line, s) {
   const P = line.pts
   let acc = 0
@@ -781,6 +848,7 @@ export function People({ net, enabled, onSelect, look }) {
     if (sim.tick > 0.4) {
       sim.tick = 0
       boardStep(sim)
+      recycleNear(sim, state.camera.position)
     }
     const t = state.clock.elapsedTime
     sim.now = t

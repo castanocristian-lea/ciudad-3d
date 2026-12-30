@@ -1414,8 +1414,9 @@ export function buildLayout(doc) {
       L.hits.push({ id, x: p.x, y: p.y, z: p.z, w: 2.5, d: 2.5, h: 8, ry: 0 })
     } else if (p.type === 'sendero') {
       const J = joinsFor(doc, id)
-      footPath(p, L, id, doc.terrain, J)
-      if (p.roof && p.roof !== 'sin') {
+      if ((p.lv || 0) < 0) lowPath(p, L, id, doc.terrain, J)
+      else footPath(p, L, id, doc.terrain, J)
+      if (p.roof && p.roof !== 'sin' && !((p.lv || 0) < 0)) {
         // Techo sobre el sendero (época del sendero o la elegida)
         const raw = J.idx >= 0 ? J.all[J.idx].pts : p.pts || []
         const dense = []
@@ -6891,6 +6892,113 @@ function footPath(p, L, id, terrain, joins) {
       L.hits.push({ id, ...T.W(0, 0), y: g, w: W + 1, d: sl, h: 1, ry })
     }
     run += len
+  }
+}
+
+// Sendero bajo nivel (30/12, p.lv < 0): baja con escaleras en las dos puntas hasta 4,2 m bajo el suelo; trinchera
+// abierta con muros, baranda arriba y el terreno recortado (L.cuts); donde pasa por debajo de una calle o vía (L.roads
+// a la altura del suelo) es túnel: muros, techo, luces y el terreno queda (la calle sigue arriba). L.lowPaths[id] =
+// recorrido con alturas (People camina por ahí y lo toma como piso de trinchera)
+const LOW_PATH_D = 4.2
+function lowPath(p, L, id, terrain, joins) {
+  const v = p.variant || 'austro'
+  const W = PATH_W[v] || 3
+  let pts = p.pts?.length > 1 ? p.pts : null
+  if (joins && joins.idx >= 0) pts = joins.all[joins.idx].pts
+  if (!pts) return
+  const ground = (x, z) => Math.max(WATER_Y + 0.1, heightAt(terrain, x, z))
+  // Por el agua no se puede cavar: queda a nivel
+  for (let i = 0; i < pts.length - 1; i++)
+    for (let t = 0; t <= 1; t += 0.1) {
+      const x = pts[i].x + (pts[i + 1].x - pts[i].x) * t, z = pts[i].z + (pts[i + 1].z - pts[i].z) * t
+      if (heightAt(terrain, x, z) < WATER_Y + 0.3) return footPath(p, L, id, terrain, joins)
+    }
+  const FLOOR = { medieval: '#8a7a5e', austro: '#8d8f91', paris: '#d8ccb0', ochenta: '#b7b2a8', noventa: '#a4553f', dosmil: '#9a7350', actual: '#d6d3cc' }[v] || '#b7b2a8'
+  // Calles y vías a la altura del suelo (grilla de 32 m): debajo de ellas va túnel
+  if (!L.__overG) {
+    const G = new Map()
+    L.roads.forEach((r) => {
+      if (!r.pts || r.kind === 'peatonal') return
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const a = r.pts[i], b = r.pts[i + 1]
+        const h = (r.half || 4) + 2
+        for (let gx = Math.floor((Math.min(a.x, b.x) - h) / 32); gx <= Math.floor((Math.max(a.x, b.x) + h) / 32); gx++)
+          for (let gz = Math.floor((Math.min(a.z, b.z) - h) / 32); gz <= Math.floor((Math.max(a.z, b.z) + h) / 32); gz++) {
+            const k = gx * 100003 + gz
+            if (!G.has(k)) G.set(k, [])
+            G.get(k).push([r, a, b])
+          }
+      }
+    })
+    L.__overG = G
+  }
+  const under = (x, z, g) => {
+    for (const [r, a, b] of L.__overG.get(Math.floor(x / 32) * 100003 + Math.floor(z / 32)) || []) {
+      const dx = b.x - a.x, dz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)))
+      const ry = (a.y ?? g) + ((b.y ?? g) - (a.y ?? g)) * t
+      if (Math.abs(ry - g) > 2.5) continue
+      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) < (r.half || 4) + (r.rail && !r.lane ? 3.2 : 1.2)) return true
+    }
+    return false
+  }
+  // Largo total y profundidad: rampa de escaleras (huella 0,32 / contrahuella 0,17 ≈ 0,53) en cada punta
+  let total = 0
+  for (let i = 0; i < pts.length - 1; i++) total += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
+  const D = Math.min(LOW_PATH_D, total * 0.25 * 0.53)
+  const RAMP = D / 0.53
+  const depth = (s) => D * Math.min(1, Math.min(s, total - s) / RAMP)
+  const prof = []
+  let run = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i], B = pts[i + 1]
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 0.05) continue
+    const ry = Math.atan2(B.x - A.x, B.z - A.z)
+    const n = Math.max(1, Math.ceil(len / 0.5))
+    const sl = len / n
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n
+      const cx = A.x + (B.x - A.x) * t
+      const cz = A.z + (B.z - A.z) * t
+      const s0 = run + sl * (k + 0.5)
+      const g = ground(cx, cz)
+      // Escalones: la altura va de a 0,17 m en las rampas
+      const dd = depth(s0)
+      const dq = dd < D - 0.01 ? Math.round(dd / 0.17) * 0.17 : D
+      const fy = g - dq
+      const T = placeFrame({ x: cx, z: cz, ry })
+      const B0 = (lx, w, y, h, color, d = sl + 0.04) => L.boxes.push({ ...T.box(lx, 0, w, d, y, h, color), keep: true })
+      const tun = dq > 3.4 && under(cx, cz, g)
+      B0(0, W, fy - 0.35, 0.35, FLOOR)
+      if (dq > 0.05) {
+        for (const sd of [-1, 1]) {
+          // Muro de contención (hasta el suelo; en la trinchera abierta, con baranda arriba)
+          B0(sd * (W / 2 + 0.14), 0.28, fy - 0.35, g - fy + 0.35 + (tun ? 0 : 0.05), '#9a958c')
+          if (!tun) {
+            B0(sd * (W / 2 + 0.14), 0.36, g + 0.05, 0.08, '#7d7f80')
+            if (k % 4 === 0) B0(sd * (W / 2 + 0.14), 0.06, g + 0.13, 0.95, '#3a3f44', 0.06)
+            B0(sd * (W / 2 + 0.14), 0.06, g + 1.05, 0.06, '#3a3f44')
+          }
+        }
+        if (tun) {
+          B0(0, W + 0.56, g - 0.5, 0.5, '#8a8781')
+          if (Math.floor(s0 / 6) !== Math.floor((s0 - sl) / 6)) L.lamps.push({ ...T.W(0, 0), y: g - 0.65 - 5.85, bare: true })
+        } else {
+          L.cuts.push({ ...T.W(0, 0), w: W + 0.9, d: sl + 0.08, ry })
+          if (dq > 2 && Math.floor(s0 / 9) !== Math.floor((s0 - sl) / 9)) L.lamps.push({ ...T.W(W / 2 - 0.1, 0), y: fy + 2.6 - 5.85, bare: true })
+        }
+      }
+      if (k % 3 === 0 || k === n - 1) prof.push({ x: cx, z: cz, y: fy + 0.02 })
+      if (k % 6 === 0) L.hits.push({ id, ...T.W(0, 0), y: fy, w: W + 1, d: sl * 6, h: 1, ry })
+    }
+    run += len
+  }
+  if (prof.length > 1) {
+    prof.unshift({ x: pts[0].x, z: pts[0].z, y: ground(pts[0].x, pts[0].z) + 0.02 })
+    const E = pts[pts.length - 1]
+    prof.push({ x: E.x, z: E.z, y: ground(E.x, E.z) + 0.02 })
+    ;(L.lowPaths ||= {})[id] = { pts: prof, half: W / 2 }
   }
 }
 

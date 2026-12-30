@@ -294,6 +294,8 @@ export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, 
           <>
             <div className={label}>Techo</div>
             <Chips items={ROOF_ERAS} value={q.roof === true ? q.variant || 'austro' : q.roof || 'sin'} onPick={(v) => apply((d) => updatePlace(d, sel.id, { roof: v === 'sin' ? undefined : v }))} />
+            <div className={label}>Nivel</div>
+            <Chips items={[{ id: 'nivel', label: 'A nivel' }, { id: 'bajo', label: 'Bajo nivel' }]} value={(q.lv || 0) < 0 ? 'bajo' : 'nivel'} onPick={(v) => apply((d) => updatePlace(d, sel.id, { lv: v === 'bajo' ? -4.2 : undefined }))} />
           </>
         )}
         {PLACES[q.type]?.line && (
