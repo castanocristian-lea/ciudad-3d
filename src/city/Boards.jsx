@@ -13,7 +13,7 @@ import { tramLive } from './Trams'
 import { trainLive } from './Trains'
 
 const NEAR = 280
-const SIZE = { tram: [384, 230], train: [448, 224], central: [1024, 320], anden: [384, 140] }
+const SIZE = { tram: [384, 230], train: [448, 224], central: [1024, 320], anden: [384, 140], subte: [448, 172] }
 const andenOf = (num, dir, nAnd) => ((num * 7 + (dir > 0 ? 0 : 3)) % Math.max(1, nAnd)) + 1
 
 // Destino que muestra el cartel: la última estación con nombre en ese sentido (las puntas sin estación se llaman
@@ -64,6 +64,40 @@ function draw(ctx, b, rows, title) {
   ctx.fillRect(0, 0, W, H)
   const now = hhmm(clockMin())
   const amber = '#ffb300'
+  if (b.kind === 'subte') {
+    // Andén de subte: línea, destino y en cuántos minutos llegan los próximos dos
+    ctx.fillStyle = b.color || '#1d6fb8'
+    ctx.beginPath()
+    ctx.arc(34, 34, 24, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 30px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(b.letter || '', 34, 35)
+    ctx.textAlign = 'left'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillText(('→ ' + (b.dest || '')).slice(0, 24), 70, 34)
+    ctx.textAlign = 'right'
+    ctx.fillStyle = '#9aa3aa'
+    ctx.font = '22px sans-serif'
+    ctx.fillText(now, W - 12, 34)
+    ctx.textAlign = 'left'
+    ctx.font = 'bold 34px sans-serif'
+    const fmt = (t) => (t < 40 ? 'LLEGANDO' : Math.max(1, Math.round(t / 60)) + ' min')
+    ctx.fillStyle = amber
+    ctx.fillText('Próximo', 14, 96)
+    ctx.textAlign = 'right'
+    ctx.fillText(rows[0] ? fmt(rows[0].t) : '—', W - 14, 96)
+    ctx.textAlign = 'left'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillStyle = '#d8c48a'
+    ctx.fillText('Siguiente', 14, 146)
+    ctx.textAlign = 'right'
+    ctx.fillText(rows[1] ? fmt(rows[1].t) : '—', W - 14, 146)
+    ctx.textAlign = 'left'
+    return
+  }
   if (b.kind === 'central') {
     ctx.fillStyle = '#1f3a5f'
     ctx.fillRect(0, 0, W, 54)
@@ -208,7 +242,27 @@ export function Boards({ boards, doc }) {
     return out
   }, [boards, lines, doc?.places]) // eslint-disable-line react-hooks/exhaustive-deps
   const veh = useRef({ t: -1e9, list: [] })
+  // Subte: los trenes de esa vía (la vía del subte es el recorrido entero, d = metros desde la punta)
+  const subteRows = (b) => {
+    const net = trainLive.net
+    const out = []
+    const V = 10 // m/s de promedio con las paradas
+    for (const tr of trainLive.trains || []) {
+      const T = net?.T?.[tr.ti]
+      if (!T || T.key !== b.track) continue
+      const L = T.total
+      const dir = tr.dir || 1
+      let dist
+      if (dir === b.dir) dist = (b.s - tr.d) * dir >= -5 ? Math.max(0, (b.s - tr.d) * dir) : null
+      else dist = null
+      // Va para el otro lado: llega a la punta, espera y vuelve
+      if (dist == null) dist = (dir > 0 ? L - tr.d : tr.d) + (b.dir > 0 ? b.s : L - b.s) + 90 * V
+      out.push({ t: dist / V })
+    }
+    return out.sort((a, c) => a.t - c.t)
+  }
   const getRows = (b) => {
+    if (b.kind === 'subte') return subteRows(b)
     const now = performance.now()
     if (now - veh.current.t > 1000) veh.current = { t: now, list: readVehicles(lines) }
     const rows = []
@@ -254,7 +308,7 @@ export function Boards({ boards, doc }) {
       {vis.map((i) => {
         const b = boards[i]
         if (!b) return null
-        const p = doc?.places?.[b.id]
+        const p = b.kind === 'subte' ? null : doc?.places?.[b.id]
         return <BoardMesh key={i + ':' + b.id} b={b} title={p?.name || (p?.type === 'tren' ? 'Estación' : 'Parada')} getRows={getRows} />
       })}
     </>

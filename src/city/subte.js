@@ -43,19 +43,19 @@ export function subteAccesses(doc) {
   for (const l of Object.values(doc.lines || {})) if (l.kind === 'subte') for (const s of l.stations || []) if (P[s]) onLine.add(s)
   const out = {}
   if (!onLine.size) return out
-  // Dos estaciones de la misma línea a < 90 m = la misma estación (29/12: dos "Bulnes" pegadas armaban dos andenes
-  // encimados con paredes en el medio): la primera queda y la otra es otro acceso
-  for (const l of Object.values(doc.lines || {})) {
-    if (l.kind !== 'subte') continue
-    const kept = []
+  // Dos estaciones a < 90 m = la misma estación (29/12: dos "Bulnes" pegadas armaban dos andenes encimados con
+  // paredes en el medio). También de líneas distintas: estación de COMBINACIÓN (la línea pasa por la que queda y la
+  // otra boca es un acceso más). Queda la de la línea de número más bajo (orden de líneas y de estaciones)
+  const kept = []
+  const ls = Object.values(doc.lines || {}).filter((l) => l.kind === 'subte').sort((a, b) => a.num - b.num)
+  for (const l of ls)
     for (const sid of l.stations || []) {
       const q = P[sid]
-      if (!q || out[sid]) continue
-      const k = kept.find((m) => m !== sid && Math.hypot(P[m].x - q.x, P[m].z - q.z) < 90)
+      if (!q || out[sid] || kept.includes(sid)) continue
+      const k = kept.find((m) => Math.hypot(P[m].x - q.x, P[m].z - q.z) < 90)
       if (k) out[sid] = k
-      else if (!kept.includes(sid)) kept.push(sid)
+      else kept.push(sid)
     }
-  }
   for (const sid of Object.keys(out)) onLine.delete(sid)
   for (const [id, p] of Object.entries(P)) {
     if (p.type !== 'subte' || onLine.has(id)) continue
@@ -106,6 +106,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
 
   // Estaciones: boca (marco del place) y su descanso abajo
   const acc = subteAccesses(doc)
+  const onLineIds = new Set(Object.values(doc.lines || {}).filter((l) => l.kind === 'subte').flatMap((l) => l.stations || []))
   const ST = {}
   for (const [id, p] of Object.entries(P)) {
     if (p.type !== 'subte' || p.variant !== 'estacion') continue
@@ -121,7 +122,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     .filter(([, l]) => l.kind === 'subte')
     .sort((a, b) => a[1].num - b[1].num)
   for (const [lid, l] of lines) {
-    const ids = (l.stations || []).filter((s) => ST[s] && !acc[s]).filter((s, i, a) => a[i - 1] !== s)
+    // Estación fundida con otra (misma o combinación): la línea pasa por la que quedó
+    const ids = (l.stations || []).map((s) => (acc[s] && onLineIds.has(s) ? acc[s] : s)).filter((s) => ST[s] && !acc[s]).filter((s, i, a) => a[i - 1] !== s)
     const color = l.color || lineColor(l.num)
     const k = lvlOf(l.num)
     if (ids.length < 2) continue
@@ -250,7 +252,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     st.forEach((q, i) => {
       const F = frame(q.C, q.t)
       const yR = y[ranges[i][0]]
-      q.s.lines.push({ F, yR, h: q.h, color, num: l.num, sg: q.sg, gS: q.gS, dirs: [S[0].p.name || 'Cabecera', S[n - 1].p.name || 'Cabecera'] })
+      q.s.lines.push({ F, yR, h: q.h, color, num: l.num, sg: q.sg, gS: q.gS, dirs: [S[0].p.name || 'Cabecera', S[n - 1].p.name || 'Cabecera'], lid, sAt: sc[i], tdir: Math.sign((pts[Math.min(pts.length - 1, ranges[i][1])].x - pts[ranges[i][0]].x) * q.t.x + (pts[Math.min(pts.length - 1, ranges[i][1])].z - pts[ranges[i][0]].z) * q.t.z) || 1 })
       L.subteStops.push({ id: q.s.id, x: q.C.x, z: q.C.z, name: q.s.p.name, sub: true })
     })
   }
@@ -545,6 +547,29 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   // Pasillo en L en el marco F de la línea: tramo 1 a lo ancho (u) de P hasta el eje, tramo 2 a lo largo (v) hasta la
   // punta del vestíbulo (vEnd). Paredes de la esquina cerradas por afuera.
+  // Carteles colgados a lo largo de un tramo (cada ~14 m): la cara que ve quien va hacia el andén dice ANDENES y la
+  // de atrás SALIDA. eje 'u' (tramo a lo ancho, de a a b) o 'v' (a lo largo)
+  function wayfind(F, eje, a, b, c, toward, yM) {
+    const len = Math.abs(b - a)
+    if (len < 6) return
+    const n = Math.max(1, Math.floor(len / 14))
+    const sg = Math.sign(b - a)
+    for (let k = 0; k < n; k++) {
+      const m = a + sg * ((k + 0.5) * len) / n
+      const [u, v] = eje === 'u' ? [m, c] : [c, m]
+      // cara que mira a quien viene caminando hacia b
+      const fGo = eje === 'u' ? (sg > 0 ? '-r' : 'r') : sg > 0 ? '-t' : 't'
+      const fBack = eje === 'u' ? (sg > 0 ? 'r' : '-r') : sg > 0 ? 't' : '-t'
+      const off = 0.03
+      const du = eje === 'u' ? (fGo === 'r' ? off : -off) : 0
+      const dv = eje === 'v' ? (fGo === 't' ? off : -off) : 0
+      box(F, u, v, eje === 'u' ? 0.05 : 3.0, eje === 'u' ? 3.0 : 0.05, yM + 2.25, 0.5, '#0b2f5e')
+      sign(F, u + du, v + dv, yM + 2.5, fGo, 2.9, 0.42, '↑ ANDENES', '#0b5aa8')
+      sign(F, u - du, v - dv, yM + 2.5, fBack, 2.9, 0.42, '↑ SALIDA', '#2e7d32')
+    }
+    void toward
+  }
+
   function straightCorridor(F, u0, u1, v, yM) {
     const H = 2.14
     const uc = (u0 + u1) / 2
@@ -560,6 +585,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     const sg = Math.sign(u1 - u0)
     for (let u = u0 + sg * 1.5; (u1 - u) * sg > 0.5; u += sg * 4) light(F, u, v, 2.4, 0.3, yM + 2.93)
+    wayfind(F, 'u', u0, u1, v, sg, yM)
   }
 
   function corridor(F, P, vEnd, yM, gap = 0) {
@@ -601,6 +627,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       wallU(vP + sg * H, gap === sg ? uP - sP * 2 * H : uP, sP * H)
       wallV(-sP * H, vP - sg * H, vP)
       for (let u = uP - sP * 1.5; u * sP > 1; u -= sP * 4) light(F, u, vP, 2.4, 0.3, yM + 2.93)
+      // Señalética colgada (29/12): yendo hacia la vía "ANDENES", volviendo "SALIDA"
+      wayfind(F, 'u', uP, -sP * H, vP, sP, yM)
     }
     // Tramo 2 (a lo largo)
     const v0 = Math.abs(uP) > H + 0.5 ? vP + sg * H : vP
@@ -609,7 +637,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     wallV(sP * H, v0, vEnd)
     wallV(-sP * H, Math.abs(uP) > H + 0.5 ? vP : vP, vEnd)
     for (let v = v0 + sg * 1.5; (vEnd - v) * sg > 0.5; v += sg * 4) light(F, 0, v, 0.3, 2.4, yM + 2.93)
-    sign(F, 0, vEnd - sg * 1.2, yM + 2.5, sg > 0 ? 't' : '-t', 3.2, 0.5, 'SUBTE ↓', '#0b5aa8')
+    wayfind(F, 'v', v0, vEnd, 0, sg, yM)
   }
 
   // Vestíbulo + andenes de una línea en una estación
@@ -642,6 +670,15 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       // Cartel colgado de dirección
       const dir = sd < 0 ? q.dirs[1] : q.dirs[0]
       if (dir) for (const v of [-h * 0.55, h * 0.6]) for (const f of ['t', '-t']) sign(F, sd * (PLAT_IN + 2.4), v + (f === 't' ? 0.03 : -0.03), yR + TOP - 1.0, f, 3.6, 0.5, `${lineLetter(q.num)} → ${dir.toUpperCase()}`, color)
+      // Cartel en vivo "próximo en N min" (Boards, kind 'subte'), colgado sobre el andén mirando a la gente
+      if (q.lid) {
+        // Este andén: trenes hacia dirs[1] (sd < 0) o hacia dirs[0]; en la vía, sentido +1 = hacia el final del recorrido
+        const along = sd < 0 ? 1 : -1
+        for (const v of [-h * 0.25, h * 0.3]) {
+          const P0 = F.W(sd * (PLAT_IN + 1.2), v)
+          ;(L.boards ||= []).push({ ...P0, y: yR + TOP - 1.9, ry: Math.atan2(sd * F.r.x, sd * F.r.z), w: 2.6, h: 1.0, kind: 'subte', id: 'sb:' + q.lid + ':' + q.num + ':' + sd + ':' + v.toFixed(0), track: 'sb:' + q.lid, s: q.sAt, dir: along * (q.tdir || 1), dest: dir || 'Cabecera', num: q.num, color, letter: lineLetter(q.num) })
+        }
+      }
       L.crowdAreas ||= []
       L.crowdAreas.push({ ...F.W(sd * 6.6, 0), w: 3.6, d: 2 * h - 12, ry: F.ry, y: yP, n: 9, looks: [{ coat: '#37474f', pants: '#263238', p: 0.35 }, { coat: '#8d6e63', pants: '#3e2723', p: 0.25 }, { coat: '#90a4ae', pants: '#37474f', p: 0.4 }] })
     }
@@ -767,7 +804,6 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
 // también); así dos accesos que se encuentran quedan en un solo espacio, sin paredes cruzadas
 function carveJoined(L) {
   const floors = L.walkFloors.filter((f) => f.cid)
-  if (!floors.length) return
   const inF = (f, x, z, m) => {
     const c = Math.cos(f.ry || 0), sn = Math.sin(f.ry || 0)
     const dx = x - f.x, dz = z - f.z
@@ -814,7 +850,64 @@ function carveJoined(L) {
       i = j
     }
   }
-  L.subBoxes = out
+  // Franjas azules sin pared detrás (la pared se sacó porque los pasillos se juntan): se cortan donde no hay pared
+  // a ≤ 0,3 m (si no, quedaban tiras azules cruzando el paso)
+  const G = new Map()
+  const key = (x, z) => Math.floor(x / 8) * 100003 + Math.floor(z / 8)
+  const walls = out.filter((b) => b.color === TILE && Math.min(b.w, b.d) > 0.2 && Math.min(b.w, b.d) < 0.35 && b.h > 1)
+  for (const w of walls) {
+    const len = Math.max(w.w, w.d)
+    for (let t = -len / 2; t <= len / 2 + 4; t += 4) {
+      const ad = w.d >= w.w
+      const x = w.x + (ad ? Math.sin(w.ry || 0) : Math.cos(w.ry || 0)) * Math.min(t, len / 2)
+      const z = w.z + (ad ? Math.cos(w.ry || 0) : -Math.sin(w.ry || 0)) * Math.min(t, len / 2)
+      const k = key(x, z)
+      if (!G.has(k)) G.set(k, new Set())
+      G.get(k).add(w)
+    }
+  }
+  const hasWall = (x, z, y) => {
+    for (let gx = -1; gx <= 1; gx++)
+      for (let gz = -1; gz <= 1; gz++)
+        for (const w of G.get(key(x + gx * 8, z + gz * 8)) || []) {
+          if (y < w.y || y > w.y + w.h) continue
+          const c = Math.cos(w.ry || 0), sn = Math.sin(w.ry || 0)
+          const dx = x - w.x, dz = z - w.z
+          if (Math.abs(dx * c - dz * sn) < w.w / 2 + 0.3 && Math.abs(dx * sn + dz * c) < w.d / 2 + 0.3) return true
+        }
+    return false
+  }
+  const out2 = []
+  for (const b of out) {
+    if (b.color !== '#0b5aa8' || Math.min(b.w, b.d) > 0.05 || b.h > 0.4) {
+      out2.push(b)
+      continue
+    }
+    const alongD = b.d >= b.w
+    const len = alongD ? b.d : b.w
+    const ux = alongD ? Math.sin(b.ry || 0) : Math.cos(b.ry || 0)
+    const uz = alongD ? Math.cos(b.ry || 0) : -Math.sin(b.ry || 0)
+    const n = Math.max(1, Math.round(len / 0.25))
+    const keep = []
+    for (let i = 0; i < n; i++) {
+      const t = -len / 2 + (i + 0.5) * (len / n)
+      keep.push(hasWall(b.x + ux * t, b.z + uz * t, b.y + b.h / 2))
+    }
+    let i = 0
+    while (i < n) {
+      if (!keep[i]) {
+        i++
+        continue
+      }
+      let j = i
+      while (j < n && keep[j]) j++
+      const a = -len / 2 + (i * len) / n, c = -len / 2 + (j * len) / n
+      const m = (a + c) / 2
+      out2.push({ ...b, x: b.x + ux * m, z: b.z + uz * m, ...(alongD ? { d: c - a } : { w: c - a }) })
+      i = j
+    }
+  }
+  L.subBoxes = out2
 }
 
 // Túnel: piso, paredes, bóveda, vías dobles y luces, salvo en los andenes (los dibuja la estación)

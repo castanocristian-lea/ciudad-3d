@@ -87,6 +87,7 @@ import { mulberry32, pick, range } from './random'
 import { ROUNDABOUT, deriveEdges, edgeKey, heightAt, nodeY, platformTail, sampleEdge, streetLines } from './model'
 import { nameStyle } from './streetNames'
 import { buildSubte, subteAccesses } from './subte'
+import { lineColor } from './transit'
 import { ERA_USES, FLOOR_CHOICES, PLACES, SIDEWALK_H, SIDEWALK_W, PATH_W, COSTA_W, WALL_TOWER, WALL_W, WATER_Y, eraBase } from './constants'
 
 const TOWER_COLORS = ['#8fa3b8', '#6f8296', '#a9b4bf', '#5d6b7a', '#b8c2cc', '#7c8fa6', '#9aa6a0', '#c9c3b6']
@@ -11039,6 +11040,15 @@ function station(rnd, p, L, id) {
     }
     B(0, d / 2 - 7.6, 2.4, 0.1, y + 1, 1.2, '#9fc4d6')
     L.signs.push({ ...T.W(0, -d / 2 + 5.2), y: yp + 2.4, ry: p.ry + Math.PI, w: 1.8, h: 0.6, text: 'ANDÉN 1', bg: '#1f3a5f', fg: '#ffffff' })
+    // Combinación con otras líneas (model.linkTrainTransfers → p.xfer): cartel del color de cada línea en el andén
+    // (las dos caras) y en el frente
+    ;(p.xfer || []).forEach((n, k) => {
+      const lx = (k - (p.xfer.length - 1) / 2) * 3.4
+      const ln = Object.values(L.__doc?.lines || {}).find((l) => l.kind === 'tren' && l.num === n)
+      const col = ln?.color || lineColor(n)
+      for (const f of [0, Math.PI]) L.signs.push({ ...T.W(lx, -d / 2 + 5.2 + (f ? -0.03 : 0.03) - 1.2), y: yp + 2.95, ry: p.ry + Math.PI + f, w: 3.2, h: 0.55, text: '⇄ COMBINACIÓN LÍNEA ' + n, bg: col, fg: '#ffffff' })
+      L.signs.push({ ...T.W(lx, d / 2 + 0.1), y: y + 3.75, ry: p.ry, w: 3.2, h: 0.55, text: '⇄ COMBINACIÓN LÍNEA ' + n, bg: col, fg: '#ffffff' })
+    })
     for (const lx of [-w / 3, w / 3]) B(lx, -d / 2 + 4.4, 1.6, 0.5, yp + 0.8, 0.45, '#7a5a3a')
   } else if (p.type === 'subte' && big && (L.__subAcc ||= subteAccesses(L.__doc || {}))[id]) {
     // Central que es acceso de una estación con línea (29/12): hall hueco con la boca adentro (la escalera, el

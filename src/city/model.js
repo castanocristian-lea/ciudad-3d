@@ -153,7 +153,8 @@ export function nameStations(doc, only = null) {
   // Nombre automático (los viejos "Calle y Calle" también): se puede recalcular; uno puesto a mano no se toca
   const isAuto = (p) => !p.name || p.autoName || (p.name.split(' y ').length === 2 && p.name.split(' y ').every((s) => streetSet.has(s)))
   const list = all.filter(([id, p]) => isAuto(p) && (!only || only.includes(id))).sort((a, b) => (a[0] < b[0] ? -1 : 1))
-  const E = [...deriveEdges(doc).values()].filter((e) => !e.rail && byKey[e.key] !== undefined)
+  // Sin pasarelas/calles peatonales (una estación no se llama como el puente peatonal que la une con otra)
+  const E = [...deriveEdges(doc).values()].filter((e) => !e.rail && e.kind !== 'peatonal' && byKey[e.key] !== undefined)
   const at = {}
   for (const e of E) for (const n of [e.a, e.b]) (at[n] ||= []).push(e)
   const N = doc.nodes
@@ -3100,6 +3101,126 @@ export function joinEndsOnRoads(doc) {
 // Estación chica terminal (la vía de tren termina junto a ella): la punta de la vía se estira por el andén hasta el
 // final del andén (56 m del centro) o hasta 1,5 m antes de una calle (pedido 28/12: "que las vías lleguen hasta el final
 // del andén"). Idempotente: si ya está en el final, no se mueve.
+// Estaciones de combinación de trenes (29/12): dos estaciones de tren de líneas distintas a ≤ 260 m = combinación.
+// Cada una guarda p.xfer = números de las otras líneas (carteles y anuncio "Combinación con línea N") y, si el usuario
+// no las unió ya con una pasarela/sendero, se agrega una pasarela peatonal techada entre los dos andenes
+// (streets.xfer = 'A|B'; sobre las vías sube sola con escaleras). Si deja de ser combinación, la pasarela se va.
+export const XFER_R = 260
+export function linkTrainTransfers(doc) {
+  const P = doc.places || {}
+  const lines = Object.values(doc.lines || {}).filter((l) => l.kind === 'tren' && l.keys?.length)
+  const st = Object.entries(P).filter(([, p]) => p.type === 'tren')
+  if (!lines.length || st.length < 2) return doc
+  const paths = lines.map((l) => ({ num: l.num, pts: linePath(doc, l.keys) }))
+  const near = (pts, x, z) => {
+    let b = Infinity
+    for (let i = 0; i < pts.length - 1; i++) {
+      const A = pts[i], B = pts[i + 1]
+      const dx = B.x - A.x, dz = B.z - A.z
+      const t = Math.max(0, Math.min(1, ((x - A.x) * dx + (z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+      b = Math.min(b, Math.hypot(A.x + dx * t - x, A.z + dz * t - z))
+    }
+    return b
+  }
+  const linesOf = {}
+  for (const [id, p] of st) {
+    const r = (p.variant || 'central') === 'central' ? 140 : 40
+    linesOf[id] = paths.filter((L) => L.pts.length > 1 && near(L.pts, p.x, p.z) <= r).map((L) => L.num)
+  }
+  // Pares: líneas distintas (alguna que la otra no tiene) y cerca
+  const want = []
+  for (let i = 0; i < st.length; i++)
+    for (let j = i + 1; j < st.length; j++) {
+      const [a, pa] = st[i]
+      const [b, pb] = st[j]
+      const la = linesOf[a], lb = linesOf[b]
+      if (!la.length || !lb.length || Math.hypot(pa.x - pb.x, pa.z - pb.z) > XFER_R) continue
+      if (la.every((n) => lb.includes(n)) && lb.every((n) => la.includes(n))) continue
+      want.push([a, b])
+    }
+  const next = { ...doc, places: { ...P }, streets: { ...doc.streets }, nodes: { ...doc.nodes } }
+  let changed = false
+  // xfer de cada estación
+  const xf = {}
+  for (const [a, b] of want) {
+    ;(xf[a] ||= new Set()).add(b)
+    ;(xf[b] ||= new Set()).add(a)
+  }
+  for (const [id, p] of st) {
+    const other = [...new Set([...(xf[id] || [])].flatMap((o) => linesOf[o]))].filter((n) => !linesOf[id].includes(n)).sort((x, y) => x - y)
+    const cur = (p.xfer || []).join(',')
+    if (cur !== other.join(',')) {
+      next.places[id] = other.length ? { ...p, xfer: other } : (({ xfer, ...r }) => r)(p)
+      changed = true
+    }
+  }
+  // Pasarelas automáticas que ya no van
+  const wantKey = new Set(want.map(([a, b]) => a + '|' + b))
+  for (const [k, e] of Object.entries(doc.streets || {})) {
+    if (!e.xfer) continue
+    const [a, b] = e.xfer.split('|')
+    const pa = P[a], pb = P[b]
+    if (wantKey.has(e.xfer) && pa && pb && e.sig === `${Math.round(pa.x)},${Math.round(pa.z)},${Math.round(pb.x)},${Math.round(pb.z)}`) continue
+    delete next.streets[k]
+    for (const n of [e.a, e.b]) if (String(n).startsWith('xf:')) delete next.nodes[n]
+    changed = true
+  }
+  // ¿Ya unidas por el usuario? (pasarelas/calles peatonales o senderos con puntas cerca de las dos)
+  const pedE = [...deriveEdges(doc).values()].filter((e) => e.kind === 'peatonal' && !doc.streets?.[e.key]?.xfer)
+  const par = {}
+  const f = (x) => (par[x] === undefined || par[x] === x ? (par[x] = x) : (par[x] = f(par[x])))
+  for (const e of pedE) par[f(e.a)] = f(e.b)
+  // Puntas de pasarelas a < 25 m entre sí = el mismo camino (el usuario suele dejar un tramito sin unir)
+  {
+    const ns = [...new Set(pedE.flatMap((e) => [e.a, e.b]))].filter((n) => doc.nodes[n])
+    for (let i = 0; i < ns.length; i++)
+      for (let j = i + 1; j < ns.length; j++) {
+        const A = doc.nodes[ns[i]], B = doc.nodes[ns[j]]
+        if (Math.hypot(A.x - B.x, A.z - B.z) < 25) par[f(ns[i])] = f(ns[j])
+      }
+  }
+  const paths2 = Object.values(P).filter((q) => q.type === 'sendero' && q.pts?.length > 1)
+  // Cerca de una estación = sobre su andén (112 m a lo largo de la vía) o a ≤ 30 m del edificio
+  const nearSt = (p, q) => {
+    const dx = q.x - p.x, dz = q.z - p.z
+    const lx = dx * Math.cos(p.ry || 0) - dz * Math.sin(p.ry || 0)
+    const lz = dx * Math.sin(p.ry || 0) + dz * Math.cos(p.ry || 0)
+    const isC = (p.variant || 'central') === 'central'
+    return (Math.abs(lx) < (isC ? (p.w || 60) / 2 : 60) && Math.abs(lz) < (p.d || 14) / 2 + 30) || (p.twin && Math.hypot(q.x - p.twin.x, q.z - p.twin.z) < 45)
+  }
+  const linked = (pa, pb) => {
+    const R = 45
+    const gA = new Set(), gB = new Set()
+    for (const e of pedE)
+      for (const n of [e.a, e.b]) {
+        const q = doc.nodes[n]
+        if (!q) continue
+        if (nearSt(pa, q)) gA.add(f(n))
+        if (nearSt(pb, q)) gB.add(f(n))
+      }
+    if ([...gA].some((g) => gB.has(g))) return true
+    return paths2.some((q) => [q.pts[0], q.pts[q.pts.length - 1]].some((e) => nearSt(pa, e) || Math.hypot(e.x - pa.x, e.z - pa.z) < R) && [q.pts[0], q.pts[q.pts.length - 1]].some((e) => nearSt(pb, e) || Math.hypot(e.x - pb.x, e.z - pb.z) < R))
+  }
+  for (const [a, b] of want) {
+    const pa = P[a], pb = P[b]
+    const sig = `${Math.round(pa.x)},${Math.round(pa.z)},${Math.round(pb.x)},${Math.round(pb.z)}`
+    if (Object.values(next.streets).some((e) => e.xfer === a + '|' + b)) continue
+    if (linked(pa, pb)) continue
+    // De andén a andén: punta a 6 m de cada estación hacia la otra
+    const dx = pb.x - pa.x, dz = pb.z - pa.z, L0 = Math.hypot(dx, dz) || 1
+    const ux = dx / L0, uz = dz / L0
+    const ra = Math.min(pa.w || 20, pa.d || 14) / 2 + 4
+    const rb = Math.min(pb.w || 20, pb.d || 14) / 2 + 4
+    if (L0 < ra + rb + 6) continue
+    const na = 'xf:' + a + ':' + b + ':a', nb = 'xf:' + a + ':' + b + ':b'
+    next.nodes[na] = { x: pa.x + ux * ra, z: pa.z + uz * ra, y: Math.max(0, heightAt(doc.terrain, pa.x + ux * ra, pa.z + uz * ra)) }
+    next.nodes[nb] = { x: pb.x - ux * rb, z: pb.z - uz * rb, y: Math.max(0, heightAt(doc.terrain, pb.x - ux * rb, pb.z - uz * rb)) }
+    next.streets[na + '|' + nb] = { a: na, b: nb, bridge: 'plano', kind: 'peatonal', roof: 'actual', xfer: a + '|' + b, sig }
+    changed = true
+  }
+  return changed ? next : doc
+}
+
 export function extendTerminalTracks(doc) {
   const st = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'tren' && (p.variant || 'central') !== 'central' && p.railFit)
   if (!st.length) return doc
@@ -3735,7 +3856,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings(liftLooseLowEnds({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))))), null, true)
+  const up = linkTrainTransfers(assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings(liftLooseLowEnds({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))))), null, true))
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario

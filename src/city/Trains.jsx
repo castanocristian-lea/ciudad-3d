@@ -151,8 +151,8 @@ export function Trains({ trainNet, lines, stations = [] }) {
       net.lines.forEach((l, li) => {
         const ts = [...l.set]
         const tot = ts.reduce((t, i) => t + net.T[i].total, 0)
-        // Subte: más seguido (una formación cada ~600 m de línea, máx. 6)
-        const n = l.sub ? Math.max(2, Math.min(6, Math.round(tot / 600))) : Math.max(1, Math.min(4, Math.round(tot / 1800)))
+        // Subte: seguido (una formación cada ~350 m de línea, entre 4 y 12; 29/12 "el subte nunca viene")
+        const n = l.sub ? Math.max(4, Math.min(12, Math.round(tot / 350))) : Math.max(1, Math.min(4, Math.round(tot / 1800)))
         for (let k = 0; k < n; k++) {
           // Un lugar libre: si en esa vía ya hay un tren (otra línea que la comparte), la siguiente vía de la línea
           // o corrido; si no, no lo pone (antes dos trenes nacían encimados y viajaban juntos)
@@ -160,7 +160,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           for (let m = 0; m < ts.length && !placed; m++) {
             const ti = ts[(Math.floor((k / n) * ts.length) + m) % ts.length]
             const T = net.T[ti]
-            for (const d of l.sub ? [0.5, 0.15, 0.85, 0.33, 0.67, 0.05, 0.95].map((f) => T.total * f) : [T.total / 2, T.total * 0.15, T.total * 0.85]) {
+            for (const d of l.sub ? [0.5, 0.15, 0.85, 0.33, 0.67, 0.05, 0.95, 0.25, 0.75, 0.42, 0.58, 0.1].map((f) => T.total * f) : [T.total / 2, T.total * 0.15, T.total * 0.85]) {
               if (T.total < LEN + 20) break
               if (trains.some((o) => o.ti === ti && Math.abs(o.d - d) < LEN + 60)) continue
               spawn(ti, d, k % 2 ? -1 : 1, li)
@@ -195,7 +195,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
           const dd = Math.hypot(s.x - A.x - ex * u, s.z - A.z - ez * u)
           if (dd < 26 && (!best || dd < best.dd)) best = { dd, d: t.acc[i - 1] + Math.sqrt(l2) * u }
         }
-        if (best) t.stops.push({ d: best.d, central: s.central, id: s.id, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
+        if (best) t.stops.push({ d: best.d, central: s.central, id: s.id, xfer: s.xfer, name: s.name || (s.central ? 'Estación Central' : 'Estación') })
       }
     }
     // Línea al aeropuerto: por nombre o porque para en una estación "Aeropuerto"
@@ -619,11 +619,13 @@ export function TrainDrive({ train, onExit }) {
           setTimeout(() => setPaxSeed((v) => v + 1), 4000)
         }
         A.next = here.name
-        say(/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`)
+        // Combinación: "Combinación con línea N" (otras líneas de tren a ≤ 260 m, p.xfer)
+        const xf = here.xfer?.length ? ` Combinación con ${here.xfer.length > 1 ? 'las líneas' : 'la línea'} ${here.xfer.join(' y ')}.` : ''
+        say((/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`) + xf)
       } else if (!here && next && next.name !== A.next && Math.abs(train.v) > 2 && !train.endAt) {
         A.next = next.name
         A.here = null
-        say(`Próxima estación: ${next.name}.`)
+        say(`Próxima estación: ${next.name}.` + (next.xfer?.length ? ` Combinación con ${next.xfer.length > 1 ? 'las líneas' : 'la línea'} ${next.xfer.join(' y ')}.` : ''))
       }
       if (rider && A.exitAt && performance.now() > A.exitAt) {
         A.exitAt = 0

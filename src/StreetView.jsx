@@ -232,10 +232,19 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       J.vy -= 9.8 * k
       f.y += J.vy * k
       if (gy != null && f.y <= gy && J.vy <= 0) (f.y = gy), (J.air = false), (J.vy = 0)
-      else if (gy == null && f.y < -50) J.air = false
+      else if (f.y < -45) {
+        // Cayó al vacío (no hay nada debajo): vuelve al último lugar firme (29/12)
+        const L0 = jump.current.safe
+        if (L0) (f.x = L0.x), (f.z = L0.z), (f.y = L0.y)
+        J.air = false
+        J.vy = 0
+      }
     } else if (gy != null) {
       if (gy < f.y - 0.6) (J.air = true), (J.vy = 0)
-      else f.y += (gy - f.y) * Math.min(1, k * 10)
+      else {
+        f.y += (gy - f.y) * Math.min(1, k * 10)
+        jump.current.safe = { x: f.x, z: f.z, y: f.y }
+      }
     }
     if (av) {
       // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante

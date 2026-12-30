@@ -252,6 +252,7 @@ export function standOn(net, x, z, y, step = 0.5) {
   // En el hueco tampoco cuenta el empedrado de una plaza (29/12: la boca en una plaza no dejaba bajar)
   for (const f of net.floors || []) if (!(hole && f.paved) && inRect(f, x, z) && f.y <= y + step && (best == null || f.y > best)) best = f.y
   // Calzada de bajo nivel (trinchera): piso real abajo del terreno
+  let lowHit = false
   for (const s of net.low || []) {
     const dx = s.b.x - s.a.x
     const dz = s.b.z - s.a.z
@@ -260,7 +261,14 @@ export function standOn(net, x, z, y, step = 0.5) {
     const t = Math.max(0, Math.min(1, ((x - s.a.x) * dx + (z - s.a.z) * dz) / l2))
     if (Math.hypot(x - s.a.x - dx * t, z - s.a.z - dz * t) > s.half) continue
     const cy = s.a.y + (s.b.y - s.a.y) * t + 0.05
+    lowHit = true
     if (cy <= y + step && (best == null || cy > best)) best = cy
+  }
+  // El terreno también cuenta cuando lo de abajo es un piso enterrado (pasillo del subte): antes, caminando por
+  // encima de un pasillo fuera de la vereda, la persona "pisaba" el piso del pasillo y caía 7 m (29/12)
+  if (best != null && !hole && !lowHit) {
+    const g = net.gy(x, z)
+    if (g > WATER_Y + 0.15 && g <= y + step + 0.6 && g + 0.02 > best) best = g + 0.02
   }
   if (best == null && !hole) {
     const g = net.gy(x, z)
