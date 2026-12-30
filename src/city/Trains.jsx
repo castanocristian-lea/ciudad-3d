@@ -15,7 +15,7 @@ function xferText(xf) {
   if (nums.length) parts.unshift((nums.length > 1 ? 'las líneas ' : 'la línea ') + joinY(nums.map(String)))
   return ` Combinación con ${joinY(parts)}.`
 }
-import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
+import { advance, announce, buildTramNet, crossOver, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
 import { doorBeep, makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
@@ -35,6 +35,7 @@ export const trainLive = { trains: [], net: null, driven: null, ridden: null, in
 const DEC = 0.9
 
 function pushTrail(tr, p) {
+  p = crossOver(tr, p)
   const last = tr.trail[0]
   const dx = p.x - last.x
   const dz = p.z - last.z

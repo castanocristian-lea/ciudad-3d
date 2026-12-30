@@ -426,7 +426,15 @@ export function buildLayout(doc) {
         const l = len(Q[0], Q[i]) || 1
         return { x: (Q[i].x - Q[0].x) / l, z: (Q[i].z - Q[0].z) / l }
       }
-      for (const n of [e.a, e.b]) (at[n] ||= []).push({ key: e.key, d: dirAt(n), hw: hwOf(e), tot, fwd: n === e.a ? 1 : -1 })
+      // near = primeros ~60 m del recorrido real desde la esquina (curvas: para no meter muros en la otra)
+      const nearOf = (n) => {
+        const Q = n === e.a ? P : [...P].reverse()
+        const out = [Q[0]]
+        let acc = 0
+        for (let i = 1; i < Q.length && acc < 60; i++) (acc += len(Q[i - 1], Q[i])), out.push(Q[i])
+        return out
+      }
+      for (const n of [e.a, e.b]) (at[n] ||= []).push({ key: e.key, d: dirAt(n), hw: hwOf(e), tot, fwd: n === e.a ? 1 : -1, near: nearOf(n) })
     }
     for (const [n, list] of Object.entries(at)) {
       for (const A of list) {
@@ -880,7 +888,16 @@ export function buildLayout(doc) {
     // Trinchera (bajo tierra) o viaducto (en el aire) según la altura de cada tramo
     // En una esquina elevada o bajo nivel, el muro de una calle no se mete en la otra que llega ahí
     const others = []
-    for (const n of [e.a, e.b]) if (doc.nodes[n].lv) for (const o of atNode[n] || []) if (o.key !== e.key) others.push({ n: doc.nodes[n], d: o.d, hw: o.hw })
+    // (30/12) También en esquinas a nivel si la cuadra tiene rampa propia (lv / hump): el muro de la rampa se metía en
+    // la calle de al lado; y si la esquina es de una rotonda, nada dentro de la corona del anillo
+    const ownLv = !!(doc.streets?.[e.key]?.lv || e.lv)
+    const rings = []
+    for (const n of [e.a, e.b]) {
+      if (!doc.nodes[n].lv && !ownLv) continue
+      for (const o of atNode[n] || []) if (o.key !== e.key) others.push({ n: doc.nodes[n], d: o.d, hw: o.hw, near: o.near })
+      for (const ro of Object.values(doc.roundabouts || {}))
+        if (ro.ring?.includes(n)) rings.push({ x: ro.x, z: ro.z, r: ro.R + Math.max(4.5, ...(atNode[n] || []).filter((o) => o.key !== e.key).map((o) => o.hw || 0)) + 0.4 })
+    }
     // Esquina elevada solo de vías: las curvas del tranvía/tren cortan el codo, así que los muros de cada tramo
     // terminan en el borde de la plataforma redonda de la esquina (si no, cruzaban por encima de las vías)
     const rounds = []
@@ -888,14 +905,29 @@ export function buildLayout(doc) {
       const R = railCornerR(n)
       if (R) rounds.push({ n: doc.nodes[n], R })
     }
-    const inOther = others.length || rounds.length
+    const inOther = others.length || rounds.length || rings.length
       ? (x, z) =>
           rounds.some((o) => Math.hypot(x - o.n.x, z - o.n.z) < o.R - 0.2) ||
+          rings.some((o) => Math.hypot(x - o.x, z - o.z) < o.r) ||
           others.some((o) => {
             const dx = x - o.n.x
             const dz = z - o.n.z
             const along = dx * o.d.x + dz * o.d.z
-            return along > -0.3 && along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
+            if (along < -0.3) return false
+            // Recorrido real de la otra (curva o recta): adentro de su ancho = no va muro
+            const Q = o.near
+            if (Q && Q.length > 1) {
+              for (let i = 1; i < Q.length; i++) {
+                const A = Q[i - 1]
+                const ex = Q[i].x - A.x
+                const ez = Q[i].z - A.z
+                const l2 = ex * ex + ez * ez || 1
+                const u = Math.max(0, Math.min(1, ((x - A.x) * ex + (z - A.z) * ez) / l2))
+                if (Math.hypot(A.x + ex * u - x, A.z + ez * u - z) < o.hw + 0.1) return true
+              }
+              return false
+            }
+            return along < 40 && Math.abs(dx * o.d.z - dz * o.d.x) < o.hw + 0.1
           })
       : null
     const sameRing = ringOf[e.a] !== undefined && ringOf[e.a] === ringOf[e.b]

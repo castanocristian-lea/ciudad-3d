@@ -200,6 +200,7 @@ export function advance(tr, net, dist, pref, rnd) {
 
 // Rastro de la cabeza (un punto por metro): los módulos de atrás lo siguen, así doblan bien en las esquinas
 function pushTrail(tr, p) {
+  p = crossOver(tr, p)
   const last = tr.trail[0]
   const dx = p.x - last.x
   const dz = p.z - last.z
@@ -263,9 +264,13 @@ export function reverseOnTrack(tr, net, len) {
     hz /= l
     return { x: q.x + 2 * hz * off, y: q.y, z: q.z - 2 * hx * off }
   })
-  const trail = moved.reverse()
-  const H = trail[0]
-  const H2 = trail[Math.min(4, trail.length - 1)]
+  // (30/12) El cuerpo NO salta a la vía de al lado: queda donde estaba y la trompa nueva cruza de a poco al carril
+  // del otro sentido (como por un cambio en X) a lo largo de los primeros metros (tr.xo, crossOver en pushTrail)
+  const H = moved[n - 1]
+  const H2 = moved[Math.max(0, n - 5)]
+  const trail = seg.slice().reverse()
+  const XO = Math.max(25, Math.min(70, len * 0.6))
+  tr.xo = { x: seg[n - 1].x - H.x, z: seg[n - 1].z - H.z, left: XO, tot: XO, last: null }
   const hx = H.x - H2.x
   const hz = H.z - H2.z
   // Vía más cercana a la cabeza nueva
@@ -300,6 +305,21 @@ export function reverseOnTrack(tr, net, len) {
     trail.push({ x: a.x + (a.x - b.x) / l, y: a.y, z: a.z + (a.z - b.z) / l })
   }
   tr.trail = trail
+}
+// Cruce suave al carril del otro sentido después de pegar la vuelta: corre la cabeza dibujada hacia donde estaba y lo
+// va soltando según avanza (los coches de atrás siguen ese rastro)
+export function crossOver(tr, p) {
+  const X = tr.xo
+  if (!X) return p
+  if (X.last) X.left -= Math.hypot(p.x - X.last.x, p.z - X.last.z)
+  X.last = { x: p.x, z: p.z }
+  if (X.left <= 0) {
+    tr.xo = null
+    return p
+  }
+  const f = X.left / X.tot
+  const w = f * f * (3 - 2 * f)
+  return { x: p.x + X.x * w, y: p.y, z: p.z + X.z * w }
 }
 // Módulos: centro, giro y punta delantera de cada uno
 function sections(tr) {
