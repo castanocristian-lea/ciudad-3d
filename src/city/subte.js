@@ -212,8 +212,15 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const E = end === 0 ? at(0, -st[0].h) : at(n - 1, st[n - 1].h)
       const t = end === 0 ? { x: -st[0].t.x, z: -st[0].t.z } : st[n - 1].t
       const ux = Math.sin(dp.ry || 0), uz = Math.cos(dp.ry || 0)
-      const Bk = T.W(0, -dd / 2 - 3)
+      const Bk0 = T.W(0, -dd / 2 - 3)
       const Fr = T.W(0, dd / 2 - 5)
+      // Rampa de 4,5 % como máximo (30/12, "la rampa al taller es muy empinada"): si el taller está cerca, las vías
+      // llegan desde más atrás de la nave (tramo recto en su eje) para que la subida tenga el largo que necesita
+      const drop = Math.max(0, (dp.y || 0) - (st[end].gS - 14 - 7 * k))
+      const need = (drop + 6) / 0.04
+      const D0 = Math.hypot(Bk0.x - E.x, Bk0.z - E.z)
+      const extra = Math.min(420, Math.max(0, need - D0 * 1.1))
+      const Bk = { x: Bk0.x - ux * extra, z: Bk0.z - uz * extra }
       const D = Math.hypot(Bk.x - E.x, Bk.z - E.z)
       const c1 = { x: E.x + t.x * D * 0.45, z: E.z + t.z * D * 0.45 }
       const c2 = { x: Bk.x - ux * D * 0.45, z: Bk.z - uz * D * 0.45 }
@@ -224,8 +231,12 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         const a = (1 - u) ** 3, b = 3 * (1 - u) ** 2 * u, c = 3 * (1 - u) * u * u, e = u ** 3
         out.push({ x: a * E.x + b * c1.x + c * c2.x + e * Bk.x, z: a * E.z + b * c1.z + c * c2.z + e * Bk.z })
       }
-      const m2 = Math.ceil(Math.hypot(Fr.x - Bk.x, Fr.z - Bk.z) / SUBTE.STEP)
-      for (let j = 1; j <= m2; j++) out.push({ x: Bk.x + ((Fr.x - Bk.x) * j) / m2, z: Bk.z + ((Fr.z - Bk.z) * j) / m2, shed: true })
+      if (extra > 0) {
+        const m1 = Math.ceil(extra / SUBTE.STEP)
+        for (let j = 1; j <= m1; j++) out.push({ x: Bk.x + ((Bk0.x - Bk.x) * j) / m1, z: Bk.z + ((Bk0.z - Bk.z) * j) / m1 })
+      }
+      const m2 = Math.ceil(Math.hypot(Fr.x - Bk0.x, Fr.z - Bk0.z) / SUBTE.STEP)
+      for (let j = 1; j <= m2; j++) out.push({ x: Bk0.x + ((Fr.x - Bk0.x) * j) / m2, z: Bk0.z + ((Fr.z - Bk0.z) * j) / m2, shed: true })
       return out
     }
     if (dep?.end === 0) {
@@ -300,7 +311,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const sB = Math.abs(s[iB] - s[i0]) || 1
       for (const i of idx) {
         const f = Math.min(1, Math.abs(s[i] - s[i0]) / sB)
-        y[i] = pts[i].shed ? yG : y[i0] + (yG - y[i0]) * (f * f * (3 - 2 * f) * 0.35 + f * 0.65)
+        y[i] = pts[i].shed ? yG : y[i0] + (yG - y[i0]) * (f * f * (3 - 2 * f) * 0.15 + f * 0.85)
       }
     }
     pts.forEach((q, i) => (q.y = y[i]))
