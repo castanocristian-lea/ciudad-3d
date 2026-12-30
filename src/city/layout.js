@@ -2662,6 +2662,8 @@ function looseSidewalks(L, doc) {
         const px = q.cx + q.nx * (depth / 2)
         const pz = q.cz + q.nz * (depth / 2)
         if (inBlock(px, pz) || blocked(px, pz, 0.2, q.y)) return
+        // Acceso de autos (bajada de una estación de servicio): la vereda se corta ahí
+        if ((L.driveCuts || []).some((c) => Math.abs(c.y - q.y) < 3 && segDist(px, pz, c.pts) < c.half + q.l / 2)) return
         const ry = Math.atan2(q.B.x - q.A.x, q.B.z - q.A.z)
         const gy = Math.max(q.y, heightAt(doc.terrain, px, pz))
         L.boxes.push({ x: px, y: gy - 0.45, z: pz, w: depth, d: q.l + 0.06, h: 0.6, ry, color: '#c9c3b8', keep: true })
@@ -9756,34 +9758,147 @@ function fuelStation(rnd, p, L, id) {
       ends.push({ F, Q: { x: Q.x, y: qy, z: Q.z }, Q0: { ...Q0, y: qy }, key: rn.key, k, via: k === 'in' ? [J, E1] : [E1, J], flow: u })
       continue
     }
-    const reach = Math.max(0, dd - (rn.half - 0.3))
-    const E = { x: F.x + (dx / dd) * reach, z: F.z + (dz / dd) * reach }
-    const ry = Math.atan2(dx, dz)
-    const ry2 = rn.yAt(E.x, E.z)
-    const top = Math.max(y + 0.15, ry2 + 0.24)
-    const n = Math.max(1, Math.ceil(reach / 3))
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n
-      L.boxes.push({ x: F.x + (E.x - F.x) * t, y: top - 0.9, z: F.z + (E.z - F.z) * t, w: 7, d: reach / n + 0.1, h: 0.9, ry, color: '#3d3f43', keep: true })
+    // Calle común (30/12, "más reales, con señalización de mano y que se vinculen mejor con la calle, no tan
+    // cuadradas"): la entrada va por la punta de la playa que queda ANTES según la mano del lado de la estación y la
+    // salida por la de DESPUÉS; cada bajada es una curva (Bézier) que se abre hacia la calle en el sentido del tránsito
+    // (ensanche en la boca = radio del cordón), con flechas, línea de PARE en la salida y carteles (ENTRADA / SALIDA,
+    // PARE, contramano)
+    const P0r = rn.pts
+    let tg = { x: 1, z: 0 }
+    {
+      let bd2 = Infinity
+      for (let i = 0; i < P0r.length - 1; i++) {
+        const sx = P0r[i + 1].x - P0r[i].x
+        const sz = P0r[i + 1].z - P0r[i].z
+        const l2 = sx * sx + sz * sz || 1
+        const t = Math.max(0, Math.min(1, ((R.x - P0r[i].x) * sx + (R.z - P0r[i].z) * sz) / l2))
+        const d2 = Math.hypot(P0r[i].x + sx * t - R.x, P0r[i].z + sz * t - R.z)
+        if (d2 < bd2) (bd2 = d2), (tg = { x: sx / Math.sqrt(l2), z: sz / Math.sqrt(l2) })
+      }
     }
-    const M = { x: (F.x + E.x) / 2, z: (F.z + E.z) / 2 }
-    L.boxes.push({ x: M.x, y: top + 0.005, z: M.z, w: 0.3, d: 2.4, h: 0.012, ry, color: '#f2f2ee', keep: true })
-    const tip = k === 'in' ? -1 : 1
-    for (const s2 of [-1, 1]) L.boxes.push({ x: M.x + (dx / dd) * 1.2 * tip, y: top + 0.005, z: M.z + (dz / dd) * 1.2 * tip, w: 0.3, d: 1.1, h: 0.012, ry: ry + s2 * 0.6, color: '#f2f2ee', keep: true })
-    L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, [F, E]) > 4.5)
-    L.lamps = L.lamps.filter((l) => l.placed || l.bare || segDist(l.x, l.z, [F, E]) > 4.2)
+    // u = sentido de la mano de este lado (la estación a la derecha)
+    const sgU = -tg.z * (F.x - R.x) + tg.x * (F.z - R.z) > 0 ? 1 : -1
+    const u = { x: tg.x * sgU, z: tg.z * sgU }
+    let R2 = R
+    const fwdF = (F.x - Fo.x) * u.x + (F.z - Fo.z) * u.z
+    if ((k === 'in' && fwdF > 0) || (k === 'out' && fwdF < 0)) {
+      const r2 = roadNear(L, Fo.x, Fo.z, true, 70)
+      if (r2 && r2.key === rn.key) (F = Fo), (R2 = r2.closest)
+    }
+    const ddx = R2.x - F.x
+    const ddz = R2.z - F.z
+    const dd2 = Math.hypot(ddx, ddz) || 1
+    // nrm = de la calle hacia la estación
+    const nrm = { x: -ddx / dd2, z: -ddz / dd2 }
+    const reach = Math.max(0.5, dd2 - (rn.half - 0.3))
+    const s0 = Math.min(7, 2 + reach * 0.45)
+    const sg = k === 'in' ? -1 : 1
+    // Boca en el borde de la calzada, corrida hacia donde viene (entrada) o va (salida) el tránsito
+    let Ed = { x: R2.x + nrm.x * (rn.half - 0.3) + u.x * s0 * sg, z: R2.z + nrm.z * (rn.half - 0.3) + u.z * s0 * sg }
+    const re = roadNear(L, Ed.x, Ed.z, true, 12)
+    if (!re || re.key !== rn.key) Ed = { x: R2.x + nrm.x * (rn.half - 0.3), z: R2.z + nrm.z * (rn.half - 0.3) }
+    const Rq = { x: Ed.x - nrm.x * (rn.half - 0.3), z: Ed.z - nrm.z * (rn.half - 0.3) }
+    const ry2 = rn.yAt(Ed.x, Ed.z)
+    const top = Math.max(y + 0.15, ry2 + 0.24)
+    // Curva de la boca (Ed) a la playa (F): sale de la calle en diagonal con el tránsito y llega derecho a la playa
+    const Lc = Math.hypot(F.x - Ed.x, F.z - Ed.z)
+    const t0 = { x: nrm.x * 0.75 - u.x * sg * 0.66, z: nrm.z * 0.75 - u.z * sg * 0.66 }
+    const nS = { x: T.W(S.n[0], S.n[1]).x - T.W(0, 0).x, z: T.W(S.n[0], S.n[1]).z - T.W(0, 0).z }
+    const C1 = { x: Ed.x + t0.x * Lc * 0.4, z: Ed.z + t0.z * Lc * 0.4 }
+    const C2 = { x: F.x + nS.x * Lc * 0.4, z: F.z + nS.z * Lc * 0.4 }
+    const bez = (t) => {
+      const a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, c = 3 * (1 - t) * t * t, e = t ** 3
+      return { x: a * Ed.x + b * C1.x + c * C2.x + e * F.x, z: a * Ed.z + b * C1.z + c * C2.z + e * F.z }
+    }
+    const NS = Math.max(6, Math.ceil(Lc / 1.6))
+    const curve = []
+    for (let j = 0; j <= NS; j++) curve.push(bez(j / NS))
+    // Calzada de la bajada: 6,5 m y en la boca se abre (cordón redondeado, ~5 m más). Losas de borde liso
+    // (L.joinPolys, el mismo asfalto de la calle): un cuadrilátero por tramo entre los bordes de la curva
+    const widAt = (t) => 6.5 + 3 * Math.max(0, 1 - t / 0.3) ** 2
+    const edge = curve.map((q, j) => {
+      const a2 = curve[Math.max(0, j - 1)], b2 = curve[Math.min(NS, j + 1)]
+      const l = Math.hypot(b2.x - a2.x, b2.z - a2.z) || 1
+      const nx2 = -(b2.z - a2.z) / l, nz2 = (b2.x - a2.x) / l
+      const hw2 = widAt(j / NS) / 2
+      return [[q.x + nx2 * hw2, q.z + nz2 * hw2], [q.x - nx2 * hw2, q.z - nz2 * hw2]]
+    })
+    // La boca apoyada en la línea del cordón (a lo largo de la calle), más ancha: rebaje de vereda con radios
+    {
+      const Wb = 6.5
+      const e1 = edge[1]
+      const pA = [Ed.x + u.x * Wb, Ed.z + u.z * Wb], pB = [Ed.x - u.x * Wb, Ed.z - u.z * Wb]
+      const dA = Math.hypot(pA[0] - e1[0][0], pA[1] - e1[0][1])
+      edge[0] = dA < Math.hypot(pB[0] - e1[0][0], pB[1] - e1[0][1]) ? [pA, pB] : [pB, pA]
+    }
+    for (let j = 0; j < NS; j++) (L.joinPolys ||= []).push({ pts: convexHull2([edge[j][0], edge[j][1], edge[j + 1][0], edge[j + 1][1]]), y: top - 0.05 })
+    ;(L.driveCuts ||= []).push({ pts: curve, half: 6.5 / 2 + 0.6, y: top })
+    // Cordones a los dos lados de la bajada (desde que se separa de la calle)
+    for (let j = Math.floor(NS * 0.35); j < NS; j++) {
+      const A2 = curve[j], B2 = curve[j + 1]
+      const l = Math.hypot(B2.x - A2.x, B2.z - A2.z) || 0.1
+      const ux2 = (B2.x - A2.x) / l, uz2 = (B2.z - A2.z) / l
+      const tm = (j + 0.5) / NS
+      const wid = 6.5 + 5.5 * Math.max(0, 1 - tm / 0.45) ** 2
+      for (const sd of [-1, 1]) L.boxes.push({ x: (A2.x + B2.x) / 2 + uz2 * sd * (wid / 2 + 0.12), y: top - 0.9, z: (A2.z + B2.z) / 2 - ux2 * sd * (wid / 2 + 0.12), w: 0.24, d: l + 0.3, h: 1.04, ry: Math.atan2(ux2, uz2), color: '#a8a39a', keep: true })
+    }
+    const at = (t) => {
+      const q = bez(t), q2 = bez(Math.min(1, t + 0.02)), q1 = bez(Math.max(0, t - 0.02))
+      const l = Math.hypot(q2.x - q1.x, q2.z - q1.z) || 1
+      // dir = sentido de marcha (entrada: hacia la playa; salida: hacia la calle)
+      const dx2 = ((q2.x - q1.x) / l) * (k === 'in' ? 1 : -1), dz2 = ((q2.z - q1.z) / l) * (k === 'in' ? 1 : -1)
+      return { ...q, dx: dx2, dz: dz2, rgt: { x: -dz2, z: dx2 } }
+    }
+    const paint = (x, z, w2, d2, ry0) => L.boxes.push({ x, y: top + 0.006, z, w: w2, d: d2, h: 0.012, ry: ry0, color: '#f2f2ee', keep: true })
+    // Flechas en el sentido de marcha (cuerpo + punta)
+    for (const tf of [0.38, 0.72]) {
+      const A = at(tf)
+      const ry0 = Math.atan2(A.dx, A.dz)
+      paint(A.x, A.z, 0.3, 2.2, ry0)
+      for (const s2 of [-1, 1]) paint(A.x + A.dx * 0.85 + A.rgt.x * s2 * 0.3, A.z + A.dz * 0.85 + A.rgt.z * s2 * 0.3, 0.26, 1.0, ry0 + s2 * 0.62)
+    }
+    // Carteles en un poste al costado de afuera (derecha de quien circula)
+    const post = (A, side2, h2) => {
+      const x = A.x + A.rgt.x * side2, z = A.z + A.rgt.z * side2
+      L.boxes.push({ x, z, y: top - 0.3, w: 0.08, d: 0.08, h: h2 + 0.3, ry: Math.atan2(A.dx, A.dz), color: '#4b4f55' })
+      return { x, z }
+    }
+    if (k === 'in') {
+      // ENTRADA (mira a los autos que vienen por la calle) en la boca
+      const A = at(0.2)
+      const q = post(A, 4.6, 2.6)
+      L.signs.push({ x: q.x - u.x * 0.06, z: q.z - u.z * 0.06, y: top + 2.25, ry: Math.atan2(-u.x, -u.z), w: 1.5, h: 0.5, text: '⛽ ENTRADA', bg: '#0065BD', fg: '#ffffff' })
+      // Contramano: para el que quisiera salir por la entrada (mira hacia la playa)
+      const B = at(0.85)
+      const q2 = post(B, -4.2, 2.3)
+      L.signs.push({ x: q2.x + B.dx * 0.06, z: q2.z + B.dz * 0.06, y: top + 2.05, ry: Math.atan2(B.dx, B.dz), w: 0.75, h: 0.75, euro: 'contramano', text: '' })
+    } else {
+      // Línea de PARE en la boca + cartel PARE a la derecha de quien sale
+      const A = at(0.16)
+      const ry0 = Math.atan2(A.dx, A.dz)
+      paint(A.x + A.rgt.x * 1.6, A.z + A.rgt.z * 1.6, 3.2, 0.4, ry0)
+      const q = post(at(0.24), 4.4, 2.3)
+      L.signs.push({ x: q.x - A.dx * 0.06, z: q.z - A.dz * 0.06, y: top + 2.05, ry: Math.atan2(-A.dx, -A.dz), w: 0.8, h: 0.8, euro: 'pare', text: '' })
+      // SALIDA (mira a los autos de la playa)
+      const B = at(0.8)
+      const q2 = post(B, 4.4, 2.6)
+      L.signs.push({ x: q2.x - B.dx * 0.06, z: q2.z - B.dz * 0.06, y: top + 2.25, ry: Math.atan2(-B.dx, -B.dz), w: 1.4, h: 0.5, text: 'SALIDA', bg: '#0065BD', fg: '#ffffff' })
+      // Contramano para los de la calle (no se entra por la salida)
+      const q3 = post(at(0.3), -4.8, 2.3)
+      L.signs.push({ x: q3.x + A.dx * 0.06, z: q3.z + A.dz * 0.06, y: top + 2.05, ry: Math.atan2(A.dx, A.dz), w: 0.75, h: 0.75, euro: 'contramano', text: '' })
+    }
+    L.trees = L.trees.filter((t) => t.keep || segDist(t.x, t.z, curve) > 6)
+    L.lamps = L.lamps.filter((l) => l.placed || l.bare || segDist(l.x, l.z, curve) > 5.5)
     // Columna de luz al costado de la bajada (del lado de afuera), con el brazo sobre ella
     {
-      let ox = -(dz / dd)
-      let oz = dx / dd
-      const mx0 = (F.x + E.x) / 2
-      const mz0 = (F.z + E.z) / 2
-      // Del lado de afuera (lejos del centro de la estación)
-      if (Math.hypot(mx0 + ox - p.x, mz0 + oz - p.z) < Math.hypot(mx0 - ox - p.x, mz0 - oz - p.z)) (ox = -ox), (oz = -oz)
-      const M2 = { x: (F.x + E.x) / 2 + ox * 5, z: (F.z + E.z) / 2 + oz * 5 }
-      L.lamps.push({ ...M2, y: top, modern: true, ry: Math.atan2(-ox, -oz) })
+      const A = at(0.55)
+      let ox = A.rgt.x, oz = A.rgt.z
+      if (Math.hypot(A.x + ox - p.x, A.z + oz - p.z) < Math.hypot(A.x - ox - p.x, A.z - oz - p.z)) (ox = -ox), (oz = -oz)
+      L.lamps.push({ x: A.x + ox * 5.2, z: A.z + oz * 5.2, y: top, modern: true, ry: Math.atan2(-ox, -oz) })
     }
-    ends.push({ F, Q: { x: R.x, y: ry2, z: R.z }, key: rn.key, k })
+    // Recorrido para manejar: de la calle (eje) por la curva hasta la playa
+    const mid = [bez(0.3), bez(0.65)].map((q) => ({ ...q, y: top }))
+    ends.push({ F, Q: { x: Rq.x, y: ry2, z: Rq.z }, key: rn.key, k, via: k === 'in' ? mid : mid.slice().reverse() })
   }
   if (ends.length === 2 && ends[0].key && ends[1].key) {
     // Calles ocultas de mano única: calle → entrada → frente a los surtidores → salida → calle. La calle de adelante se
