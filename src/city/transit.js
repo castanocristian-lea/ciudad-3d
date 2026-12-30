@@ -103,8 +103,12 @@ export function planeSideTexture(left = false) {
   return t
 }
 
-export function lineSignTexture(num) {
-  if (signCache.has(num)) return signCache.get(num)
+// Subte = letras (A, B…), trenes y tranvías = números (30/12: "arriba letras, abajo números")
+export const lineLetter = (num) => String.fromCharCode(65 + ((Math.max(1, num) - 1) % 26))
+export const lineLabel = (l) => (!l?.num ? '' : l.sub || l.kind === 'subte' ? lineLetter(l.num) : String(l.num))
+export function lineSignTexture(num, label = num ? String(num) : '') {
+  const ck = num + ':' + label
+  if (signCache.has(ck)) return signCache.get(ck)
   const c = document.createElement('canvas')
   c.width = 256
   c.height = 64
@@ -117,15 +121,15 @@ export function lineSignTexture(num) {
   g.font = 'bold 34px system-ui, sans-serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
-  g.fillText(num ? String(num) : '·', 32, 34)
+  g.fillText(num ? label : '·', 32, 34)
   g.fillStyle = '#ffa31a'
   g.font = 'bold 40px "Courier New", monospace'
   g.textAlign = 'left'
-  g.fillText(num ? `LÍNEA ${num}` : 'GOVINDA', 68, 35)
+  g.fillText(num ? `LÍNEA ${label}` : 'GOVINDA', 68, 35)
   const t = new THREE.CanvasTexture(c)
   t.colorSpace = THREE.SRGBColorSpace
   t.anisotropy = 4
-  signCache.set(num, t)
+  signCache.set(ck, t)
   return t
 }
 
@@ -193,8 +197,8 @@ export function makeNextPool(n = 12) {
     slots.push({ c, t, mat: new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), key: null, v: null })
   }
   let last = 0
-  const draw = (s, num, name) => {
-    const key = num + '|' + name
+  const draw = (s, num, name, label = num ? String(num) : '') => {
+    const key = num + '|' + name + '|' + label
     if (s.key === key) return
     s.key = key
     const g = s.c.getContext('2d')
@@ -206,10 +210,10 @@ export function makeNextPool(n = 12) {
     g.font = 'bold 50px system-ui, sans-serif'
     g.textAlign = 'center'
     g.textBaseline = 'middle'
-    g.fillText(num ? String(num) : '·', 46, 50)
+    g.fillText(num ? label : '·', 46, 50)
     g.textAlign = 'left'
     g.fillStyle = '#ffa31a'
-    const txt = name ? '▸ ' + name : num ? `LÍNEA ${num}` : 'GOVINDA'
+    const txt = name ? '▸ ' + name : num ? `LÍNEA ${label}` : 'GOVINDA'
     let fs = 54
     g.font = `bold ${fs}px "Courier New", monospace`
     while (fs > 26 && g.measureText(txt).width > 530) g.font = `bold ${(fs -= 2)}px "Courier New", monospace`
@@ -233,8 +237,8 @@ export function makeNextPool(n = 12) {
       near.sort((a, b) => a.d - b.d)
       near.slice(0, n).forEach(({ v }, i) => {
         v.__slot = i
-        const { num, name } = info(v)
-        draw(slots[i], num, name)
+        const { num, name, label } = info(v)
+        draw(slots[i], num, name, label)
       })
     },
   }

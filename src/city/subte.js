@@ -1,6 +1,6 @@
 import { heightAt } from './model'
 import { BASE_Y, WATER_Y } from './constants'
-import { lineColor } from './transit'
+import { lineColor, lineLetter } from './transit'
 
 // ---------- Subte (29/12) ----------
 // Las líneas de subte (doc.lines kind 'subte') no usan doc.streets: el usuario pone las estaciones (place subte
@@ -14,7 +14,7 @@ import { lineColor } from './transit'
 // hasta BASE_Y) no se dibujan (materials SUB_TEST). L.walkFloors / L.walkHoles = por dónde se camina.
 
 export const SUBTE = { HALF: 56, TAIL: 75, OFF: 2.0, COVER: 9.4, GRADE: 0.035, STEP: 4 }
-export const lineLetter = (num) => String.fromCharCode(65 + ((Math.max(1, num) - 1) % 26))
+export { lineLetter }
 const PLAT_IN = 3.55 // borde del andén (desde el eje del túnel)
 const WALL = 9.95 // pared del andén
 const TOP = 6.4 // techo del andén sobre el riel
@@ -27,6 +27,18 @@ function railDepthCap(g, k) {
   // Debajo de los faldones (BASE_Y) salvo en lomas altas (no más de 26 m bajo el suelo)
   const deep = BASE_Y - 7.4 - 7 * k
   return Math.min(g - SUBTE.COVER - 7 * k, g - deep < 26 ? deep : g - 26 - 7 * k)
+}
+
+// ¿Se pisan dos rectángulos girados? (centro, eje a lo largo t, medio largo a, medio ancho b)
+function obbOverlap(c1, t1, a1, b1, c2, t2, a2, b2) {
+  const ax = [t1, { x: t1.z, z: -t1.x }, t2, { x: t2.z, z: -t2.x }]
+  const dx = c2.x - c1.x, dz = c2.z - c1.z
+  for (const n of ax) {
+    const r1 = a1 * Math.abs(t1.x * n.x + t1.z * n.z) + b1 * Math.abs(t1.z * n.x - t1.x * n.z)
+    const r2 = a2 * Math.abs(t2.x * n.x + t2.z * n.z) + b2 * Math.abs(t2.z * n.x - t2.x * n.z)
+    if (Math.abs(dx * n.x + dz * n.z) > r1 + r2) return false
+  }
+  return true
 }
 
 function frame(C, t) {
@@ -173,7 +185,21 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const run = Math.max(6, (yM - (yRp + 1)) * 1.732)
       const mL = run + 14
       const sg = -(s.ex.x * t.x + s.ex.z * t.z) >= 0 ? 1 : -1
-      const C = { x: base[i].Q.x + t.x * sg * (mL / 2 + 6.5), z: base[i].Q.z + t.z * sg * (mL / 2 + 6.5) }
+      let C = { x: base[i].Q.x + t.x * sg * (mL / 2 + 6.5), z: base[i].Q.z + t.z * sg * (mL / 2 + 6.5) }
+      // Combinación (30/12, "bajo caminando y no se combinan"): si otra línea ya pasa por esta estación, el vestíbulo y
+      // la escalera de esta (que bajan desde el mismo nivel) no pueden caer dentro del andén de la otra (la escalera lo
+      // atravesaba y no se podía pasar): se corre a lo largo de su vía hasta quedar afuera
+      if (s.lines.length) {
+        const hits = (Cx) => s.lines.some((o) => obbOverlap(Cx, t, mL / 2 + 1.5, 5.8, o.F.C, o.F.t, o.h + 0.6, WALL + 0.6))
+        if (hits(C)) {
+          for (let dv = 2; dv <= 160; dv += 2) {
+            const c1 = { x: C.x + t.x * sg * dv, z: C.z + t.z * sg * dv }
+            const c2 = { x: C.x - t.x * sg * dv, z: C.z - t.z * sg * dv }
+            if (!hits(c1)) { C = c1; break }
+            if (!hits(c2)) { C = c2; break }
+          }
+        }
+      }
       return { s, t, C, sg, gS, yM, mL }
     })
     for (let i = 0; i < n; i++) {
@@ -350,6 +376,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     st.forEach((q, i) => {
       const F = frame(q.C, q.t)
       const yR = y[ranges[i][0]]
+      F.__line = { num: l.num, color }
       q.s.lines.push({ F, yR, h: q.h, color, num: l.num, sg: q.sg, gS: q.gS, dirs: [S[0].p.name || 'Cabecera', S[n - 1].p.name || 'Cabecera'], lid, sAt: sc[i], tdir: Math.sign((pts[Math.min(pts.length - 1, ranges[i][1])].x - pts[ranges[i][0]].x) * q.t.x + (pts[Math.min(pts.length - 1, ranges[i][1])].z - pts[ranges[i][0]].z) * q.t.z) || 1 })
       L.subteStops.push({ id: q.s.id, x: q.C.x, z: q.C.z, name: q.s.p.name, sub: true, num: l.num, _s: q.s })
     })
@@ -624,7 +651,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     cid = null
     lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -1.45), T.W(-run1 / 2 - 0.3, 1.45), T.W(run1 / 2 + 0.3, 1.45), T.W(run1 / 2 + 0.3, -1.45)] })
     // Cada línea: vestíbulo y andenes
-    if (!s.access) for (const q of s.lines) platformLevel(q, yM, name)
+    if (!s.access) for (const q of s.lines) platformLevel(q, yM, name, s.lines.filter((o) => o !== q && !o.bare && o.num !== q.num))
   }
 
   // Largo del vestíbulo (lo que pide la escalera mecánica + molinetes)
@@ -685,7 +712,9 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const du = eje === 'u' ? (fGo === 'r' ? off : -off) : 0
       const dv = eje === 'v' ? (fGo === 't' ? off : -off) : 0
       box(F, u, v, eje === 'u' ? 0.05 : 3.0, eje === 'u' ? 3.0 : 0.05, yM + 2.25, 0.5, '#0b2f5e')
-      sign(F, u + du, v + dv, yM + 2.5, fGo, 2.9, 0.42, '↑ ANDENES', '#0b5aa8')
+      // Pasillo de una línea: cartel con su letra y su color (en las combinaciones se sabe a qué línea lleva)
+      const ln = F.__line?.num ? F.__line : null
+      sign(F, u + du, v + dv, yM + 2.5, fGo, 2.9, 0.42, ln ? `↑ LÍNEA ${lineLetter(ln.num)}` : '↑ ANDENES', ln ? ln.color : '#0b5aa8')
       sign(F, u - du, v - dv, yM + 2.5, fBack, 2.9, 0.42, '↑ SALIDA', '#2e7d32')
     }
     void toward
@@ -762,8 +791,18 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
 
   // Vestíbulo + andenes de una línea en una estación
-  function platformLevel(q, yM, name) {
+  function platformLevel(q, yM, name, xfer = []) {
     const { F, yR, h, color, sg } = q
+    // Combinación (30/12, "que esté bien señalado"): en cada andén, junto a la escalera, un cartel colgado por cada otra
+    // línea de la estación ("COMBINACIÓN ↑ LÍNEA B", del color de esa línea), y otro en el vestíbulo hacia los pasillos
+    {
+      const run0 = Math.max(6, (yM - (yR + 1.0)) * 1.732)
+      xfer.forEach((o, i) => {
+        const txt = `COMBINACIÓN ↑ LÍNEA ${lineLetter(o.num)}`
+        for (const sd of [-1, 1]) for (const f of ['t', '-t']) sign(F, sd * (PLAT_IN + 3.4), -run0 / 2 - 5 - i * 1.4 + (f === 't' ? 0.03 : -0.03), yR + TOP - 1.0 - i * 0.6, f, 4.2, 0.5, txt, o.color)
+        for (const f of ['t', '-t']) sign(F, 0, run0 / 2 + 4 + i * 1.4 + (f === 't' ? 0.03 : -0.03), yM + 2.55, f, 4.4, 0.5, `↔ COMBINACIÓN LÍNEA ${lineLetter(o.num)}`, o.color)
+      })
+    }
     const yP = yR + 1.0
     const rise = yM - yP
     const run = Math.max(6, rise * 1.732)
@@ -942,6 +981,42 @@ function carveJoined(L) {
   }
   const out = []
   for (const b of L.subBoxes) {
+    // Paredes altas sin dueño (costados de un vestíbulo) que cortan un pasillo de una boca a la altura del piso
+    // (30/12, combinación: el pasillo a la otra línea cruzaba el vestíbulo de la primera y la pared lo cerraba) →
+    // puerta: queda lo de abajo del piso y lo de arriba del dintel
+    if (!b.cid && b.color === TILE && Math.min(b.w, b.d) <= 0.3 && b.h > 2.5) {
+      const alongD = b.d >= b.w
+      const len = alongD ? b.d : b.w
+      const ux = alongD ? Math.sin(b.ry || 0) : Math.cos(b.ry || 0)
+      const uz = alongD ? Math.cos(b.ry || 0) : -Math.sin(b.ry || 0)
+      const fl = floors.filter((f) => f.y > b.y + 0.5 && f.y + 2.2 < b.y + b.h && Math.hypot(f.x - b.x, f.z - b.z) < (len + Math.max(f.w, f.d)) / 2 + 1)
+      if (fl.length) {
+        const n = Math.max(1, Math.round(len / 0.2))
+        const cut = []
+        for (let i = 0; i < n; i++) {
+          const t = -len / 2 + (i + 0.5) * (len / n)
+          cut.push(fl.find((f) => inF(f, b.x + ux * t, b.z + uz * t, 0.03)) || null)
+        }
+        if (cut.some(Boolean)) {
+          let i = 0
+          while (i < n) {
+            let j = i
+            while (j < n && cut[j] === cut[i]) j++
+            const a = -len / 2 + (i * len) / n, c = -len / 2 + (j * len) / n
+            const m = (a + c) / 2
+            const piece = (y, h) => h > 0.02 && out.push({ ...b, x: b.x + ux * m, z: b.z + uz * m, y, h, ...(alongD ? { d: c - a } : { w: c - a }) })
+            const f = cut[i]
+            if (!f) piece(b.y, b.h)
+            else {
+              piece(b.y, f.y - 0.4 - b.y)
+              piece(f.y + 3.0, b.y + b.h - f.y - 3.0)
+            }
+            i = j
+          }
+          continue
+        }
+      }
+    }
     if (!b.cid || Math.min(b.w, b.d) > 0.3 || b.h < 0.2) {
       out.push(b)
       continue
@@ -950,7 +1025,8 @@ function carveJoined(L) {
     const len = alongD ? b.d : b.w
     const ux = alongD ? Math.sin(b.ry || 0) : Math.cos(b.ry || 0)
     const uz = alongD ? Math.cos(b.ry || 0) : -Math.sin(b.ry || 0)
-    const near = floors.filter((f) => f.cid !== b.cid && Math.abs(f.y - b.y - 0.4) < 1.2 && Math.hypot(f.x - b.x, f.z - b.z) < (len + Math.max(f.w, f.d)) / 2 + 1)
+    // (también pasillos de la misma boca: en una combinación el pasillo a una línea cruza el de la otra)
+    const near = floors.filter((f) => Math.abs(f.y - b.y - 0.4) < 1.2 && Math.hypot(f.x - b.x, f.z - b.z) < (len + Math.max(f.w, f.d)) / 2 + 1)
     if (!near.length) {
       out.push(b)
       continue

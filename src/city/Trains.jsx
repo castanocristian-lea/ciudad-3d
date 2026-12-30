@@ -18,7 +18,7 @@ import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverse
 import { doorBeep, makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
 import { cityUniforms } from './materials'
-import { airportSignTexture, lineColor, lineSignTexture, logoTexture, makeNextPool, planeSideTexture } from './transit'
+import { airportSignTexture, lineColor, lineLabel, lineSignTexture, logoTexture, makeNextPool, planeSideTexture } from './transit'
 
 // Trenes de Transportes Nacionales Govinda: corren por layout.trainNet siguiendo su línea (doc.lines kind 'tren'),
 // paran en las estaciones (rápido: solo en las centrales; local y regional: en todas), en la cabecera esperan y
@@ -360,7 +360,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
       m.instanceMatrix.needsUpdate = true
       if (m.instanceColor) m.instanceColor.needsUpdate = true
     }
-    trainNextPool.update(trains, state.camera.position, state.clock.elapsedTime, (tr) => ({ num: net.lines[tr.line]?.num || 0, name: trainStops(tr, net).next?.name || '' }))
+    trainNextPool.update(trains, state.camera.position, state.clock.elapsedTime, (tr) => ({ num: net.lines[tr.line]?.num || 0, label: lineLabel(net.lines[tr.line]), name: trainStops(tr, net).next?.name || '' }))
     trains.forEach((tr, i) => {
       const g = decals.current[i]
       if (!g || !tr.secs) return
@@ -370,7 +370,7 @@ export function Trains({ trainNet, lines, stations = [] }) {
       // Cerca de la cámara: cartel con la próxima estación (adelante, atrás y arriba de las ventanas de los coches 2 y 4)
       const dyn = tr.__slot != null ? trainNextPool.slots[tr.__slot].mat : null
       for (const m of [front, back]) {
-        const want = dyn || signMat(num, air)
+        const want = dyn || signMat(num, air, lineLabel(net.lines[tr.line]))
         if (m.material !== want) m.material = want
       }
       const put = (m, s, x, y, z, rot) => {
@@ -450,9 +450,9 @@ export function Trains({ trainNet, lines, stations = [] }) {
 const decalGeo = new THREE.PlaneGeometry(1, 1)
 const trainNextPool = makeNextPool(10)
 const signMats = new Map()
-const signMat = (num, air) => {
-  const k = (air ? 'a' : '') + num
-  if (!signMats.has(k)) signMats.set(k, new THREE.MeshBasicMaterial({ map: air ? airportSignTexture(num) : lineSignTexture(num), toneMapped: false }))
+const signMat = (num, air, label) => {
+  const k = (air ? 'a' : '') + num + ':' + (label || '')
+  if (!signMats.has(k)) signMats.set(k, new THREE.MeshBasicMaterial({ map: air ? airportSignTexture(num) : lineSignTexture(num, label || undefined), toneMapped: false }))
   return signMats.get(k)
 }
 const planeMats = [false, true].map((left) => new THREE.MeshStandardMaterial({ map: planeSideTexture(left), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 }))
@@ -800,7 +800,7 @@ export function TrainHud({ onExit }) {
         {showAnn && <div className="mb-1 rounded-xl bg-[#111]/85 px-5 py-2 font-mono text-lg font-semibold tracking-wide text-amber-300 shadow-xl">🔊 {c.ann}</div>}
         {L && (
           <div className="mr-1 inline-block rounded-full px-3 py-1 text-xs font-bold text-white" style={{ background: L.color || lineColor(L.num) }}>
-            Tren {L.num}
+            {L.sub ? 'Subte' : 'Tren'} {lineLabel(L)}
             {L.type ? ` · ${TYPE[L.type] || L.type}` : ''}
             {L.name ? ` · ${L.name}` : ''}
           </div>
