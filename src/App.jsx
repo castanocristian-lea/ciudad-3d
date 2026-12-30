@@ -1,5 +1,7 @@
 import { Boards } from './city/Boards'
 import { Lifts } from './city/lifts'
+import { setLineRoutes } from './city/lineMap'
+import { lineTimetable } from './city/timetable'
 import { setClockPreset } from './city/clock'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -408,6 +410,8 @@ export default function App() {
   }, [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   docNowRef.current = doc
   const navigating = tool === 'mirar' || space || walking || !!driving
+  // Plano de la línea dentro de los vehículos: estaciones de cada línea en orden
+  useMemo(() => doc && setLineRoutes(doc, lineTimetable), [doc?.lines, doc?.places]) // eslint-disable-line react-hooks/exhaustive-deps
   const walkNet = useMemo(() => (doc && layout ? buildWalkNet(doc, layout) : null), [layout]) // eslint-disable-line react-hooks/exhaustive-deps
   // Puertas de trenes/tranvías: se abren del lado del andén (railcar.platformSide mira la red de caminar)
   railEnv.net = walkNet

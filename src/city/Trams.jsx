@@ -3,7 +3,8 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 import { xing, xingsOn } from './railXing.js'
-import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, riderStart, riderStep } from './cabin.js'
+import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, TRAM_FLOOR, riderStart, riderStep } from './cabin.js'
+import { LineMap } from './lineMap'
 import { lineColor, lineSignTexture, logoTexture, makeNextPool } from './transit'
 import { live, poolGeo, poolMat, signalLight } from './Traffic'
 import { signalAxis } from './layout'
@@ -874,6 +875,8 @@ export function TramDrive({ tram, onExit }) {
       const A = ann.current
       const { next, here } = stopsAround(tram, net)
       tramLive.ctl.nextName = next?.name || ''
+      if (here) tramLive.ctl.lastName = here
+      tramLive.ctl.lineId = net.lines?.[tram.line]?.id
       if (tram.endAt && !A.endSaid) {
         A.endSaid = true
         announce('Fin del recorrido. Por favor, todos los pasajeros deben descender. Gracias por viajar en tranvía.')
@@ -1006,7 +1009,9 @@ export function TramDrive({ tram, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} door={(sd) => (tram.doorSide && sd && sd !== tram.doorSide ? 0 : tram.door)} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} door={(sd) => (tram.doorSide && sd && sd !== tram.doorSide ? 0 : tram.door)}>
+        <LineMap positions={TRAM_MAPS} width={1.15} state={tramMapState} />
+      </RailRoom>
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 2.7, SEC / 2 - 0.6]} />
     </>
   )
@@ -1016,6 +1021,9 @@ const roomScreens = [
   { position: [0, 2.78, -SEC / 2 + 0.05], rotation: [0, 0, 0], width: 1.1 },
 ]
 const nextText = () => tramLive.ctl.nextName
+// (franja sobre las ventanas, de 2,7 a 3,0; pared en 1,17)
+const TRAM_MAPS = [-1, 1].flatMap((sx) => [-1.6, 1.6].map((z) => [sx * 1.14, 2.85, z, sx > 0 ? -Math.PI / 2 : Math.PI / 2]))
+const tramMapState = () => ({ id: tramLive.ctl.lineId, next: tramLive.ctl.nextName, last: tramLive.ctl.lastName })
 
 export function TramHud({ onExit }) {
   const [, setTick] = useState(0)

@@ -762,7 +762,7 @@ export function trainCabParts(SEC) {
 
 // Grupo listo para poner en un módulo/coche (lo mueve quien lo usa con ref). parts = { list, pax }; text() =
 // próxima parada para las pantallas
-export function RailRoom({ ref, parts, light, screens = [], text, door }) {
+export function RailRoom({ ref, parts, light, screens = [], text, door, children }) {
   return h(
     'group',
     { ref, visible: false },
@@ -771,5 +771,6 @@ export function RailRoom({ ref, parts, light, screens = [], text, door }) {
     ...(parts.posters || []).map((p, i) => h(Poster, { key: 'p' + i, ...p })),
     ...screens.map((s, i) => h(StopScreen, { key: 's' + i, ...s, text })),
     light && h('pointLight', { position: light, intensity: 3.5, distance: 12, decay: 1.6, color: '#fff4e4' }),
+    children,
   )
 }

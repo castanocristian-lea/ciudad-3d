@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
+import { LineMap } from './lineMap'
 import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
 // Texto de combinaciones: números = líneas de tren ("las líneas 1 y 3"), textos = como vienen ("la línea B del subte")
 const joinY = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a[0] || '')
@@ -631,6 +632,9 @@ export function TrainDrive({ train, onExit }) {
       const A = ann.current
       const { next, here } = trainStops(train, net)
       C.nextName = next?.name || ''
+      // (plano de la línea en la pared) última estación por la que pasó y la línea
+      if (here?.name) C.lastName = here.name
+      C.lineId = net.lines[train.line]?.id
       C.next = next ? Math.round(next.ahead) : null
       const say = (t) => {
         C.ann = t
@@ -763,7 +767,10 @@ export function TrainDrive({ train, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} door={(sd) => (train.doorSide && sd && sd !== train.doorSide ? 0 : train.door)} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} door={(sd) => (train.doorSide && sd && sd !== train.doorSide ? 0 : train.door)}>
+        <LineMap positions={TRAIN_MAPS} width={1.9} state={trainMapState} />
+        <LineMap positions={TRAIN_END_MAPS} width={0.88} state={trainMapState} />
+      </RailRoom>
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 3.8, SEC / 2 - 0.8]} />
     </>
   )
@@ -773,6 +780,12 @@ const trainScreens = [
   { position: [0, TRAIN_FLOOR + 2.2, -SEC / 2 + 0.27], rotation: [0, 0, 0], width: 0.95 },
 ]
 const trainNext = () => trainLive.ctl.nextName
+// Planos de la línea junto a cada puerta, a los dos costados (mirando adentro)
+// (franja de pared sobre las ventanas, de wy1 3,51 al techo F + 2,45; la cara de adentro está en 1,355)
+const TRAIN_MAPS = [-1, 1].flatMap((sx) => [-SEC / 2 + 3, -2.4, 2.4, SEC / 2 - 3].map((z) => [sx * 1.33, TRAIN_FLOOR + 2.17, z, sx > 0 ? -Math.PI / 2 : Math.PI / 2]))
+// y en las paredes del fondo, a los costados de la puerta de intercomunicación (se ven mirando hacia adelante)
+const TRAIN_END_MAPS = [-0.95, 0.95].flatMap((x) => [[x, TRAIN_FLOOR + 1.85, (SEC - 0.4) / 2 - 0.05, Math.PI], [x, TRAIN_FLOOR + 1.85, -(SEC - 0.4) / 2 + 0.05, 0]])
+const trainMapState = () => ({ id: trainLive.ctl.lineId, next: trainLive.ctl.nextName, last: trainLive.ctl.lastName })
 
 export function TrainHud({ onExit }) {
   const [, setTick] = useState(0)
