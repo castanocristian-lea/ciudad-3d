@@ -1114,7 +1114,61 @@ function carveJoined(L) {
       i = j
     }
   }
-  L.subBoxes = out2
+  // Techos/losas que pisan el hueco de la escalera de una boca (30/12, Revoluční 7: el techo del vestíbulo de la línea
+  // quedaba debajo de la escalera de la calle y a mitad de bajada se chocaba la cabeza): se cortan en tiras de 1 m y
+  // se saca lo que cae en el hueco (+0,3 m)
+  const holes = L.walkHoles || []
+  const inH = (h, x, z) => {
+    const c = Math.cos(h.ry || 0), sn = Math.sin(h.ry || 0)
+    const dx = x - h.x, dz = z - h.z
+    return Math.abs(dx * c - dz * sn) < h.w / 2 + 0.3 && Math.abs(dx * sn + dz * c) < h.d / 2 + 0.3
+  }
+  const out3 = []
+  for (const b of out2) {
+    // losas, y paredes de pasillos/vestíbulos (con su franja azul) que no son las de la propia escalera (esas llegan
+    // hasta la vereda)
+    const slab = b.h <= 0.5 && Math.min(b.w, b.d) > 2.5
+    const wall = (b.color === TILE || b.color === '#0b5aa8') && Math.min(b.w, b.d) <= 0.3
+    const hs = slab || wall ? holes.filter((h) => b.y < h.y1 && (slab || b.y + b.h < h.y1 - 1) && Math.hypot(h.x - b.x, h.z - b.z) < (Math.hypot(b.w, b.d) + Math.hypot(h.w, h.d)) / 2 + 1) : []
+    if (!hs.length) {
+      out3.push(b)
+      continue
+    }
+    const c = Math.cos(b.ry || 0), sn = Math.sin(b.ry || 0)
+    const P = (u, v) => ({ x: b.x + u * c + v * sn, z: b.z - u * sn + v * c })
+    const nv = Math.max(1, Math.ceil(b.d / (slab ? 1 : 0.5))), nu = Math.max(1, Math.ceil(b.w / 0.5))
+    let any = false
+    const rows = []
+    for (let j = 0; j < nv; j++) {
+      const v = -b.d / 2 + (j + 0.5) * (b.d / nv)
+      const keep = []
+      for (let i = 0; i < nu; i++) {
+        const u = -b.w / 2 + (i + 0.5) * (b.w / nu)
+        const q = P(u, v)
+        const k = !hs.some((h) => inH(h, q.x, q.z))
+        if (!k) any = true
+        keep.push(k)
+      }
+      rows.push({ v, keep })
+    }
+    if (!any) {
+      out3.push(b)
+      continue
+    }
+    for (const { v, keep } of rows) {
+      let i = 0
+      while (i < nu) {
+        if (!keep[i]) { i++; continue }
+        let j = i
+        while (j < nu && keep[j]) j++
+        const u0 = -b.w / 2 + (i * b.w) / nu, u1 = -b.w / 2 + (j * b.w) / nu
+        const q = P((u0 + u1) / 2, v)
+        out3.push({ ...b, x: q.x, z: q.z, w: u1 - u0, d: b.d / nv + 0.01 })
+        i = j
+      }
+    }
+  }
+  L.subBoxes = out3
 }
 
 // Túnel: piso, paredes, bóveda, vías dobles y luces, salvo en los andenes (los dibuja la estación)
