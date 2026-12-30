@@ -639,8 +639,34 @@ function surfaceMat(mat, kind) {
                float cu = step(sC.r, sC.g) * smoothstep(0.12, 0.25, sSat);
                diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mix(vec3(0.82, 0.9, 0.86), vec3(1.12, 1.08, 1.0), sNoise(vSWP.xz * 0.25 + vSWP.y)), cu * 0.6);`
             : `// Sillares en lo que es piedra o revoque claro (piezas grandes: muros, torres, puentes)
+               // (30/12, realismo) Solo la piedra de verdad lleva sillares: tono cálido y medio (murallas, castillos,
+               // basamentos, puentes). Gris frío = hormigón con paneles de encofrado y agujeros de los pasadores; revoque
+               // claro = liso, con grano fino y manchones de pintura vieja/nueva (antes todo eran bloques de piedra).
                float big = step(0.3, min(vSSize.x, vSSize.z)) * step(1.6, max(vSSize.x, max(vSSize.y, vSSize.z)));
-               float stoneM = big * (1.0 - smoothstep(0.3, 0.45, sSat)) * smoothstep(0.12, 0.26, sLum);
+               float sWarm = smoothstep(0.035, 0.055, sC.r - sC.b);
+               float sLow = big * (1.0 - smoothstep(0.3, 0.45, sSat)) * smoothstep(0.12, 0.26, sLum);
+               float sLight = smoothstep(0.79, 0.83, sLum);
+               float stoneM = sLow * sWarm * (1.0 - sLight);
+               float concM = sLow * (1.0 - sWarm) * sVert;
+               float stuccoM = sLow * sWarm * sLight * sVert;
+               {
+                 // Hormigón: paños de 2,4 × 1,2 m, juntas finas, pasadores, tono por paño
+                 vec2 cq = vec2(sAlong / 2.4, vSWP.y / 1.2);
+                 vec2 cf = fract(cq);
+                 vec2 cfw = fwidth(cq);
+                 float cFar = smoothstep(0.1, 0.3, max(cfw.x, cfw.y));
+                 float cj = (1.0 - smoothstep(0.0, 0.012 + cfw.x, cf.x) * smoothstep(0.0, 0.012 + cfw.x, 1.0 - cf.x))
+                          + (1.0 - smoothstep(0.0, 0.02 + cfw.y, cf.y) * smoothstep(0.0, 0.02 + cfw.y, 1.0 - cf.y));
+                 vec2 ch = (cf - vec2(0.5)) * vec2(2.4, 1.2);
+                 float tie = 1.0 - smoothstep(0.025, 0.045, length(vec2(abs(ch.x) - 0.85, abs(ch.y) - 0.3)));
+                 vec3 conc = diffuseColor.rgb * (0.95 + sHash(floor(cq)) * 0.08) * (1.0 - min(cj, 1.0) * 0.16) * (1.0 - tie * 0.35);
+                 diffuseColor.rgb = mix(diffuseColor.rgb, mix(conc, diffuseColor.rgb, cFar), concM);
+                 // Revoque: manchones grandes (retoques de pintura) y grano fino de cerca
+                 float pb = sNoise(vec2(sAlong, vSWP.y) * 0.18 + 7.0) * 0.6 + sNoise(vec2(sAlong, vSWP.y) * 0.05) * 0.4;
+                 float gr = sNoise(vec2(sAlong, vSWP.y) * 9.0);
+                 vec3 stu = diffuseColor.rgb * (0.94 + smoothstep(0.35, 0.75, pb) * 0.08) * (1.0 + (gr - 0.5) * 0.06 * SF(9.0));
+                 diffuseColor.rgb = mix(diffuseColor.rgb, stu, stuccoM);
+               }
                vec2 mq = abs(sN.y) > 0.6 ? vSWP.xz / vec2(1.2, 0.9) : vec2(sAlong / 0.95, vSWP.y / 0.44);
                float mr = floor(mq.y);
                mq.x += mod(mr, 2.0) * 0.5 + sHash(vec2(mr, 3.0)) * 0.25;

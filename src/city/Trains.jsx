@@ -5,7 +5,7 @@ import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount, doorStep } f
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
 import { LineMap } from './lineMap'
-import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
+import { RailRoom, trainInteriorParts, subteInteriorParts, SUBTE_EYE, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
 // Texto de combinaciones: números = líneas de tren ("las líneas 1 y 3"), textos = como vienen ("la línea B del subte")
 const joinY = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a[0] || '')
 function xferText(xf) {
@@ -591,9 +591,9 @@ export function TrainDrive({ train, onExit }) {
   // En cada estación suben y bajan pasajeros (paxSeed cambia quién va sentado; el asiento del usuario queda libre)
   const [paxSeed, setPaxSeed] = useState(0)
   const mineRef = useRef(null)
-  const roomParts = useMemo(() => trainInteriorParts(SEC, paxSeed, mineRef.current), [paxSeed])
+  const roomParts = useMemo(() => (train?.sub ? subteInteriorParts : trainInteriorParts)(SEC, paxSeed, mineRef.current), [paxSeed, train])
   const riderR = useRef(null)
-  if (!riderR.current) riderR.current = riderStart(roomParts, TRAIN_EYE)
+  if (!riderR.current) riderR.current = riderStart(roomParts, train?.sub ? SUBTE_EYE : TRAIN_EYE)
   const cabParts = useMemo(() => trainCabParts(SEC), [])
   const sound = useMemo(() => makeTramSound(), [train])
   useEffect(() => () => sound.stop(), [sound])

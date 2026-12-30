@@ -586,7 +586,7 @@ export const TRAIN_FLOOR = 1.6
 export const TRAIN_EYE = { x: -1.08, y: TRAIN_FLOOR + 1.2, z: -0.62 }
 export const TRAIN_CAB_EYE = { x: 0, y: 3.3, z: 9.55 }
 
-function trainShell(z0, z1, doors) {
+function trainShell(z0, z1, doors, opt = {}) {
   const L = []
   const b = (...a) => L.push(a)
   const F = TRAIN_FLOOR
@@ -612,9 +612,11 @@ function trainShell(z0, z1, doors) {
       b('wall', sx * 1.38, (wy1 + F + 2.45) / 2, m, 0.05, F + 2.45 - wy1, q - p)
       const n = Math.max(1, Math.round((q - p) / 2.3))
       for (let k = 0; k <= n; k++) b('frame', sx * 1.42, (wy0 + wy1) / 2, p + ((q - p) * k) / n, 0.06, wy1 - wy0 + 0.02, 0.12)
-      // Portaequipajes de vidrio y caño
-      b('steel', sx * 1.18, F + 2.05, m, 0.03, 0.03, q - p)
-      b('shade', sx * 1.22, F + 2.08, m, 0.42, 0.015, q - p)
+      // Portaequipajes de vidrio y caño (el subte no tiene)
+      if (!opt.subte) {
+        b('steel', sx * 1.18, F + 2.05, m, 0.03, 0.03, q - p)
+        b('shade', sx * 1.22, F + 2.08, m, 0.42, 0.015, q - p)
+      }
       b('led', sx * 0.8, F + 2.41, m, 0.16, 0.02, q - p - 0.2)
     }
     for (const [d0, d1] of doors) {
@@ -636,6 +638,91 @@ function trainShell(z0, z1, doors) {
     }
   }
   return L
+}
+
+// Subte por dentro (30/12, realismo): bancos largos contra las paredes mirando al pasillo, caños amarillos verticales
+// en las puertas y en las puntas de los bancos, barrales en el techo con manijas colgando, sin portaequipajes ni
+// mesas; más gente parada. El usuario se sienta de costado mirando a la ventana de enfrente.
+export const SUBTE_EYE = { x: -1.08, y: TRAIN_FLOOR + 1.2, z: -2.2 }
+export function subteInteriorParts(SEC, seed = 0, mine = null) {
+  const L = []
+  const b = (...a) => L.push(a)
+  const F = TRAIN_FLOOR
+  const H = SEC - 0.4
+  const doors = [[-SEC / 4 - 0.8, -SEC / 4 + 0.8], [SEC / 4 - 0.8, SEC / 4 + 0.8]]
+  L.push(...trainShell(-H / 2, H / 2, doors, { subte: true }))
+  const runs = []
+  let a = -H / 2 + 0.3
+  for (const [d0, d1] of doors) {
+    runs.push([a, d0 - 0.25])
+    a = d1 + 0.25
+  }
+  runs.push([a, H / 2 - 0.3])
+  const seats = []
+  for (const sx of [-1, 1]) {
+    for (const [p, q] of runs) {
+      const m = (p + q) / 2
+      const len = q - p
+      // Banco corrido: base de acero, asiento y respaldo tapizados, separadores cada 3 lugares
+      b('steel', sx * 1.12, F + 0.2, m, 0.4, 0.4, len - 0.1)
+      const n = Math.max(1, Math.floor(len / 0.5))
+      // De a 3 lugares: almohadón y respaldo por tramo (la tela no se estira) con un separador entre tramos
+      for (let k0 = 0; k0 < n; k0 += 3) {
+        const k1 = Math.min(n, k0 + 3)
+        const za = p + (len * k0) / n
+        const zb = p + (len * k1) / n
+        b('seatTrain', sx * 1.1, F + 0.46, (za + zb) / 2, 0.48, 0.1, zb - za - 0.04)
+        b('seatTrain', sx * 1.32, F + 0.8, (za + zb) / 2, 0.08, 0.56, zb - za - 0.04)
+        if (k0) b('frame', sx * 1.08, F + 0.66, za, 0.42, 0.3, 0.04)
+      }
+      for (let k = 0; k < n; k++) seats.push({ sx, z: p + (len * (k + 0.5)) / n })
+      // Caño vertical amarillo en cada punta del banco
+      for (const e of [p, q]) b('yellow', sx * 0.86, F + 1.2, e, 0.045, 2.4, 0.045, 0, 'cyl')
+    }
+    // Barral del techo con manijas colgando
+    b('steel', sx * 0.72, F + 2.05, 0, 0.035, 0.035, H - 0.6)
+    for (let z = -H / 2 + 0.6; z < H / 2 - 0.4; z += 0.55) {
+      if (doors.some(([d0, d1]) => z > d0 && z < d1)) continue
+      b('frame', sx * 0.72, F + 1.93, z, 0.012, 0.22, 0.012)
+      b('yellow', sx * 0.72, F + 1.8, z, 0.03, 0.09, 0.11)
+    }
+  }
+  // Caño en el medio de cada puerta (se agarra el que viaja parado)
+  for (const [d0, d1] of doors) b('yellow', 0, F + 1.2, (d0 + d1) / 2, 0.05, 2.4, 0.05, 0, 'cyl')
+  // Puntas con puerta de intercomunicación
+  for (const sz of [-1, 1]) {
+    for (const sx of [-1, 1]) b('wall', sx * 0.95, F + 1.2, (sz * H) / 2, 0.95, 2.4, 0.06)
+    b('wall', 0, F + 2.25, (sz * H) / 2, 1.0, 0.4, 0.06)
+    b('glass', 0, F + 1.05, (sz * H) / 2, 0.96, 2.0, 0.03)
+  }
+  for (const [d0, d1] of doors) for (const sx of [-1, 1]) b('yellow', sx * 1.15, F + 0.006, (d0 + d1) / 2, 0.45, 0.012, d1 - d0)
+  b('red', 1.3, F + 0.32, doors[0][0] - 0.4, 0.15, 0.48, 0.15, 0, 'cyl')
+  // Pasajeros: sentados de costado y bastantes parados en el pasillo y en las puertas
+  const pax = []
+  const spots = []
+  let i = 0
+  const me = mine || SUBTE_EYE
+  for (const st of seats) {
+    i++
+    const x = st.sx * 1.06
+    const face = st.sx < 0 ? Math.PI / 2 : -Math.PI / 2
+    const user = Math.abs(x - me.x) < 0.2 && Math.abs(st.z - me.z) < 0.3
+    const busy = !user && (i * 53 + seed * 37) % 10 >= 4
+    spots.push({ x, z: st.z, y: F + 1.18, face, taken: busy })
+    if (busy) pax.push({ x: x - st.sx * 0.05, y: F, z: st.z, ry: face, pose: 'sit', seat: F + 0.52, phone: i % 4 === 1, seed: i + 300 })
+  }
+  for (let k = 0; k < 9; k++) {
+    if ((k * 7 + seed * 3) % 10 < 3) continue
+    const dz = doors[k % 2]
+    const z = k < 4 ? (dz[0] + dz[1]) / 2 + ((k % 3) - 1) * 0.5 : -H / 2 + 1.2 + ((k * 2.37) % (H - 2.4))
+    const x = k < 4 ? (k % 2 ? 0.45 : -0.45) : ((k % 3) - 1) * 0.3
+    pax.push({ x, y: F, z, ry: (k * 1.7) % 6.28, pose: 'stand', hold: F + 1.85, holdSide: k % 2 ? 1 : -1, phone: k % 3 === 0, seed: 400 + k })
+  }
+  const posters = []
+  let ad = 0
+  for (const [d0, d1] of doors)
+    for (const e of [d0 - 0.4, d1 + 0.4]) posters.push({ position: [1.37, F + 2.05, e], rotation: [0, -Math.PI / 2, 0], w: 0.55, h: 0.32, ...ADS[ad++ % ADS.length] })
+  return { list: L, pax, posters, walk: { F, aisle: 0.6, end: H / 2 - 0.35, doors, doorW: 1.25, seats: spots, machines: [] } }
 }
 
 export function trainInteriorParts(SEC, seed = 0, mine = null) {
