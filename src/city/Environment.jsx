@@ -167,6 +167,8 @@ export default function Environment({ time = 'dia' }) {
     for (const c of COLS) cur[c].lerp(P[c], a)
     cur.dir.lerp(P.dir, a).normalize()
     cityUniforms.uNight.value = cur.night
+    cityUniforms.uSkyTop.value.copy(cur.top).lerp(cur.mid, 0.35)
+    cityUniforms.uSkyHor.value.copy(cur.hor).lerp(cur.mid, 0.3)
     cityUniforms.uTime.value += dt
     waterUniforms.uSky.value.copy(cur.hor).lerp(cur.mid, 0.5)
     scene.background = null

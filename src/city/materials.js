@@ -24,7 +24,7 @@ export function sameCar(c, h) {
   if (h.dealerKey && c.dealerKey) return c.dealerKey === h.dealerKey
   return c.x === h.x && c.z === h.z && c.kind === h.kind
 }
-export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 } }
+export const cityUniforms = { uNight: { value: 0 }, uTime: { value: 0 }, uSkyTop: { value: new THREE.Color('#3f7fd0') }, uSkyHor: { value: new THREE.Color('#f3e6cf') } }
 
 // ---------- Luz real de los faroles (28/12, "las luces no iluminan realmente") ----------
 // Cada farol (L.lamps) ilumina de verdad lo que tiene cerca: piso, paredes, autos, gente, interiores. No son luces de
@@ -214,6 +214,8 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
   const g = new THREE.Color(glass)
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = cityUniforms.uNight
+    shader.uniforms.uSkyTop = cityUniforms.uSkyTop
+    shader.uniforms.uSkyHor = cityUniforms.uSkyHor
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNormal;')
       .replace(
@@ -232,7 +234,7 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNormal;\nuniform float uNight;',
+        '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNormal;\nuniform float uNight;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHor;',
       )
       .replace(
         '#include <color_fragment>',
@@ -264,6 +266,10 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         vec2 bFs = f + (rd.xy / rd.z * bRec) / vec2(bSW, bFH);
         float bIn2 = step(0.2, bFs.x) * step(bFs.x, 0.8) * step(0.25, bFs.y) * step(bFs.y, 0.78);
         float bWinG = bWin * bIn2;
+        // Parante y travesaño del marco sobre el vidrio (hundido), se apagan de lejos
+        float bMw = fwidth(bFs.x) + fwidth(bFs.y);
+        float bMul = min(1.0, (1.0 - step(0.011, abs(bFs.x - 0.5))) + (1.0 - step(0.012, abs(bFs.y - 0.64)))) * bWinG * (1.0 - smoothstep(0.01, 0.03, bMw));
+        bWinG *= 1.0 - bMul;
         float bReveal = bWin * (1.0 - bIn2);
         vec3 pr = vec3((bFs.x - 0.5) * bSW, (bFs.y - 0.5) * bFH, 0.0);
         float bD = bSW * 0.9;
@@ -284,7 +290,14 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         room *= 1.0 - clamp(bHit.z / bD, 0.0, 1.0) * 0.5;
         float bCurt = step(bHash, 0.18);
         room = mix(room, vec3(0.86, 0.82, 0.72), bCurt * (1.0 - smoothstep(0.0, 0.25, abs(bFs.x - 0.5) - 0.12)));
-        vec3 bRefl = vec3(0.55, 0.66, 0.78);
+        // (30/12) Reflejo de verdad: el cielo del momento del día según hacia dónde rebota la mirada; cerca del
+        // horizonte, los edificios de enfrente (más oscuros); cada hoja un poco torcida → no todas iguales
+        vec3 bRn = normalize(bN3 + bT3 * (bHash - 0.5) * 0.07 + vec3(0.0, (fract(bHash * 3.7) - 0.5) * 0.06, 0.0));
+        vec3 bR = reflect(bV, bRn);
+        vec3 bSky = mix(uSkyHor, uSkyTop, smoothstep(0.0, 0.55, bR.y));
+        float bSkyl = 0.05 + 0.16 * fract(sin(floor(dot(vWPos.xz, tng) / 9.0 + bR.x * 2.0) * 91.7) * 4375.3);
+        vec3 bOpp = vec3(0.3, 0.29, 0.27) * (1.0 - uNight * 0.85);
+        vec3 bRefl = mix(bOpp, bSky, smoothstep(bSkyl - 0.03, bSkyl + 0.03, bR.y));
         float bFres = 0.12 + pow(1.0 - rd.z, 3.0) * 0.6;
         vec3 bGlass = mix(room * 0.42, bRefl, bFres);
         bGlass = mix(bGlass, vec3(${g.r.toFixed(3)}, ${g.g.toFixed(3)}, ${g.b.toFixed(3)}), 0.25);
@@ -315,7 +328,8 @@ export function makeWindowMaterial({ spacing = 2.6, floor = 3.2, minY = 3.4, lit
         float bPl = fract(sin(dot(floor(bW * 22.0), vec2(31.7, 17.3))) * 4113.9);
         diffuseColor.rgb *= 1.0 + (1.0 - isBrick) * bWall2 * bNear * (bPl - 0.5) * 0.07;
         diffuseColor.rgb *= 1.0 - bReveal * 0.42;
-        diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWinG * 0.95);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, bGlass, bWinG * 0.95);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.79, 0.75), bMul * 0.85);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
