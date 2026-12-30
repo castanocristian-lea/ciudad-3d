@@ -887,6 +887,7 @@ export function Water({ terrain, kinds, rev }) {
           }
       return 0
     }
+    const dryV = new Uint8Array(pos.count)
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i)
       const z = pos.getZ(i)
@@ -904,8 +905,16 @@ export function Water({ terrain, kinds, rev }) {
           dry = false
           break
         }
-      pos.setY(i, dry ? -40 : 0)
+      pos.setY(i, dry ? -3 : 0)
+      dryV[i] = dry ? 1 : 0
     }
+    // Triángulos con las 3 puntas en tierra firme no se dibujan (30/12): antes el agua hundida 40 m quedaba como un
+    // plano inclinado bajo tierra que cruzaba los túneles del subte ("pared celeste"); el borde baja solo 3 m
+    const src = geo.userData.idx0 || (geo.userData.idx0 = geo.index.array.slice())
+    const keep = []
+    for (let t = 0; t < src.length; t += 3) if (!(dryV[src[t]] && dryV[src[t + 1]] && dryV[src[t + 2]])) keep.push(src[t], src[t + 1], src[t + 2])
+    geo.setIndex(keep.length ? keep : [0, 0, 0])
+    geo.computeBoundingSphere()
     pos.needsUpdate = true
     col.needsUpdate = true
   }, [geo, terrain, rev])
