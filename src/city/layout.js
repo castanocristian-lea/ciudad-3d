@@ -1506,6 +1506,7 @@ export function buildLayout(doc) {
   if (PLAZA.groups.length) for (const G of PLAZA.groups) plazaStreets(G, L, blockedAt)
   clearPolesFromRoads(L, doc)
   clipLinesOnHighways(L)
+  streetUtilities(L)
   piersOffRoads(L, doc.terrain)
   tramBedRuns(L, doc.terrain)
   clearStationPlatforms(L, doc)
@@ -3550,6 +3551,47 @@ function distAlong(pts, Q) {
 // Líneas pintadas de calles que se meten en el asfalto de una autopista/autovía (30/12: en los accesos en diagonal
 // el borde y el eje de la calle seguían hasta la esquina y cruzaban los carriles): se sacan los tramos que caen
 // dentro (hasta el carril auxiliar, half + AUX_W) y no van paralelos a la autopista
+// Tapas y sumideros (30/12, realismo): en cada calle visible (no vías sueltas, peatonales ni ocultas), lejos de las
+// esquinas: tapa de inspección redonda de hierro cada ~45 m en el medio de un carril (alternando), y sumidero (rejilla)
+// junto al cordón cada ~28 m de los dos lados. Piezas chicas: Chunked las dibuja solo de cerca.
+function streetUtilities(L) {
+  for (const r of L.roads) {
+    if (r.hidden || r.closed || (r.rail && !r.kind) || r.kind === 'peatonal' || !r.half || r.half < 3) continue
+    const P = r.pts
+    const acc = [0]
+    for (let i = 1; i < P.length; i++) acc.push(acc[i - 1] + Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z))
+    const tot = acc[acc.length - 1]
+    if (tot < 30) continue
+    let i = 1
+    const at = (s) => {
+      while (i < P.length - 1 && acc[i] < s) i++
+      while (i > 1 && acc[i - 1] > s) i--
+      const A = P[i - 1], B = P[i]
+      const l = acc[i] - acc[i - 1] || 1
+      const u = (s - acc[i - 1]) / l
+      const tx = (B.x - A.x) / l, tz = (B.z - A.z) / l
+      return { x: A.x + (B.x - A.x) * u, y: A.y + (B.y - A.y) * u, z: A.z + (B.z - A.z) * u, rx: -tz, rz: tx, ry: Math.atan2(tx, tz) }
+    }
+    const h = (r.key.length * 7 + Math.floor(Math.abs(P[0].x) * 3)) % 13
+    const lane = r.half > 7 ? r.half * 0.35 : r.half * 0.5
+    let k = 0
+    for (let s = 14 + h; s < tot - 14; s += 45, k++) {
+      const Q = at(s)
+      const off = (k % 2 ? 1 : -1) * lane
+      L.cyls.push({ x: Q.x + Q.rx * off, y: Q.y + 0.055, z: Q.z + Q.rz * off, r: 0.34, h: 0.022, color: '#3a3936' })
+      L.cyls.push({ x: Q.x + Q.rx * off, y: Q.y + 0.06, z: Q.z + Q.rz * off, r: 0.3, h: 0.02, color: '#4d4b47' })
+    }
+    for (let s = 9 + (h % 7); s < tot - 9; s += 28)
+      for (const sd of [-1, 1]) {
+        if (r.oneway && sd < 0 && r.half < 4) continue
+        const Q = at(s + sd * 3)
+        const o = sd * (r.half - 0.32)
+        L.boxes.push({ x: Q.x + Q.rx * o, y: Q.y + 0.055, z: Q.z + Q.rz * o, w: 0.42, d: 0.85, h: 0.02, ry: Q.ry, color: '#2c2b29', keep: true })
+        L.boxes.push({ x: Q.x + Q.rx * o, y: Q.y + 0.06, z: Q.z + Q.rz * o, w: 0.32, d: 0.74, h: 0.02, ry: Q.ry, color: '#121212', keep: true })
+      }
+  }
+}
+
 function clipLinesOnHighways(L) {
   const G = new Map()
   const C = 32
