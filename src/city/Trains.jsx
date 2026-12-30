@@ -5,6 +5,15 @@ import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount } from './rai
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, trainInteriorParts, trainCabParts, TRAIN_EYE, TRAIN_CAB_EYE, TRAIN_FLOOR, riderStart, riderStep } from './cabin.js'
+// Texto de combinaciones: números = líneas de tren ("las líneas 1 y 3"), textos = como vienen ("la línea B del subte")
+const joinY = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1] : a[0] || '')
+function xferText(xf) {
+  if (!xf?.length) return ''
+  const nums = xf.filter((v) => typeof v === 'number')
+  const parts = xf.filter((v) => typeof v !== 'number')
+  if (nums.length) parts.unshift((nums.length > 1 ? 'las líneas ' : 'la línea ') + joinY(nums.map(String)))
+  return ` Combinación con ${joinY(parts)}.`
+}
 import { advance, announce, buildTramNet, headOf, limit, paceAtTerminal, reverseOnTrack, trailAlong } from './Trams'
 import { makeTramSound, trainHorn } from './sound'
 import { live } from './Traffic'
@@ -620,12 +629,16 @@ export function TrainDrive({ train, onExit }) {
         }
         A.next = here.name
         // Combinación: "Combinación con línea N" (otras líneas de tren a ≤ 260 m, p.xfer)
-        const xf = here.xfer?.length ? ` Combinación con ${here.xfer.length > 1 ? 'las líneas' : 'la línea'} ${here.xfer.join(' y ')}.` : ''
-        say((/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`) + xf)
+        say((/^estaci[oó]n\b/i.test(here.name) ? `${here.name}.` : `Estación ${here.name}.`) + xferText(here.xfer))
       } else if (!here && next && next.name !== A.next && Math.abs(train.v) > 2 && !train.endAt) {
         A.next = next.name
         A.here = null
-        say(`Próxima estación: ${next.name}.` + (next.xfer?.length ? ` Combinación con ${next.xfer.length > 1 ? 'las líneas' : 'la línea'} ${next.xfer.join(' y ')}.` : ''))
+        A.arr = null
+        say(`Próxima estación: ${next.name}.` + xferText(next.xfer))
+      } else if (!here && next && next.name !== A.arr && next.ahead < 260 && next.ahead > 40 && !train.endAt) {
+        // Llegando (30/12): "Llegando a X. Combinación con…" antes de frenar en el andén
+        A.arr = next.name
+        say(`Llegando a ${/^estaci[oó]n\b/i.test(next.name) ? '' : 'estación '}${next.name}.` + xferText(next.xfer))
       }
       if (rider && A.exitAt && performance.now() > A.exitAt) {
         A.exitAt = 0

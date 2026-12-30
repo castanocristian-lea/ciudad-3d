@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
-import { cityUniforms, materials, waterUniforms } from './materials'
+import { cityUniforms, materials, subUniforms, waterUniforms } from './materials'
 
 // Momentos del día: el cielo, el sol y las luces pasan suave de uno a otro
 const C = (h) => new THREE.Color(h)
@@ -212,7 +212,10 @@ export default function Environment({ time = 'dia' }) {
         st.sx = cur.dir.x
       }
     }
-    if (hemi.current) hemi.current.intensity = cur.hemi
+    // Bajo tierra (subte, pasillos, túneles) no llega el sol: la luz de ambiente queda como de día a cualquier hora
+    cur.ug = (cur.ug || 0) + ((subUniforms.camIn ? 1 : 0) - (cur.ug || 0)) * Math.min(1, dt * 3)
+    scene.environmentIntensity = cur.env + (Math.max(cur.env, PRESETS.dia.env) - cur.env) * cur.ug
+    if (hemi.current) hemi.current.intensity = cur.hemi + (Math.max(cur.hemi, PRESETS.dia.hemi) - cur.hemi) * cur.ug
     materials.lampHead.emissiveIntensity = cur.lamps * 6
   })
 

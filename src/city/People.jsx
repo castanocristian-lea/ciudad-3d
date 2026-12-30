@@ -438,6 +438,20 @@ function boardStep(sim) {
       p.ride = null
       p.gx = undefined
       p.goal = null
+      // Andén con gente propia (subte) al lado: baja ahí y se queda en el andén
+      let ai = -1
+      ;(sim.areas || []).forEach((a, k) => {
+        if (ai < 0 && a.stop && Math.abs((a.y ?? sc.y ?? 0) - (sc.y ?? a.y ?? 0)) < 4 && Math.hypot(a.x - sc.x, a.z - sc.z) < Math.max(a.w, a.d) / 2 + 10) ai = k
+      })
+      if (ai >= 0) {
+        const a = sim.areas[ai]
+        p.mode = 'area'
+        p.ai = ai
+        p.lx = p.tx = (rnd() - 0.5) * a.w * 0.9
+        p.lz = p.tz = (rnd() - 0.5) * a.d * 0.9
+        p.wait = rnd() * 3
+        continue
+      }
       if (best) {
         p.mode = 'line'
         p.li = best.li
@@ -448,9 +462,10 @@ function boardStep(sim) {
     // Suben
     let n = riders.get(v) || 0
     for (const p of people) {
-      if (n >= cap || p.ride || p.mode !== 'line' || p === crowd.hidden || p.inside) continue
-      // Los que esperan en la parada suben casi todos; alguno que pasa por al lado, de vez en cuando
-      const waiting = p.waitUntil > sim.now
+      const inStop = p.mode === 'area' && sim.areas?.[p.ai]?.stop
+      if (n >= cap || p.ride || (p.mode !== 'line' && !inStop) || p === crowd.hidden || p.inside) continue
+      // Los que esperan en la parada (o en el andén del subte) suben casi todos; alguno que pasa por al lado, de vez en cuando
+      const waiting = inStop || p.waitUntil > sim.now
       const r = waiting ? 16 : 11
       if (!v.secs.some((sc) => Math.hypot(sc.x - p.x, sc.z - p.z) < r && Math.abs((sc.y ?? p.y) - p.y) < 4)) continue
       if (rnd() > (waiting ? 0.9 : 0.08)) continue
@@ -464,6 +479,21 @@ function boardStep(sim) {
   }
 }
 
+// Empieza a esperar en la parada d (proyectada a la línea d.li): repartidos ±8 m a lo largo y ±1 m de costado (si no,
+// todos quedaban en el mismo punto = parecía uno solo)
+function startWait(p, d, lines, rnd, until) {
+  const l = lines[d.li]
+  if (!l) return
+  p.mode = 'line'
+  p.li = d.li
+  p.s = Math.max(0.5, Math.min(l.len - 0.5, d.s + (rnd() - 0.5) * 16))
+  p.wlo = (rnd() - 0.5) * 2
+  p.wry = rnd() * Math.PI * 2
+  p.waitUntil = until
+  p.goal = null
+  p.gx = d.gx
+  p.gz = d.gz
+}
 // Distancia al destino desde el punto 12 m más adelante por esa línea y sentido
 function goalAhead(l, s, dir, p) {
   const q = along(l, Math.max(0, Math.min(l.len, s + dir * 12)))
@@ -560,7 +590,7 @@ export function People({ net, enabled, onSelect, look }) {
     for (let ai = 0; ai < net.areas.length; ai++) {
       const a = net.areas[ai]
       const n = a.n ?? Math.min(40, Math.floor((a.w * a.d) / 400))
-      for (let k = 0; k < n && people.length < MAX + (a.n ? 260 : 80); k++) people.push({ mode: 'area', ai, lx: (rnd() - 0.5) * a.w * 0.9, lz: (rnd() - 0.5) * a.d * 0.9, tx: 0, tz: 0, v: 0.9 + rnd() * 0.5, ph: rnd() * 6, wait: rnd() * 4 })
+      for (let k = 0; k < n && people.length < MAX + (a.stop ? 700 : a.n ? 260 : 80); k++) people.push({ mode: 'area', ai, lx: (rnd() - 0.5) * a.w * 0.9, lz: (rnd() - 0.5) * a.d * 0.9, tx: 0, tz: 0, v: 0.9 + rnd() * 0.5, ph: rnd() * 6, wait: rnd() * 4 })
     }
     for (const p of people) {
       p.coat = COATS[Math.floor(rnd() * COATS.length)]
@@ -635,7 +665,16 @@ export function People({ net, enabled, onSelect, look }) {
       const q = along(lines[best.j], best.s)
       pools[d.kind].push({ ...d, li: best.j, s: best.s, gx: q.x, gz: q.z })
     }
-    return { lines, people, rnd, pools, now: 0 }
+    // Esperando desde el principio (30/12 "nunca hay gente esperando"): 2–5 personas en cada parada/estación
+    const free = people.filter((q) => q.mode === 'line')
+    for (const d of pools.stop) {
+      const k = 2 + Math.floor(rnd() * 4)
+      for (let j = 0; j < k && free.length; j++) {
+        const q = free.splice(Math.floor(rnd() * free.length), 1)[0]
+        startWait(q, d, lines, rnd, rnd() * 400)
+      }
+    }
+    return { lines, people, rnd, pools, areas: net.areas, now: 0 }
   }, [net])
 
   useEffect(() => {
@@ -814,17 +853,20 @@ export function People({ net, enabled, onSelect, look }) {
             p.gx = undefined
           } else if (g.kind === 'stop') {
             // Espera el tranvía/tren (si en 1,5–4 min no pasa, se va a otro lado)
-            p.waitUntil = t + 90 + rnd() * 150
-            p.goal = null
+            startWait(p, g, lines, rnd, t + 240 + rnd() * 480)
           } else pickGoal(p, lines, rnd, sim.pools)
         }
         if (p.waitUntil) {
           if (t < p.waitUntil) {
+            // Parada: cada uno en su lugar (corrido a lo largo y de costado), mirando para un lado; cada tanto se da vuelta
             const q = along(l, p.s)
-            p.x = q.x
+            const nx = Math.cos(q.ry), nz = -Math.sin(q.ry)
+            p.x = q.x + nx * (p.wlo || 0)
             p.y = q.y
-            p.z = q.z
-            pose(p, q.x, q.y, q.z, p.ry || 0, 0, i, R)
+            p.z = q.z + nz * (p.wlo || 0)
+            if (rnd() < 0.002) p.wry = rnd() * Math.PI * 2
+            p.ry = p.wry ?? p.ry ?? 0
+            pose(p, p.x, q.y, p.z, p.ry, 0, i, R)
             continue
           }
           p.waitUntil = 0

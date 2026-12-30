@@ -244,6 +244,31 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       }
     }
     pts.forEach((q, i) => (q.y = y[i]))
+    // Cabeceras (30/12, "que arme una combinación de vías para que el subte dé la vuelta"): en la cola de cada punta,
+    // pasando el andén, un cambio en X (dos diagonales que unen las dos vías) y paragolpes al fondo. El subte entra a la
+    // cola, pega la vuelta y vuelve por la otra vía al andén de enfrente.
+    for (const [E, dir, yE] of [[at(0, -st[0].h), { x: -st[0].t.x, z: -st[0].t.z }, y[ranges[0][0]]], [at(n - 1, st[n - 1].h), st[n - 1].t, y[ranges[n - 1][1]]]]) {
+      const rv = { x: dir.z, z: -dir.x }
+      const W = (u, v) => ({ x: E.x + dir.x * v + rv.x * u, z: E.z + dir.z * v + rv.z * u })
+      const piece = (u0, v0, u1, v1, du, w, h, yy, c) => {
+        const A = W(u0 + du, v0), B = W(u1 + du, v1)
+        const len = Math.hypot(B.x - A.x, B.z - A.z)
+        L.subBoxes.push({ x: (A.x + B.x) / 2, z: (A.z + B.z) / 2, y: yE + yy, w, d: len + 0.05, h, ry: Math.atan2(B.x - A.x, B.z - A.z), color: c })
+      }
+      const O = SUBTE.OFF, v0 = 10, v1 = 44
+      for (const sg of [1, -1]) {
+        piece(-O * sg, v0, O * sg, v1, 0, 2.4, 0.03, -0.015, '#55524d')
+        for (const g of [-0.72, 0.72]) piece(-O * sg, v0, O * sg, v1, g, 0.08, 0.16, 0.002, '#8e9297')
+      }
+      // Paragolpes en cada vía + luz roja
+      for (const u of [-O, O]) {
+        const P = W(u, SUBTE.TAIL - 2.5)
+        const ry = Math.atan2(rv.x, rv.z)
+        L.subBoxes.push({ ...P, y: yE, w: 2.2, d: 0.5, h: 1.1, ry: Math.atan2(dir.x, dir.z), color: '#c0392b' })
+        L.subBoxes.push({ ...W(u, SUBTE.TAIL - 2.2), y: yE + 0.55, w: 2.3, d: 0.08, h: 0.22, ry: Math.atan2(dir.x, dir.z), color: '#f1f1f1' })
+        L.lightBoxes.push({ ...W(u, SUBTE.TAIL - 2.8), y: yE + 1.15, w: 0.25, d: 0.25, h: 0.25, ry })
+      }
+    }
     L.trainNet.tracks.push({ key: 'sb:' + lid, a: 'sbn:' + lid + ':a', b: 'sbn:' + lid + ':b', pts, off: SUBTE.OFF, cuts: [0, 0], subte: true })
     L.subteRoutes.push({ id: lid, num: l.num, color, pts })
     const inSt = new Uint8Array(pts.length)
@@ -253,8 +278,31 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       const F = frame(q.C, q.t)
       const yR = y[ranges[i][0]]
       q.s.lines.push({ F, yR, h: q.h, color, num: l.num, sg: q.sg, gS: q.gS, dirs: [S[0].p.name || 'Cabecera', S[n - 1].p.name || 'Cabecera'], lid, sAt: sc[i], tdir: Math.sign((pts[Math.min(pts.length - 1, ranges[i][1])].x - pts[ranges[i][0]].x) * q.t.x + (pts[Math.min(pts.length - 1, ranges[i][1])].z - pts[ranges[i][0]].z) * q.t.z) || 1 })
-      L.subteStops.push({ id: q.s.id, x: q.C.x, z: q.C.z, name: q.s.p.name, sub: true })
+      L.subteStops.push({ id: q.s.id, x: q.C.x, z: q.C.z, name: q.s.p.name, sub: true, num: l.num, _s: q.s })
     })
+  }
+
+  // Combinaciones (30/12): cada parada del subte sabe qué otras líneas de subte pasan por esa estación y si hay una
+  // estación de tren a ≤ 260 m (xfer = textos para el anuncio); las de tren saben qué subtes tienen cerca (L.subteNear)
+  {
+    const trenes = Object.entries(doc.places || {}).filter(([, p]) => p.type === 'tren')
+    for (const S of L.subteStops) {
+      const others = [...new Set(S._s.lines.map((m) => m.num))].filter((n) => n !== S.num).sort((a, b) => a - b)
+      const xf = others.map((n) => 'la línea ' + lineLetter(n) + ' del subte')
+      let tb = null
+      for (const [tid, p] of trenes) {
+        const dd = Math.hypot(p.x - S.x, p.z - S.z)
+        if (dd < 260 && (!tb || dd < tb.dd)) tb = { tid, p, dd }
+      }
+      if (tb) {
+        xf.push(tb.p.name ? 'el tren en ' + (/^estaci[oó]n\b/i.test(tb.p.name) ? '' : 'la estación ') + tb.p.name : 'el tren')
+        const near = ((L.subteNear ||= {})[tb.tid] ||= [])
+        const lab = 'la línea ' + lineLetter(S.num) + ' del subte'
+        if (!near.includes(lab)) near.push(lab)
+      }
+      S.xfer = xf
+      delete S._s
+    }
   }
 
   // Accesos (29/12, "si hay una boca o una central cerca es la misma estación"): toda boca, central o estación sin
@@ -656,6 +704,16 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       box(F, uc, 0, WALL - PLAT_IN, 2 * h, yR, 1.0, '#cfc9bd')
       box(F, sd * (PLAT_IN + 0.3), 0, 0.55, 2 * h, yP, 0.015, '#f2c230')
       floor(F, uc, 0, WALL - PLAT_IN, 2 * h, yP)
+      // Gente esperando en el andén (People: zona con stop → suben y bajan del subte). En las dos puntas, lejos de
+      // las escaleras del medio y a 1,2 m del borde
+      {
+        const u0 = PLAT_IN + 1.2, u1 = WALL - 0.7
+        for (const [v0, v1] of [[vB + 2, h - 3], [-h + 3, vA - 2]]) {
+          if (v1 - v0 < 5) continue
+          const P = F.W(sd * (u0 + u1) / 2, (v0 + v1) / 2)
+          ;(L.crowdAreas ||= []).push({ x: P.x, z: P.z, w: u1 - u0, d: v1 - v0, ry: F.ry, y: yP, n: Math.min(6, Math.round((v1 - v0) / 5)), stop: 'subte' })
+        }
+      }
       box(F, sd * (WALL + 0.14), 0, 0.28, 2 * h, yR - 0.5, TOP + 0.5, TILE)
       box(F, sd * (WALL - 0.02), 0, 0.03, 2 * h, yP + 1.3, 0.55, color)
       box(F, sd * (WALL - 0.02), 0, 0.03, 2 * h, yP, 0.35, '#5a5650')

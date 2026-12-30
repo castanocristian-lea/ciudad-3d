@@ -261,6 +261,7 @@ function SubZones({ zones }) {
     const U = subUniforms
     if (!zones?.length) {
       U.uSubN.value = 0
+      U.camIn = false
       return
     }
     const c = camera.position
@@ -273,6 +274,12 @@ function SubZones({ zones }) {
     })
     U.uSubN.value = near.length
     U.uSubTop.value = top
+    // ¿La cámara está bajo tierra? (adentro de una estación/pasillo, o en un túnel: más de 6 m bajo el nivel 0) →
+    // Environment deja la luz de ambiente como de día (30/12: "los subtes se oscurecen a la noche adentro")
+    U.camIn = c.y < -6 || near.some((z) => {
+      const dx = c.x - z.x, dz = c.z - z.z
+      return c.y > z.y0 && c.y < z.y1 && Math.abs(dx * z.c - dz * z.s) < z.hw && Math.abs(dx * z.s + dz * z.c) < z.hd
+    })
   })
   useEffect(() => () => void (subUniforms.uSubN.value = 0), [])
   return null
