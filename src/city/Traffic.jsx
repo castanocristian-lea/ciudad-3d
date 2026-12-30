@@ -302,6 +302,7 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       }
     // Quién está cruzando cada esquina ahora
     const occ = {}
+    const hwyNear = {}
     // Rotondas: quién viene por el anillo hacia cada nodo (o lo está pasando) → los que entran le ceden el paso
     const ringNear = {}
     const ringNode = new Set()
@@ -337,6 +338,8 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
       const nStart = s.dir > 0 ? x.a : x.b
       if (toEnd < nodeR[nEnd] + 2) occ[nEnd] ||= s
       if (fromStart < nodeR[nStart] + 2) occ[nStart] ||= s
+      // Autopista llegando a un acceso (a menos de lo que tarda ~2 s en llegar): el que entra desde la calle espera
+      if (isHwy(x) && toEnd < 10 + (s.v || 0) * 2.2) hwyNear[nEnd] = true
     }
     for (const list of Object.values(lanes)) {
       for (let j = 0; j < list.length; j++) {
@@ -363,6 +366,14 @@ export function Traffic({ roads, cars, hide, signs = [] }) {
           if ((ringNear[node] || full) && stop > -1.5) {
             s.yieldT = (s.yieldT || 0) + k
             if (s.yieldT < (full ? 25 : 4)) want = Math.min(want, Math.max(0, stop) * 0.9)
+          } else s.yieldT = 0
+        } else if (!isHwy(x) && !x.r.gas && hwyNode.has(node) && (at[node]?.length || 0) >= 3) {
+          // Incorporación a la autopista (30/12 captura 15:13 "los autos quedan trabados en la unión"): espera antes del
+          // borde hasta que no venga nadie por la autopista (como al entrar a una rotonda; tras 12 s se mete igual)
+          const stop = remain - (nodeR[node] + 2)
+          if (hwyNear[node] && stop > -1.5) {
+            s.yieldT = (s.yieldT || 0) + k
+            if (s.yieldT < 12) want = Math.min(want, Math.max(0, stop) * 0.9)
           } else s.yieldT = 0
         } else if (!onRing && !s.em && !hwyNode.has(node) && (at[node]?.length || 0) >= 3 && (at[node]?.length || 0) < 4 && occ[node] && occ[node] !== s) {
           // Esquina sin semáforo ocupada: espera, pero no más de 6 s (si no, toda la esquina queda trabada)

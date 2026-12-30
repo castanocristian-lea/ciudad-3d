@@ -245,10 +245,24 @@ function PaxPart({ geo, mat, arr }) {
 
 // ---------- Piezas ----------
 // [mat, x, y, z, w, h, d, rx?, geo?]
-function Pieces({ list }) {
+// Hojas de las puertas (ex.slide): se corren con door() (0…1, el vehículo abre las puertas en cada parada; 30/12
+// "desde adentro no se abren las puertas para bajar"); la junta del medio (ex.closed) se esconde abierta
+function Pieces({ list, door }) {
   const M = mats()
-  return list.map(([m, x, y, z, w, hh, d, rx = 0, g], i) =>
-    h('mesh', { key: i, geometry: g === 'cyl' ? cyl : box, material: M[m], position: [x, y, z], rotation: [rx, 0, 0], scale: [w, hh, d], raycast: () => null, renderOrder: m === 'glass' || m === 'shade' ? 2 : 0 }),
+  const refs = useRef([])
+  useFrame(() => {
+    if (!door) return
+    const dv = door() || 0
+    list.forEach((e, i) => {
+      const ex = e[9]
+      const o = refs.current[i]
+      if (!ex || !o) return
+      if (ex.slide) o.position.z = e[3] + ex.slide * ex.amt * dv
+      if (ex.closed) o.visible = dv < 0.05
+    })
+  })
+  return list.map(([m, x, y, z, w, hh, d, rx = 0, g, ex], i) =>
+    h('mesh', { key: i, ref: ex ? (o) => { refs.current[i] = o } : undefined, geometry: g === 'cyl' ? cyl : box, material: M[m], position: [x, y, z], rotation: [rx, 0, 0], scale: [w, hh, d], raycast: () => null, renderOrder: m === 'glass' || m === 'shade' ? 2 : 0 }),
   )
 }
 
@@ -421,10 +435,10 @@ function tramShell(SEC, z0, z1, door) {
       const dw = door[1] - door[0]
       // Puerta doble: dos hojas de vidrio con marco, burlete al medio, botón verde de abrir
       for (const s of [-1, 1]) {
-        b('frame', sx * 1.2, (F + 2.65) / 2, dz + s * dw * 0.25, 0.05, 2.65 - F, dw * 0.48)
-        b('glass', sx * 1.18, 1.75, dz + s * dw * 0.25, 0.03, 1.55, dw * 0.38)
+        b('frame', sx * 1.2, (F + 2.65) / 2, dz + s * dw * 0.25, 0.05, 2.65 - F, dw * 0.48, 0, undefined, { slide: s, amt: dw * 0.47 })
+        b('glass', sx * 1.18, 1.75, dz + s * dw * 0.25, 0.03, 1.55, dw * 0.38, 0, undefined, { slide: s, amt: dw * 0.47 })
       }
-      b('rubber', sx * 1.17, (F + 2.65) / 2, dz, 0.04, 2.65 - F, 0.04)
+      b('rubber', sx * 1.17, (F + 2.65) / 2, dz, 0.04, 2.65 - F, 0.04, 0, undefined, { closed: true })
       b('pole', sx * 1.16, (F + 2.65) / 2, door[0] + 0.03, 0.05, 2.65 - F, 0.05)
       b('pole', sx * 1.16, (F + 2.65) / 2, door[1] - 0.03, 0.05, 2.65 - F, 0.05)
       b('green', sx * 1.15, 1.25, door[1] + 0.12, 0.02, 0.09, 0.09)
@@ -606,10 +620,10 @@ function trainShell(z0, z1, doors) {
       const dz = (d0 + d1) / 2
       const dw = d1 - d0
       for (const s of [-1, 1]) {
-        b('frame', sx * 1.42, F + 1.1, dz + s * dw * 0.25, 0.05, 2.2, dw * 0.48)
-        b('glass', sx * 1.4, F + 1.45, dz + s * dw * 0.25, 0.03, 0.95, dw * 0.36)
+        b('frame', sx * 1.42, F + 1.1, dz + s * dw * 0.25, 0.05, 2.2, dw * 0.48, 0, undefined, { slide: s, amt: dw * 0.47 })
+        b('glass', sx * 1.4, F + 1.45, dz + s * dw * 0.25, 0.03, 0.95, dw * 0.36, 0, undefined, { slide: s, amt: dw * 0.47 })
       }
-      b('rubber', sx * 1.39, F + 1.1, dz, 0.04, 2.2, 0.04)
+      b('rubber', sx * 1.39, F + 1.1, dz, 0.04, 2.2, 0.04, 0, undefined, { closed: true })
       b('wall', sx * 1.38, F + 2.33, dz, 0.05, 0.26, dw)
       b('green', sx * 1.36, F + 1.2, d1 + 0.12, 0.02, 0.1, 0.1)
       // Mamparas de vidrio entre el vestíbulo y el salón
@@ -747,11 +761,11 @@ export function trainCabParts(SEC) {
 
 // Grupo listo para poner en un módulo/coche (lo mueve quien lo usa con ref). parts = { list, pax }; text() =
 // próxima parada para las pantallas
-export function RailRoom({ ref, parts, light, screens = [], text }) {
+export function RailRoom({ ref, parts, light, screens = [], text, door }) {
   return h(
     'group',
     { ref, visible: false },
-    h(Pieces, { list: parts.list }),
+    h(Pieces, { list: parts.list, door }),
     h(Passengers, { list: parts.pax }),
     ...(parts.posters || []).map((p, i) => h(Poster, { key: 'p' + i, ...p })),
     ...screens.map((s, i) => h(StopScreen, { key: 's' + i, ...s, text })),

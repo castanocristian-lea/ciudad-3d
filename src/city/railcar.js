@@ -26,13 +26,69 @@ const TRAIN_NOSE = [[-0.3, 1.15], [1.15, 1.15], [1.5, 1.45], [1.6, 2.3], [0.6, 4
 const TRAM_NOSE = [[-0.2, 0.42], [0.5, 0.42], [0.72, 0.85], [0.8, 1.4], [0.68, 2.85], [0.4, 3.05], [-0.2, 3.05]]
 export const GEO = { box, wheel, roof, trainNose: nose(TRAIN_NOSE, 2.74), tramNose: nose(TRAM_NOSE, 2.36) }
 
+// Vano de la puerta abierta (30/12 "al abrirse no se ve el interior, queda otra puerta"): textura del interior visto
+// por la puerta (piso, asientos a los costados, caño amarillo, ventana de enfrente, luces del techo), iluminada
+function gapMaterial() {
+  let map = null
+  try {
+    const c = typeof document !== 'undefined' && document.createElement('canvas')
+    const g = c && c.getContext && c.getContext('2d')
+    if (g) {
+      const W = 128, H = 256
+      c.width = W
+      c.height = H
+      // Pared de enfrente y techo
+      g.fillStyle = '#d9d6cf'
+      g.fillRect(0, 0, W, H)
+      g.fillStyle = '#eeeae2'
+      g.fillRect(0, 0, W, 34)
+      // Luz del techo
+      g.fillStyle = '#fffbe8'
+      g.fillRect(14, 10, W - 28, 9)
+      // Ventana de enfrente (afuera: cielo / andén)
+      g.fillStyle = '#41484f'
+      g.fillRect(16, 60, W - 32, 92)
+      g.fillStyle = '#8fb3cc'
+      g.fillRect(20, 64, W - 40, 60)
+      g.fillStyle = '#9a9a92'
+      g.fillRect(20, 124, W - 40, 24)
+      // Asientos a los dos costados (tapizado azul, en perspectiva)
+      g.fillStyle = '#2f4f8f'
+      g.beginPath()
+      g.moveTo(0, 150), g.lineTo(26, 160), g.lineTo(26, 200), g.lineTo(0, 214), g.fill()
+      g.beginPath()
+      g.moveTo(W, 150), g.lineTo(W - 26, 160), g.lineTo(W - 26, 200), g.lineTo(W, 214), g.fill()
+      g.fillStyle = '#24407a'
+      g.fillRect(0, 196, 26, 10)
+      g.fillRect(W - 26, 196, 26, 10)
+      // Piso de goma
+      g.fillStyle = '#5b5f63'
+      g.beginPath()
+      g.moveTo(0, 214), g.lineTo(26, 200), g.lineTo(W - 26, 200), g.lineTo(W, 214), g.lineTo(W, H), g.lineTo(0, H), g.fill()
+      g.fillStyle = '#4d5155'
+      for (let i = 0; i < 6; i++) g.fillRect(0, 212 + i * 8, W, 2)
+      // Caños amarillos (vertical en el medio y pasamanos arriba)
+      g.fillStyle = '#e8b923'
+      g.fillRect(W / 2 - 3, 34, 6, 170)
+      g.fillRect(0, 44, W, 4)
+      map = new THREE.CanvasTexture(c)
+      map.colorSpace = THREE.SRGBColorSpace
+    }
+  } catch {
+    map = null
+  }
+  return map
+    ? new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.55 })
+    : new THREE.MeshStandardMaterial({ color: '#1e2024', roughness: 0.8, emissive: '#fff2d8', emissiveIntensity: 0.12 })
+}
+
 // Materiales que agregan las piezas nuevas (los de cada vehículo tienen prioridad)
 export const EXTRA_MATS = {
   steel: new THREE.MeshStandardMaterial({ color: '#5d6166', roughness: 0.35, metalness: 0.85 }),
   rubber: new THREE.MeshStandardMaterial({ color: '#16181a', roughness: 0.95 }),
   seam: new THREE.MeshStandardMaterial({ color: '#0e1012', roughness: 0.6 }),
   bogie: new THREE.MeshStandardMaterial({ color: '#2a2c2f', roughness: 0.7, metalness: 0.4 }),
-  gap: new THREE.MeshStandardMaterial({ color: '#1e2024', roughness: 0.8, emissive: '#fff2d8', emissiveIntensity: 0.12 }),
+  gap: gapMaterial(),
   doorLamp: new THREE.MeshStandardMaterial({ color: '#ff2a1a', emissive: '#ff2a1a', emissiveIntensity: 3 }),
 }
 
@@ -61,7 +117,7 @@ export function doorStep(tr, k, cam, beep) {
 }
 // Hojas de puerta: el vano oscuro detrás, dos hojas que se corren y la luz roja de cierre
 export function doorParts(add, y, dz, W, H, L, glassY, glassH) {
-  add('all', 'gap', 0, y, dz, W - 0.03, H, L, 'box', 0, { gap: true })
+  add('all', 'gap', 0, y, dz, W - 0.005, H, L, 'box', 0, { gap: true })
   for (const sl of [-1, 1]) {
     add('all', 'livery', 0, y, dz + (sl * L) / 4, W, H, L / 2, 'box', 0, { slide: sl })
     add('all', 'glass', 0, glassY, dz + (sl * L) / 4, W + 0.02, glassH, L / 2 - 0.15, 'box', 0, { slide: sl })

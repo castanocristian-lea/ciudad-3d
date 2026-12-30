@@ -1005,7 +1005,12 @@ export function buildLayout(doc) {
         for (const o of os) {
           if (o === hwyO[0]) continue
           const sd = o.d.x * t.z - o.d.z * t.x > 0 ? 1 : -1
-          side[sd] = Math.max(side[sd], (o.hw || half) + 2)
+          // Calle en diagonal (30/12 captura 15:12): su boca corta el borde de la autopista lejos de la esquina
+          // (hw·cot θ si va para el lado de este tramo) y ocupa hw_calle / sin θ → la baranda se abre hasta ahí
+          const c = o.d.x * me.d.x + o.d.z * me.d.z
+          const sn = Math.max(0.25, Math.abs(o.d.x * me.d.z - o.d.z * me.d.x))
+          const hc = o.hw || half
+          side[sd] = Math.max(side[sd], Math.min(70, (c > 0 ? (hw * c) / sn : 0) + hc / sn + 2))
         }
         return { med: 0, side, all }
       }

@@ -1002,7 +1002,7 @@ export function TramDrive({ tram, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, 2.8, 0]} screens={roomScreens} text={nextText} door={() => tram.door} />
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 2.7, SEC / 2 - 0.6]} />
     </>
   )

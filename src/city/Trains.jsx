@@ -763,7 +763,7 @@ export function TrainDrive({ train, onExit }) {
   })
   return (
     <>
-      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} />
+      <RailRoom ref={inner} parts={roomParts} light={[0, TRAIN_FLOOR + 2.1, 0]} screens={trainScreens} text={trainNext} door={() => train.door} />
       <RailRoom ref={cabRef} parts={cabParts} light={[0, 3.8, SEC / 2 - 0.8]} />
     </>
   )
