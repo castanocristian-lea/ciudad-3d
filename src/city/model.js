@@ -2940,6 +2940,19 @@ export function joinNearEnds(doc) {
             const z = Q.z + ez * v
             const d = Math.hypot(P.x - x, P.z - z)
             const gap = d - hw
+            // Llega en diagonal (30/12, captura 14:20 "la calle no se une a la autopista"): siguiendo el rumbo de la
+            // punta hasta cortar el eje de la otra (antes solo valía si apuntaba al punto más cercano, dot ≥ 0,6)
+            const den = ux * ez - uz * ex
+            if (Math.abs(den) > 1e-6) {
+              const sR = ((Q.x - P.x) * ez - (Q.z - P.z) * ex) / den
+              const vR = ((Q.x - P.x) * uz - (Q.z - P.z) * ux) / den
+              const sin = Math.abs(den) / Math.sqrt(l2)
+              if (sR > 0.5 && vR >= 0 && vR <= 1 && sR <= hw / Math.max(0.35, sin) + 20 && sin > 0.35) {
+                const xr = Q.x + ex * vR, zr = Q.z + ez * vR
+                if (!best || sR < best.d) best = { e, d: sR, t: (i - 1 + vR) / (pts.length - 1), x: xr, z: zr, hw }
+                continue
+              }
+            }
             if (gap > 20 || d < 0.5) continue
             // Tiene que estar adelante de la punta
             if (((x - P.x) * ux + (z - P.z) * uz) / d < 0.6) continue

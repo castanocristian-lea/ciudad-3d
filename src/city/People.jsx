@@ -108,6 +108,67 @@ export function buildWalkNet(doc, layout) {
   for (const pts of layout.walkLinks || []) lines.push({ pts, kind: 'senda' })
   // Cebras de las esquinas y de los semáforos a mitad de cuadra: por acá se cruza la calle
   for (const pts of layout.crossWalks || []) lines.push({ pts, kind: 'cebra' })
+  // Por la autopista/autovía no se camina (30/12 captura 14:22 "personas caminando en el medio de la autopista"): las
+  // veredas y cebras de una calle que llega a la autopista seguían por los carriles. Todo recorrido (salvo puentes) se
+  // corta donde pisa su calzada (±2 m de altura; un puente por arriba no cuenta)
+  {
+    const G = 32
+    const grid = new Map()
+    for (const r of layout.roads || []) {
+      if ((r.kind !== 'autopista' && r.kind !== 'autovia') || r.hidden) continue
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const A = r.pts[i], B = r.pts[i + 1], h = r.half || 12
+        for (let gx = Math.floor((Math.min(A.x, B.x) - h) / G); gx <= Math.floor((Math.max(A.x, B.x) + h) / G); gx++)
+          for (let gz = Math.floor((Math.min(A.z, B.z) - h) / G); gz <= Math.floor((Math.max(A.z, B.z) + h) / G); gz++) {
+            const k = gx * 100003 + gz
+            if (!grid.has(k)) grid.set(k, [])
+            grid.get(k).push({ A, B, h })
+          }
+      }
+    }
+    if (grid.size) {
+      const onHwy = (q) => {
+        for (const sg of grid.get(Math.floor(q.x / G) * 100003 + Math.floor(q.z / G)) || []) {
+          const dx = sg.B.x - sg.A.x, dz = sg.B.z - sg.A.z
+          const t = Math.max(0, Math.min(1, ((q.x - sg.A.x) * dx + (q.z - sg.A.z) * dz) / (dx * dx + dz * dz || 1)))
+          if (Math.hypot(sg.A.x + dx * t - q.x, sg.A.z + dz * t - q.z) < sg.h - 0.3 && Math.abs(sg.A.y + (sg.B.y - sg.A.y) * t - q.y) < 2) return true
+        }
+        return false
+      }
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const l = lines[i]
+        if (l.kind === 'puente') continue
+        // Descarte rápido: ningún punto (cada ~16 m) cae en una celda con autopista
+        let near = false
+        for (let k = 0; k < l.pts.length && !near; k++) {
+          const q = l.pts[k], o = l.pts[k - 1] || q
+          const n = Math.max(1, Math.ceil(Math.hypot(q.x - o.x, q.z - o.z) / 16))
+          for (let j = 0; j <= n && !near; j++) near = grid.has(Math.floor((o.x + ((q.x - o.x) * j) / n) / G) * 100003 + Math.floor((o.z + ((q.z - o.z) * j) / n) / G))
+        }
+        if (!near) continue
+        const P = []
+        l.pts.forEach((q, k) => {
+          if (k) {
+            const o = l.pts[k - 1]
+            const n = Math.ceil(Math.hypot(q.x - o.x, q.z - o.z) / 2)
+            for (let j = 1; j < n; j++) P.push({ x: o.x + ((q.x - o.x) * j) / n, y: o.y + ((q.y - o.y) * j) / n, z: o.z + ((q.z - o.z) * j) / n })
+          }
+          P.push(q)
+        })
+        const bad = P.map(onHwy)
+        if (!bad.some(Boolean)) continue
+        lines.splice(i, 1)
+        let run = []
+        P.forEach((q, k) => {
+          if (bad[k]) {
+            if (run.length > 1) lines.push({ ...l, pts: run })
+            run = []
+          } else run.push(q)
+        })
+        if (run.length > 1) lines.push({ ...l, pts: run })
+      }
+    }
+  }
   // Sobre el hueco de un bajo nivel no se camina (28/12 "uno caminando flotando por el bajo nivel del tram"): las
   // veredas de la calle que cruza por arriba seguían por afuera de la baranda, en el aire. Se cortan ahí.
   {

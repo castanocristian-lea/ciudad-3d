@@ -995,6 +995,9 @@ export function buildLayout(doc) {
         const all = Math.max(...os.map((o) => o.hw || half)) + 2
         const me = (atNode[n] || []).find((o) => o.key === e.key)
         const hwyO = os.filter((o) => ROAD_W[EDGE_KIND.get(o.key)])
+        // La autopista solo sigue (tramo partido en una esquina sin otras calles, 30/12 captura 14:20 "tramos sin carriles
+        // ni barrera del medio"): de corrido, sin cortar nada (antes se cortaban 15 m a cada lado)
+        if (me && os.length === 1 && hwyO.length === 1 && EDGE_KIND.get(os[0].key) === e.kind && me.d.x * os[0].d.x + me.d.z * os[0].d.z < -0.5) return 0
         if (!me || hwyO.length !== 1 || me.d.x * hwyO[0].d.x + me.d.z * hwyO[0].d.z > -0.85 || os.length < 2) return all
         // rumbo de los puntos (de a hacia b) en esta punta y su derecha (rx = tz, rz = −tx, como spans)
         const t = n === e.a ? me.d : { x: -me.d.x, z: -me.d.z }
@@ -1004,7 +1007,7 @@ export function buildLayout(doc) {
           const sd = o.d.x * t.z - o.d.z * t.x > 0 ? 1 : -1
           side[sd] = Math.max(side[sd], (o.hw || half) + 2)
         }
-        return { med: 2, side, all }
+        return { med: 0, side, all }
       }
       addHighway(L, pts, hw, e.kind, trimAt(e.a), trimAt(e.b))
       continue
@@ -3425,7 +3428,7 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
   // t0/t1: número (corte igual para todo) o { med, side: { −1, 1 }, all } (acceso: separador entero, borde por lado)
   const T0 = typeof t0 === 'number' ? { med: t0, side: { '-1': t0, 1: t0 }, all: t0 } : t0
   const T1 = typeof t1 === 'number' ? { med: t1, side: { '-1': t1, 1: t1 }, all: t1 } : t1
-  if (total < T0.med + T1.med + 2) return
+  if (total < T0.med + T1.med + 0.5) return
   const out = spans(pts, T0.med, total - T1.med).out
   for (const sp of out) {
     if (kind === 'autopista') {
@@ -3452,7 +3455,7 @@ function addHighway(L, pts, hw, kind, t0 = 2, t1 = 2) {
       }
     }
   }
-  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), Math.max(T0.med, T0.side[sd]) + 2, 9, Math.max(T1.med, T1.side[sd]) + 2)
+  for (const sd of [-1, 1]) for (let k = 1; k < H.n; k++) dashedAt(L, pts, sd * (H.med + 0.8 + lw * k), Math.max(T0.med, T0.side[sd]) + (T0.all ? 2 : 0), 9, Math.max(T1.med, T1.side[sd]) + (T1.all ? 2 : 0))
   // Luces en el medio (autopista) o árboles en el cantero (autovía)
   let next = 10
   let acc = 0
