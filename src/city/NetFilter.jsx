@@ -10,7 +10,7 @@ export const NETS = [
   { id: 'peatonales', label: 'Peatonales', icon: '🚶', color: '#aed581', road: (r) => !r.rail && r.kind === 'peatonal' },
   { id: 'tranvia', label: 'Tranvía', icon: '🚋', color: '#ef5350', road: (r) => r.rail === 'tranvia' || r.lane === 'tranvia', stop: 'tranvia' },
   { id: 'tren', label: 'Tren', icon: '🚆', color: '#ba68c8', road: (r) => r.rail === 'tren' || r.lane === 'tren', stop: 'tren' },
-  { id: 'colectivo', label: 'Colectivos (pronto)', icon: '🚌', color: '#ffb300', road: (r) => r.lane === 'colectivo' || r.lane === 'bus', stop: 'colectivo' },
+  { id: 'colectivo', label: 'Colectivos (pronto)', icon: '🚌', color: '#ffb300', road: (r) => ['colectivo', 'bus', 'busEmergencia', 'busTaxi', 'publico'].includes(r.lane), stop: 'colectivo' },
   { id: 'subte', label: 'Subte', icon: '🚇', color: '#29b6f6', road: (r) => r.rail === 'subte' || r.lane === 'subte', stop: 'subte' },
 ]
 

@@ -4505,6 +4505,11 @@ const LANES = {
   emergencia: { color: '#2f5f9e', text: 'POLICÍA · AMBULANCIA', bg: '#1e4f9a' },
   busEmergencia: { color: '#a8433a', text: 'BUS · POLICÍA · AMBULANCIA', bg: '#8e2a2a', edge: '#2f5f9e' },
   bici: { color: '#3f8f4f', text: 'BICISENDA', bg: '#2e7d32' },
+  // Taxi: ocre con cartel amarillo y letras negras (como los taxis de Buenos Aires); combinados: borde amarillo
+  taxi: { color: '#b38f1f', text: 'TAXI', bg: '#f2c200', fg: '#111111' },
+  busTaxi: { color: '#a8433a', text: 'BUS · TAXI', bg: '#c62828', edge: '#e0b020' },
+  taxiEmergencia: { color: '#b38f1f', text: 'TAXI · POLICÍA · AMBULANCIA', bg: '#1e4f9a', edge: '#2f5f9e' },
+  publico: { color: '#a8433a', text: 'BUS · TAXI · EMERGENCIAS', bg: '#8e2a2a', edge: '#e0b020' },
 }
 
 // Carriles especiales sobre una calle
@@ -4548,7 +4553,7 @@ function addLane(L, pts, half, lane, midPoles = false) {
     const x = p.x + sp.rx * sd * (half + 1)
     const z = p.z + sp.rz * sd * (half + 1)
     L.boxes.push({ x, y: p.y + SIDEWALK_H, z, w: 0.12, d: 0.12, h: 3, ry: sp.ry, color: '#555' })
-    L.signs.push({ x, y: p.y + SIDEWALK_H + 2.6, z, ry: sp.ry + (at === 'a' ? Math.PI : 0), w: Math.min(T.text.length * 0.32, 7), h: 0.7, text: T.text, bg: T.bg, fg: '#ffffff' })
+    L.signs.push({ x, y: p.y + SIDEWALK_H + 2.6, z, ry: sp.ry + (at === 'a' ? Math.PI : 0), w: Math.min(T.text.length * 0.32, 7), h: 0.7, text: T.text, bg: T.bg, fg: T.fg || '#ffffff' })
   }
 }
 

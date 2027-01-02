@@ -1122,7 +1122,7 @@ const nodeNum = (k) => +String(k).replace(/\D/g, '') || 0
 export const LINE_KINDS = {
   tranvia: { prefix: 'L', on: (e) => e.rail === 'tranvia' || e.lane === 'tranvia', station: { type: 'tranvia', variant: 'centro', w: 24, d: 3.2, h: 2.6 } },
   tren: { prefix: 'T', on: (e) => e.rail === 'tren' || e.lane === 'tren', station: null },
-  colectivo: { prefix: 'B', on: (e) => e.lane === 'bus' || e.lane === 'busEmergencia', station: { type: 'colectivo', variant: 'centro', w: 18, d: 3, h: 2.6 } },
+  colectivo: { prefix: 'B', on: (e) => ['bus', 'busEmergencia', 'busTaxi', 'publico'].includes(e.lane), station: { type: 'colectivo', variant: 'centro', w: 18, d: 3, h: 2.6 } },
 }
 const kindOf = (l) => l.kind || 'tranvia'
 // Todas las clases de transporte: cada una con su numeración desde 1 (tranvía L1…, tren T1…, colectivo B1…)
