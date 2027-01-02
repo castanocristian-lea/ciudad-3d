@@ -5887,6 +5887,7 @@ function publicToilets(L, T, p, cx, cz, U, D, y, ax, s, ba) {
   const PART = '#7f8c93'
   const PORC = '#f6f6f3'
   const CHROME = '#c9ced3'
+  if (import.meta.env.DEV) (L.__wc ||= []).push({ c: T.W(...P(0, D / 2)), w: ax === 'z' ? U : D, d: ax === 'z' ? D : U, ry: ry0, y, n0: L.boxes.length })
   // (DEV: sin techo para mirar de arriba en capturas)
   if (!(import.meta.env.DEV && globalThis.localStorage?.getItem('dbgNoWcRoof'))) X(0, D / 2, U + TH, D + TH, y + H, 0.12, '#dcd8cf')
   X(0, D - TH / 2, U, TH, y, H, WALL)
@@ -5965,8 +5966,18 @@ function publicToilets(L, T, p, cx, cz, U, D, y, ax, s, ba) {
         X(uOut - out * 0.13, sv, 0.12, 0.03, y + 1.06, 0.03, CHROME)
         X(uOut - out * 0.05, sv + 0.22, 0.06, 0.08, y + 1.1, 0.16, '#e6e6e6')
       }
-      X(uOut - out * 0.025, (s0 + s1) / 2, 0.02, sL, y + 1.05, 1.0, '#b8cdd6')
-      X(uOut - out * 0.03, (s0 + s1) / 2, 0.015, sL + 0.06, y + 1.02, 0.03, CHROME)
+      // (uOut es el eje de la pared de afuera: la cara de adentro está a TH/2; antes el espejo quedaba dentro de la pared)
+      const uF = uOut - out * (TH / 2)
+      X(uF - out * 0.012, (s0 + s1) / 2, 0.02, sL, y + 1.05, 1.0, '#b8cdd6')
+      // Espejo que refleja (Mirrors.jsx: solo el más cercano a la cámara, a < 8 m): plano delante del vidrio mirando
+      // al baño (−out en u)
+      {
+        const nl = ax === 'z' ? [-out, 0] : [0, -out]
+        const c0 = Math.cos(ry0)
+        const s0r = Math.sin(ry0)
+        ;(L.mirrors ||= []).push({ ...T.W(...P(uF - out * 0.024, (s0 + s1) / 2)), y: y + 1.55, w: sL - 0.04, h: 0.98, ry: Math.atan2(nl[0] * c0 + nl[1] * s0r, -nl[0] * s0r + nl[1] * c0) })
+      }
+      X(uF - out * 0.012, (s0 + s1) / 2, 0.03, sL + 0.06, y + 1.02, 0.03, CHROME)
       L.lightBoxes.push({ ...T.W(...P(uOut - out * 0.06, (s0 + s1) / 2)), y: y + 2.12, w: ax === 'z' ? 0.06 : sL, d: ax === 'z' ? sL : 0.06, h: 0.05, ry: ry0 })
       // Secamanos y cesto después de las piletas
       X(uOut - out * 0.1, s0 - 0.35, 0.18, 0.3, y + 1.15, 0.32, '#e8e8e8')
@@ -12307,12 +12318,15 @@ function station(rnd, p, L, id) {
     let si = Math.floor(rnd() * SHOPS.length)
     for (const s2 of [-1, 1]) {
       let slot = 0
-      for (let lz = z0 + 2; lz + 5 < d / 2 - 1.5; lz += 6) {
+      // Del lado +x está la torre del reloj (6 × 6 m en la esquina del frente): locales y baños terminan antes
+      // (2/1/2027 captura x39: el baño quedaba atravesado por la torre)
+      const zEnd = s2 > 0 ? d / 2 - 8.3 : d / 2 - 1.5
+      for (let lz = z0 + 2; lz + 5 < zEnd; lz += 6) {
         const sx = s2 * (w / 2 - 2.1)
         // Baños públicos (2/1/2027) en el 1.er lugar de cada costado (cerca de los andenes), puerta mirando al hall
         // (el doble de grande desde el 2/1/2027: ocupa los 2 primeros lugares, 11,2 × 6 m)
         if (slot === 0) {
-          const big = lz + 11.6 < d / 2 - 1.5
+          const big = lz + 11.6 < zEnd
           if (big) publicToilets(L, T, p, s2 * (w / 2 - 0.6 - 3), lz + 5.6, 11.2, 6, y + 0.15, 'x', -s2, false)
           else publicToilets(L, T, p, sx, lz + 2.5, 5.6, 3, y + 0.15, 'x', -s2, false)
           slot += big ? 2 : 1

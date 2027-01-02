@@ -1,4 +1,5 @@
 import { Boards } from './city/Boards'
+import Mirrors from './city/Mirrors'
 import { Lifts } from './city/lifts'
 import { setLineRoutes } from './city/lineMap'
 import { lineTimetable } from './city/timetable'
@@ -519,6 +520,7 @@ export default function App() {
             <People net={walkNet} enabled={navigating && !driving} look={avatar} />
             {layout && <Trains trainNet={layout.trainNet} lines={doc.lines} stations={trainStations} />}
             {layout?.boards && <Boards boards={layout.boards} doc={doc} />}
+            {layout?.mirrors?.length ? <Mirrors mirrors={layout.mirrors} /> : null}
             {layout && (layout.escalators?.length || layout.elevators?.length) ? <Lifts layout={layout} /> : null}
             {layout && <XingSignals data={layout.railX} trainLive={trainLive} />}
             {layout && <Trams tramNet={layout.tramNet} lines={doc.lines} stops={tramStops} lightNodes={layout.lightNodes} lightSpots={layout.lightSpots} />}
