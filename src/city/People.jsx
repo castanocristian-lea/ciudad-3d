@@ -563,8 +563,41 @@ function boardStep(sim) {
     const here = Math.round(mid.x / 30) + ',' + Math.round(mid.z / 30)
     // Bajan (con las puertas abiertas): en la cabecera TODOS; en las otras paradas, algunos. Aparecen en una puerta y
     // caminan hasta la vereda/andén (p.go), no saltan
+    // (2/1/2027 "miles en la zona de la cárcel, no se puede entrar a la estación"): la terminal recibía a todos los
+    // pasajeros de la línea y casi nadie volvía a subir ahí → la gente se acumulaba. Ahora: con ≥ 35 personas a < 60 m
+    // de la parada no baja nadie más; en la terminal bajan hasta 12 y el resto "se bajó antes" = reaparece lejos, en
+    // una vereda cualquiera de la ciudad
+    let crowdHere = 0
+    for (const q of people) if (!q.ride && q.x !== undefined && Math.abs(q.x - mid.x) < 60 && Math.abs(q.z - mid.z) < 60) crowdHere++
+    let off = 0
     for (const p of people) {
       if (p.ride !== v || (!v.endAt && (p.rideFrom === here || rnd() > 0.3))) continue
+      if (crowdHere + off >= 35 || (v.endAt && off >= 12)) {
+        if (!v.endAt) continue
+        // reaparece lejos (sin verse): punto al azar de una vereda/sendero a > 400 m
+        for (let k = 0; k < 12; k++) {
+          const li = Math.floor(rnd() * lines.length)
+          const l = lines[li]
+          if (!l || l.kind === 'cebra') continue
+          const s0 = rnd() * l.len
+          const q = along(l, s0)
+          if (Math.hypot(q.x - mid.x, q.z - mid.z) < 400) continue
+          p.ride = null
+          p.mode = 'line'
+          p.li = li
+          p.s = s0
+          p.dir = rnd() < 0.5 ? 1 : -1
+          p.x = q.x
+          p.y = q.y
+          p.z = q.z
+          p.goal = null
+          p.gx = undefined
+          p.go = null
+          break
+        }
+        continue
+      }
+      off++
       const sc = v.secs[Math.floor(rnd() * v.secs.length)]
       let best = null
       for (const sd of [-1, 1]) {

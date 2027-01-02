@@ -1535,6 +1535,7 @@ export function buildLayout(doc) {
     // (el de subte va bajo tierra: lo dibuja después de buildSubte, a la altura de sus vías)
     else if (p.type === 'tallerSubte') (L.__subDepotPend ||= []).push([id, p])
     else if (p.type === 'servicio') fuelStation(rnd, p, L, id)
+    else if (p.type === 'taxi') (L.__taxiPend ||= []).push([id, p])
     else if (p.type === 'estacionamiento') parkingLot(rnd, p, L, id, doc)
     else if (p.type === 'bomberos') fireStation(rnd, p, L, id)
     else if (p.type === 'carruaje') carriage(rnd, p, L, id)
@@ -1624,7 +1625,8 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
-  addTaxiRanks(L, doc)
+  // (2/1/2027: las paradas de taxis ya no son automáticas; las pone el usuario con Transporte › Taxis)
+  for (const [id, p] of L.__taxiPend || []) taxiStand(L, id, p)
   connectDriveAreas(L, doc)
   joinEndsToAreas(L, doc)
   // Faroles junto a avenidas, bulevares (no empedrados), autopistas y autovías → columnas modernas con brazo hacia la
@@ -5671,59 +5673,134 @@ function malaShop(rnd, p, L, id) {
 // entornada, mesada con 2 bachas, espejo, luz y techo; cartel arriba de cada puerta. ax 'z' = el frente mira a local
 // ±z (s), 'x' = a local ±x. ba = carteles estilo subte porteño.
 function publicToilets(L, T, p, cx, cz, U, D, y, ax, s, ba) {
-  const H = 2.7
+  // (2/1/2027 captura x35 "más reales, el doble de grandes, con piletas, espejo; el de hombres con cabina y
+  // mingitorio"): cada baño = puerta al medio del frente, piletas con espejo corrido contra la pared de afuera,
+  // cubículos contra el fondo (tabiques levantados del piso, puerta abierta hacia adentro, inodoro con tapa y
+  // mochila, portarrollo), mingitorios con separadores en la pared del medio (caballeros) o cambiador (damas),
+  // secamanos, cesto, zócalo de cerámica y luces
+  const H = 2.8
   const ry0 = p.ry || 0
   const P = (u, v) => (ax === 'z' ? [cx + u, cz + s * (D / 2 - v)] : [cx + s * (D / 2 - v), cz + u])
   const X = (u, v, wu, dv, yy, hh, c, list = L.boxes) => {
     const [x, z] = P(u, v)
     list.push(T.box(x, z, ax === 'z' ? wu : dv, ax === 'z' ? dv : wu, yy, hh, c))
   }
+  const Cy = (u, v, yy, r, hh, c) => L.cyls.push({ ...T.W(...P(u, v)), y: yy, r, h: hh, color: c })
   const face = ax === 'z' ? (s > 0 ? ry0 : ry0 + Math.PI) : ry0 + (s > 0 ? Math.PI / 2 : -Math.PI / 2)
   const TH = 0.12
-  const WALL = '#e8e4dc'
-  // Piso de cerámica, techo, fondo y costados
-  X(0, D / 2, U, D, y, 0.03, '#cfd6d8')
-  X(0, D / 2, U + TH, D + TH, y + H, 0.12, '#dcd8cf')
+  const WALL = '#eef0ee'
+  const TILE = '#cfdde2'
+  const PART = '#7f8c93'
+  const PORC = '#f6f6f3'
+  const CHROME = '#c9ced3'
+  // (DEV: sin techo para mirar de arriba en capturas)
+  if (!(import.meta.env.DEV && globalThis.localStorage?.getItem('dbgNoWcRoof'))) X(0, D / 2, U + TH, D + TH, y + H, 0.12, '#dcd8cf')
   X(0, D - TH / 2, U, TH, y, H, WALL)
   for (const e of [-1, 1]) X((e * (U - TH)) / 2, D / 2, TH, D, y, H, WALL)
   X(0, D / 2, TH, D, y, H, WALL)
-  const rooms = [[-U / 4, 'DAMAS', '#c2185b'], [U / 4, 'CABALLEROS', '#1565c0']]
-  for (const [uc, txt, col] of rooms) {
+  const rooms = [[-U / 4, 'DAMAS', '#c2185b', false], [U / 4, 'CABALLEROS', '#1565c0', true]]
+  for (const [uc, txt, col, men] of rooms) {
     const rw = U / 2 - TH
-    // Frente con la puerta (hueco de 0,95 m corrido hacia la pared de afuera)
-    const du = uc + Math.sign(uc) * (rw / 2 - 0.75)
+    const out = Math.sign(uc) // lado de la pared de afuera
     const a0 = uc - rw / 2
     const a1 = uc + rw / 2
-    const g0 = du - 0.475
-    const g1 = du + 0.475
-    if (g0 - a0 > 0.05) X((a0 + g0) / 2, TH / 2, g0 - a0, TH, y, H, WALL)
-    if (a1 - g1 > 0.05) X((g1 + a1) / 2, TH / 2, a1 - g1, TH, y, H, WALL)
-    X(du, TH / 2, 0.95, TH, y + 2.15, H - 2.15, WALL)
-    X(du, TH / 2 + 0.01, 1.05, TH + 0.02, y + 2.1, 0.06, '#8d9196')
-    // Cartel con el color del baño (o estilo subte)
-    const [sx, sz] = P(du, -0.03)
+    const uOut = uc + out * (rw / 2) // cara interior de la pared de afuera
+    const uMid = uc - out * (rw / 2) // cara interior de la pared del medio
+    // Piso de porcelanato con juntas
+    X(uc, D / 2, rw, D, y, 0.03, '#c3cacd')
+    for (let k = 1; k < rw / 0.6; k++) X(a0 + k * 0.6, D / 2, 0.012, D - 0.1, y + 0.03, 0.004, '#9aa3a7')
+    for (let k = 1; k < D / 0.6; k++) X(uc, k * 0.6, rw - 0.1, 0.012, y + 0.03, 0.004, '#9aa3a7')
+    // Revestimiento de cerámica hasta 1,5 m en las paredes de adentro
+    X(uOut - out * 0.01, D / 2, 0.02, D - 0.2, y, 1.5, TILE)
+    X(uMid + out * 0.01, D / 2, 0.02, D - 0.2, y, 1.5, TILE)
+    X(uc, D - TH - 0.01, rw, 0.02, y, 1.5, TILE)
+    // Frente con la puerta al medio (hueco 1,0 m)
+    const g0 = uc - 0.5
+    const g1 = uc + 0.5
+    X((a0 + g0) / 2, TH / 2, g0 - a0, TH, y, H, WALL)
+    X((g1 + a1) / 2, TH / 2, a1 - g1, TH, y, H, WALL)
+    X(uc, TH / 2, 1.0, TH, y + 2.15, H - 2.15, WALL)
+    X(uc, TH / 2 + 0.01, 1.1, TH + 0.02, y + 2.1, 0.06, '#8d9196')
+    // Mampara de vista detrás de la puerta (no se ve adentro desde el hall)
+    X(uc - out * 0.4, 1.05, 1.6, 0.06, y + 0.15, 1.95, PART)
+    const [sx, sz] = P(uc, -0.03)
     L.signs.push({ ...T.W(sx, sz), y: y + 2.42, ry: face, w: 1.5, h: 0.32, text: txt, bg: ba ? '#161718' : col, fg: '#ffffff', ...(ba ? { ba: true } : {}) })
-    // 2 cubículos contra el fondo (puertas entornadas) con inodoro y depósito
-    const sw = Math.min(1.1, (rw - 0.2) / 2)
-    for (let k = 0; k < 2; k++) {
-      const su = uc + Math.sign(-uc) * (rw / 2 - sw * (k + 0.5)) 
-      const v0 = D - 1.5
-      X(su - Math.sign(-uc) * (sw / 2), D - 0.75, 0.04, 1.5, y + 0.12, 1.9, '#9fa8ad')
-      X(su + sw * 0.18, v0, sw * 0.6, 0.04, y + 0.12, 1.9, '#9fa8ad')
-      L.cyls.push({ ...T.W(...P(su, D - 0.5)), y, r: 0.2, h: 0.42, color: '#f4f4f2' })
-      X(su, D - 0.2, 0.45, 0.18, y + 0.42, 0.4, '#f4f4f2')
+    // Cubículos contra el fondo
+    const CD = 1.55
+    const v0 = D - TH - CD
+    const nC = Math.max(1, Math.floor((rw - (men ? 0 : 0)) / 1.0))
+    const cw = rw / nC
+    for (let k = 0; k < nC; k++) {
+      const c0 = a0 + k * cw
+      const cu = c0 + cw / 2
+      if (k > 0) X(c0, D - TH - CD / 2, 0.04, CD, y + 0.15, 1.9, PART)
+      // Frente del cubículo: parantes a los costados de la puerta + dintel
+      const dw = Math.min(0.68, cw - 0.2)
+      const p0 = cu - dw / 2
+      const p1 = cu + dw / 2
+      X((c0 + p0) / 2, v0, p0 - c0, 0.04, y + 0.15, 1.9, PART)
+      X((p1 + c0 + cw) / 2, v0, c0 + cw - p1, 0.04, y + 0.15, 1.9, PART)
+      // Puerta abierta hacia adentro, pegada al tabique (con manija y cerradura libre/ocupado)
+      X(p1 - 0.02, v0 + dw / 2, 0.03, dw, y + 0.15, 1.85, '#8e9aa1')
+      X(p1 - 0.05, v0 + dw - 0.06, 0.03, 0.03, y + 1.0, 0.12, CHROME)
+      // Inodoro: taza, asiento, tapa levantada, mochila con botón; portarrollo en el tabique
+      const tv = D - TH - 0.45
+      Cy(cu, tv, y, 0.17, 0.38, PORC)
+      Cy(cu, tv - 0.04, y + 0.38, 0.2, 0.04, '#fafafa')
+      X(cu, D - TH - 0.24, 0.38, 0.03, y + 0.42, 0.4, '#fafafa')
+      X(cu, D - TH - 0.1, 0.44, 0.18, y + 0.42, 0.42, PORC)
+      X(cu, D - TH - 0.1, 0.08, 0.1, y + 0.845, 0.01, CHROME)
+      X(c0 + 0.05, D - TH - 0.7, 0.03, 0.14, y + 0.7, 0.14, CHROME)
+      Cy(c0 + 0.1, D - TH - 0.7, y + 0.66, 0.06, 0.1, '#ffffff')
+      ;(L.lightBoxes ||= []).push({ ...T.W(...P(cu, D - TH - CD / 2)), y: y + H - 0.08, w: 0.3, d: 0.3, h: 0.04, ry: ry0 })
     }
-    // Mesada con 2 bachas y espejo contra la pared del medio (lado de adentro del bloque)
-    // (contra la pared de afuera, al fondo: los cubículos van del lado del medio y la puerta adelante)
-    const mu = uc + Math.sign(uc) * (rw / 2 - 0.27)
-    const mv = D - 0.8
-    X(mu, mv, 0.46, 1.2, y + 0.82, 0.08, '#d8d2c6')
-    for (const q of [-0.3, 0.3]) L.cyls.push({ ...T.W(...P(mu, mv + q)), y: y + 0.78, r: 0.15, h: 0.1, color: '#ffffff' })
-    X(mu + Math.sign(uc) * 0.21, mv, 0.02, 1.2, y + 1.15, 0.9, '#cfe3ee')
-    const [lx, lz] = P(uc, D / 2)
-    ;(L.lightBoxes ||= []).push({ ...T.W(lx, lz), y: y + H - 0.08, w: 0.6, d: 0.6, h: 0.05, ry: ry0 })
+    // Piletas: mesada contra la pared de afuera entre la puerta y los cubículos, bachas con grifería, espejo corrido
+    // con luz arriba, dispenser de jabón
+    const s0 = 1.5
+    const s1 = v0 - 0.5
+    const sL = s1 - s0
+    if (sL > 0.9) {
+      const mu = uOut - out * 0.28
+      X(mu, (s0 + s1) / 2, 0.56, sL, y + 0.82, 0.06, '#d8d2c6')
+      X(mu, (s0 + s1) / 2, 0.5, sL, y + 0.12, 0.7, '#9b8a74')
+      const nS = Math.max(1, Math.floor(sL / 0.75))
+      for (let k = 0; k < nS; k++) {
+        const sv = s0 + (k + 0.5) * (sL / nS)
+        Cy(mu + out * 0.02, sv, y + 0.8, 0.17, 0.09, '#ffffff')
+        X(uOut - out * 0.06, sv, 0.12, 0.04, y + 0.88, 0.2, CHROME)
+        X(uOut - out * 0.13, sv, 0.12, 0.03, y + 1.06, 0.03, CHROME)
+        X(uOut - out * 0.05, sv + 0.22, 0.06, 0.08, y + 1.1, 0.16, '#e6e6e6')
+      }
+      X(uOut - out * 0.025, (s0 + s1) / 2, 0.02, sL, y + 1.05, 1.0, '#b8cdd6')
+      X(uOut - out * 0.03, (s0 + s1) / 2, 0.015, sL + 0.06, y + 1.02, 0.03, CHROME)
+      L.lightBoxes.push({ ...T.W(...P(uOut - out * 0.06, (s0 + s1) / 2)), y: y + 2.12, w: ax === 'z' ? 0.06 : sL, d: ax === 'z' ? sL : 0.06, h: 0.05, ry: ry0 })
+      // Secamanos y cesto después de las piletas
+      X(uOut - out * 0.1, s0 - 0.35, 0.18, 0.3, y + 1.15, 0.32, '#e8e8e8')
+      Cy(uOut - out * 0.25, s0 - 0.75, y, 0.18, 0.6, '#5f6368')
+    }
+    if (men) {
+      // Mingitorios con separadores en la pared del medio
+      const m0 = 1.6
+      const m1 = v0 - 0.4
+      const nU = m1 - m0 > 0.7 ? Math.floor((m1 - m0) / 0.75) : 0
+      for (let k = 0; k < nU; k++) {
+        const mv = m0 + (k + 0.5) * ((m1 - m0) / nU)
+        const mu = uMid + out * 0.17
+        X(mu, mv, 0.32, 0.4, y + 0.45, 0.62, PORC)
+        X(mu + out * 0.06, mv, 0.22, 0.3, y + 0.5, 0.36, '#dfe4e6')
+        X(uMid + out * 0.04, mv, 0.04, 0.05, y + 1.07, 0.35, CHROME)
+        X(uMid + out * 0.08, mv, 0.08, 0.08, y + 1.35, 0.1, CHROME)
+        if (k < nU - 1) X(uMid + out * 0.25, mv + (m1 - m0) / nU / 2, 0.45, 0.03, y + 0.55, 0.9, PART)
+      }
+    } else {
+      // Cambiador de bebés rebatible en la pared del medio
+      const mv = (1.6 + v0) / 2
+      X(uMid + out * 0.42, mv, 0.8, 0.9, y + 0.85, 0.08, '#f2f2f0')
+      X(uMid + out * 0.05, mv, 0.1, 0.9, y + 0.7, 0.3, '#c9ced3')
+      X(uMid + out * 0.02, mv, 0.02, 0.5, y + 1.3, 0.35, '#f8bbd0')
+    }
+    for (const lv of [D * 0.3, D * 0.62]) L.lightBoxes.push({ ...T.W(...P(uc, lv)), y: y + H - 0.08, w: 0.6, d: 0.6, h: 0.05, ry: ry0 })
   }
-  // Cartel general arriba del bloque
   const [bx, bz] = P(0, -0.04)
   L.signs.push({ ...T.W(bx, bz), y: y + H - 0.02 + 0.3, ry: face, w: 2.4, h: 0.4, text: '🚻 BAÑOS', bg: ba ? '#161718' : '#1f3a5f', fg: '#ffffff', ...(ba ? { ba: true } : {}) })
 }
@@ -9937,110 +10014,61 @@ function taxiRank(L, P, ry, cx, cz, len, y, walk = -1, D = 6.5) {
 }
 // Lugares importantes sin parada propia: estación central de tren y puerto de cruceros → dársena delante del frente
 // (si no entra ahí porque la calle está encima, a un costado); el aeropuerto la pone solo (airport())
-function addTaxiRanks(L, doc) {
-  const inRoad = L.__inRoad || (L.__inRoad = makeInRoad(L))
-  // (al final: árboles encima de cualquier parada, también la del aeropuerto, se sacan)
-  const clearTrees = () => {
-    const Z = (L.taxiRanks || []).map((t) => t.zone)
-    if (Z.length) L.trees = L.trees.filter((t) => !Z.some((z) => inRect(z, t.x, t.z, 1.5)))
+// Parada de taxis puesta a mano (Transporte › Taxis, 2/1/2027 "sacala de todos lados y yo la instalo"): dársena
+// pegada al cordón de la calle visible más cercana al clic (≤ 30 m), del lado del clic, del largo de la variante
+// (corta 18 m / mediana 30 / larga 42). Sin calle cerca: queda suelta donde se hizo el clic, con su giro
+function taxiStand(L, id, p) {
+  const len = { corta: 18, mediana: 30, larga: 42 }[p.variant] || 30
+  const D = 3.4
+  const y = p.y ?? 0
+  const rn = roadNear(L, p.x, p.z, true, 30)
+  const zoneClear = (zone) => {
+    L.boxes = L.boxes.filter((b) => !(inRect(zone, b.x, b.z) && b.h < 3.2 && Math.max(b.w, b.d) < 2.6 && !b.grd && !b.keep))
+    L.lamps = L.lamps.filter((l) => l.bare || !inRect(zone, l.x, l.z))
+    L.trees = L.trees.filter((q) => !inRect(zone, q.x, q.z, 1))
   }
-  for (const [id, p] of Object.entries(doc.places || {})) {
-    const ok = (p.type === 'tren' && (p.variant || 'central') === 'central') || (p.type === 'puerto' && (p.variant || 'cruceros') === 'cruceros')
-    if (!ok) continue
-    const h = (L.hits || []).find((q) => q.id === id)
-    if (!h) continue
-    const y = p.y ?? h.y ?? 0
-    const len = 30
-    // Dársena pegada al cordón de la calle visible más cercana al edificio (2/1/2027, captura x32 "ordená ese lío de
-    // los taxis: que quede todo bien unido, calles, paso peatonal"): los taxis se arriman desde el carril, detrás
-    // vereda con refugio y camino de baldosas hasta el frente
-    const c0 = Math.cos(h.ry || 0)
-    const s0 = Math.sin(h.ry || 0)
-    const PL = (lx, lz) => ({ x: h.x + c0 * lx + s0 * lz, z: h.z - s0 * lx + c0 * lz })
-    let best = null
-    for (const [lx, lz] of [[0, h.d / 2 + 2], [h.w / 2 + 2, 0], [-h.w / 2 - 2, 0], [0, -h.d / 2 - 2]]) {
-      const Q = PL(lx, lz)
-      const rn = roadNear(L, Q.x, Q.z, true, 70)
-      if (!rn || rn.lane === 'tren' || /autopista|autovia/.test(rn.kind || '')) continue
-      // calle a la altura de la estación (no una en trinchera o elevada al lado)
-      if (Math.abs(rn.yAt(rn.closest.x, rn.closest.z) - y) > 1.5) continue
-      if (!best || rn.dist < best.rn.dist) best = { rn, Q, front: lz > 0 && !lx }
-    }
-    let done = false
-    if (best) {
-      const { rn } = best
-      const pts = rn.pts
-      // tramo más cercano y su rumbo
-      let si = 0
-      let bd = Infinity
-      for (let i = 0; i < pts.length - 1; i++) {
-        const A = pts[i]
-        const B2 = pts[i + 1]
-        const dx = B2.x - A.x
-        const dz = B2.z - A.z
-        const t = Math.max(0, Math.min(1, ((rn.closest.x - A.x) * dx + (rn.closest.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
-        const dd = Math.hypot(A.x + dx * t - rn.closest.x, A.z + dz * t - rn.closest.z)
-        if (dd < bd) (bd = dd), (si = i)
-      }
-      const A = pts[si]
-      const B2 = pts[si + 1]
-      const lA = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
-      let t = { x: (B2.x - A.x) / lA, z: (B2.z - A.z) / lA }
-      let n = { x: -t.z, z: t.x }
-      if ((h.x - rn.closest.x) * n.x + (h.z - rn.closest.z) * n.z < 0) n = { x: -n.x, z: -n.z }
-      t = { x: n.z, z: -n.x }
-      const ry = Math.atan2(n.x, n.z)
-      const half = rn.half
-      const D = 3.4
-      for (const sh of [0, 8, -8, 16, -16, 24, -24, 32, -32]) {
-        const O = { x: rn.closest.x + t.x * sh, z: rn.closest.z + t.z * sh }
-        const P = (lx, lz) => ({ x: O.x + t.x * lx + n.x * lz, z: O.z + t.z * lx + n.z * lz })
-        const yR = rn.yAt(O.x, O.z)
-        let bad = false
-        for (let u = -len / 2 - 2; u <= len / 2 + 2 && !bad; u += 2)
-          for (const v of [half + 0.6, half + D / 2, half + D + 0.5, half + D + 1.3]) {
-            const q = P(u, v)
-            const k = inRoad(q.x, q.z, yR, rn.key, 0.2)
-            if (k) bad = 'calle ' + k
-            else if ((L.hits || []).some((o) => (o.h || 0) > 1.5 && !(o.id === id && v > half + D) && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z))) bad = 'hit ' + (L.hits.find((o) => (o.h || 0) > 1.5 && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z)).id)
-            if (bad && import.meta.env.DEV) (L.__taxiWhy ||= []).push(id + ' sh' + sh + ' u' + u + ' v' + v.toFixed(1) + ' ' + bad)
-            if (bad) break
-          }
-        if (bad) continue
-        // Altura de la dársena: arriba de lo bajo que ya hay ahí (vereda, explanada), mínimo vereda
-        const zone = { ...P(0, half + (D + 3) / 2), ry, w: len + 4, d: D + 3 }
-        let top = yR + SIDEWALK_H + 0.01
-        for (const b of L.boxes) if (b.h < 0.8 && b.y + b.h > yR - 0.2 && b.y + b.h < yR + 0.6 && inRect(zone, b.x, b.z, Math.max(b.w, b.d) / 2)) top = Math.max(top, b.y + b.h + 0.01)
-        // Lo chico que quede encima (bolardos, bancos, bicicleteros, faroles, árboles) se saca
-        const zone2 = { ...zone, w: len + 4, d: D + 3.4 }
-        L.boxes = L.boxes.filter((b) => !(inRect(zone2, b.x, b.z) && b.h < 3.2 && Math.max(b.w, b.d) < 2.6 && !b.grd))
-        L.lamps = L.lamps.filter((l) => l.bare || !inRect(zone2, l.x, l.z))
-        L.trees = L.trees.filter((q) => !inRect(zone2, q.x, q.z, 1))
-        taxiRank(L, P, ry, 0, half + D / 2, len, top - 0.08, 1, D)
-        // Rampita del cordón (de la calzada a la dársena) a lo largo
-        const dh = top - yR
-        L.boxes.push({ ...P(0, half + 0.35), y: yR + dh / 2 - 0.05, w: len - 1, d: 0.9, h: 0.1, ry, rx: -Math.atan(dh / 0.9), color: '#3a3c40', keep: true })
-        // Camino de baldosas de la vereda de la parada al frente del edificio (si no está pegado)
-        const st = P(len / 2 - 5, half + D + 1.5)
-        const Fr = PL(0, h.d / 2 + 0.5)
-        const lw = Math.hypot(Fr.x - st.x, Fr.z - st.z)
-        if (lw > 3) {
-          let cross = false
-          for (let k = 1; k < lw; k += 2) if (inRoad(st.x + ((Fr.x - st.x) * k) / lw, st.z + ((Fr.z - st.z) * k) / lw, yR, null, 0.2)) cross = true
-          if (!cross) {
-            L.boxes.push({ x: (st.x + Fr.x) / 2, z: (st.z + Fr.z) / 2, y: top - 0.3, w: 2.4, d: lw, h: 0.3 + 0.14, ry: Math.atan2(Fr.x - st.x, Fr.z - st.z), color: '#c9c3b8', keep: true })
-            ;(L.walkLinks ||= []).push([{ ...st, y: top + 0.15 }, { ...Fr, y: y + 0.15 }])
-          }
-        }
-        const last = L.driveAreas[L.driveAreas.length - 1]
-        if (last?.taxi) last.noAuto = true
-        done = true
-        break
-      }
-    }
-    if (!done) L.__taxiMiss = (L.__taxiMiss || 0) + 1
+  if (!rn || rn.lane === 'tren') {
+    const c = Math.cos(p.ry || 0)
+    const s = Math.sin(p.ry || 0)
+    const P = (lx, lz) => ({ x: p.x + c * lx + s * lz, z: p.z - s * lx + c * lz })
+    zoneClear({ ...P(0, 0), ry: p.ry || 0, w: len + 4, d: D + 4 })
+    taxiRank(L, P, p.ry || 0, 0, -1.5, len, y + 0.12, 1, D)
+    L.hits.push({ id, x: p.x, y, z: p.z, w: len, d: D + 3, h: 3, ry: p.ry || 0 })
+    return
   }
-  clearTrees()
+  const pts = rn.pts
+  let si = 0
+  let bd = Infinity
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = pts[i]
+    const B2 = pts[i + 1]
+    const dx = B2.x - A.x
+    const dz = B2.z - A.z
+    const t = Math.max(0, Math.min(1, ((rn.closest.x - A.x) * dx + (rn.closest.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+    const dd = Math.hypot(A.x + dx * t - rn.closest.x, A.z + dz * t - rn.closest.z)
+    if (dd < bd) (bd = dd), (si = i)
+  }
+  const A = pts[si]
+  const B2 = pts[si + 1]
+  const lA = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
+  let n = { x: -(B2.z - A.z) / lA, z: (B2.x - A.x) / lA }
+  if ((p.x - rn.closest.x) * n.x + (p.z - rn.closest.z) * n.z < 0) n = { x: -n.x, z: -n.z }
+  const t = { x: n.z, z: -n.x }
+  const ry = Math.atan2(n.x, n.z)
+  const half = rn.half
+  const O = rn.closest
+  const P = (lx, lz) => ({ x: O.x + t.x * lx + n.x * lz, z: O.z + t.z * lx + n.z * lz })
+  const yR = rn.yAt(O.x, O.z)
+  const zone = { ...P(0, half + (D + 3) / 2), ry, w: len + 4, d: D + 3 }
+  let top = yR + SIDEWALK_H + 0.01
+  for (const b of L.boxes) if (b.h < 0.8 && b.y + b.h > yR - 0.2 && b.y + b.h < yR + 0.6 && inRect(zone, b.x, b.z, Math.max(b.w, b.d) / 2)) top = Math.max(top, b.y + b.h + 0.01)
+  zoneClear({ ...zone, d: D + 3.4 })
+  taxiRank(L, P, ry, 0, half + D / 2, len, top - 0.08, 1, D)
+  L.hits.push({ id, ...P(0, half + D / 2 + 1.5), y: top, w: len, d: D + 3, h: 3, ry })
+  const dh = top - yR
+  L.boxes.push({ ...P(0, half + 0.35), y: yR + dh / 2 - 0.05, w: len - 1, d: 0.9, h: 0.1, ry, rx: -Math.atan(dh / 0.9), color: '#3a3c40', keep: true })
+  const last = L.driveAreas[L.driveAreas.length - 1]
+  if (last?.taxi) last.noAuto = true
 }
 
 function connectDriveAreas(L, doc) {
@@ -12027,10 +12055,16 @@ function station(rnd, p, L, id) {
       for (let lz = z0 + 2; lz + 5 < d / 2 - 1.5; lz += 6) {
         const sx = s2 * (w / 2 - 2.1)
         // Baños públicos (2/1/2027) en el 1.er lugar de cada costado (cerca de los andenes), puerta mirando al hall
-        if (slot++ === 0) {
-          publicToilets(L, T, p, sx, lz + 2.5, 5.6, 3, y + 0.15, 'x', -s2, false)
+        // (el doble de grande desde el 2/1/2027: ocupa los 2 primeros lugares, 11,2 × 6 m)
+        if (slot === 0) {
+          const big = lz + 11.6 < d / 2 - 1.5
+          if (big) publicToilets(L, T, p, s2 * (w / 2 - 0.6 - 3), lz + 5.6, 11.2, 6, y + 0.15, 'x', -s2, false)
+          else publicToilets(L, T, p, sx, lz + 2.5, 5.6, 3, y + 0.15, 'x', -s2, false)
+          slot += big ? 2 : 1
+          if (big) lz += 6
           continue
         }
+        slot++
         const [txt, col] = SHOPS[si++ % SHOPS.length]
         B(sx, lz + 2.5, 3, 5.6, y + 0.15, 3.6, '#efe9df')
         B(sx - s2 * 1.52, lz + 2.5, 0.06, 4.4, y + 0.4, 2.6, '#9fc4d6')
@@ -12230,8 +12264,8 @@ function station(rnd, p, L, id) {
     // Baños públicos contra la pared del fondo (en el medio: el ascensor está en un nicho a x ≈ ±8,6) y bancos en los
     // costados y a los lados de los baños
     {
-      const zb = -hd / 2 + TH + 1.3
-      publicToilets(L, T, p, 0, zb, Math.min(8, w - 12), 2.6, y, 'z', 1, true)
+      const zb = -hd / 2 + TH + 2.6
+      publicToilets(L, T, p, 0, zb, Math.min(12, w - 12), 5.2, y, 'z', 1, true)
       for (const sd of [-1, 1]) {
         for (const lz of [-1.6, 1.6]) benchSeat(L, T, sd * (w / 2 - TH - 0.45), lz, 2.4, y, 'x', -sd)
         benchSeat(L, T, sd * (w / 2 - 3.4), -hd / 2 + TH + 0.45, 2.4, y, 'z', 1)
@@ -15051,7 +15085,6 @@ function airport(rnd, p, L, id) {
     for (const [A, Bn, half] of [[Ng, Nc, 7], [Nl, Nc, 7], [Nc, Nr, 7]])
       L.roads.push({ key: A.k + '|' + Bn.k, pts: [{ x: A.x, y: yy, z: A.z }, { x: Bn.x, y: yy, z: Bn.z }], half, hidden: true, a: A.k, b: Bn.k, air: true })
     // Parada de taxis (2/1/2027) a continuación de la calle de ascenso, del lado de la terminal
-    taxiRank(L, P, p.ry, tw / 2 + 20 + (big ? 20 : 15), roadZ - 0.5, big ? 36 : 26, y + 0.12, -1)
     // Luces y carteles (pedido 27/12: la calle y la playa estaban a oscuras y sin indicaciones)
     const lamp = (lx, lz) => L.lamps.push({ ...P(lx, lz), y: y + 0.1 })
     // Cartel con 2 postes detrás; mira a local +z (hacia quien llega desde el portón) salvo face = −1

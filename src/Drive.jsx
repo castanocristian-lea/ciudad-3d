@@ -4,7 +4,8 @@ import * as THREE from 'three'
 import { CAR_KINDS, EMERGENCY, carGeos, materials, sameCar } from './city/materials'
 import { audio as getAudio, makeEngine, makeSiren } from './city/sound'
 import { NAV } from './Navigation'
-import { live } from './city/Traffic'
+import { live, signalLight } from './city/Traffic'
+import { signalAxis } from './city/layout'
 import { cityUniforms } from './city/materials'
 
 // Manejar un auto por la ciudad, desde adentro (o desde atrás con C).
@@ -295,6 +296,31 @@ export function Drive({ car, roads, layout, onExit, ride }) {
   }, [car])
 
   const rideRef = useRef(null)
+  // Taxi con pasajero (2/1/2027 "no respeta semáforos ni señales"): esquinas con semáforo (4+ calles, como Traffic) y
+  // señales (pare, ceda, velocidad, escuela, lomo, semáforo suelto) en una grilla de 32 m
+  const rules = useMemo(() => {
+    const at = new Map()
+    for (const r of roads || []) {
+      if (r.rail || r.kind === 'peatonal' || r.lane === 'tren' || !r.pts?.length) continue
+      for (const [k, q] of [[r.a, r.pts[0]], [r.b, r.pts[r.pts.length - 1]]]) {
+        if (k == null) continue
+        const o = at.get(k) || { x: q.x, z: q.z, y: q.y ?? 0, n: 0, r: 0, hwy: false }
+        o.n++
+        o.r = Math.max(o.r, r.half || 4)
+        if (/autopista|autovia/.test(r.kind || '')) o.hwy = true
+        at.set(k, o)
+      }
+    }
+    const G = new Map()
+    const put = (o) => {
+      const key = Math.floor(o.x / 32) * 100003 + Math.floor(o.z / 32)
+      if (!G.has(key)) G.set(key, [])
+      G.get(key).push(o)
+    }
+    for (const o of at.values()) if (o.n >= 4 && !o.hwy) put({ ...o, light: true })
+    for (const sg of layout?.trafficSigns || []) if (['pare', 'ceda', 'velocidad', 'escuela', 'lomo', 'semaforo'].includes(sg.kind)) put({ ...sg, y: sg.y, sign: true })
+    return (x, z) => G.get(Math.floor(x / 32) * 100003 + Math.floor(z / 32)) || []
+  }, [roads, layout])
   useEffect(() => {
     if (!car?.ride) return
     Object.assign(taxiLive, { fare: TAXI_FARE.base, km: 0, waitS: 0, state: 'esperando', dest: null })
@@ -486,6 +512,46 @@ export function Drive({ car, roads, layout, onExit, ride }) {
         const dA = Math.abs(Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1)))
         let vt = dA > 0.9 ? 5 : dA > 0.45 ? 8 : dA > 0.2 ? 11 : 14
         vt = Math.min(vt, Math.sqrt(2 * 2.5 * Math.max(0, R.total - R.s - 0.4)))
+        if (R.limit) vt = Math.min(vt, R.limit)
+        // Semáforos y señales por delante, sobre el recorrido
+        {
+          const seen = new Set()
+          const t = live.t
+          for (let dd = 2; dd <= 48; dd += 2) {
+            const q = trackAt(R, R.s + dd)
+            const qn = trackAt(R, R.s + dd + 2)
+            const hd = Math.atan2(qn.x - q.x, qn.z - q.z)
+            for (const o of rules(q.x, q.z)) {
+              if (seen.has(o)) continue
+              if (o.light) {
+                if (Math.hypot(o.x - q.x, o.z - q.z) > o.r + 1.5) continue
+                seen.add(o)
+                const stop = dd - (o.r + 4)
+                const li = signalLight(signalAxis(hd), t)
+                if (li !== 'g' && stop > -0.5 && !(li === 'y' && stop < 3)) vt = Math.min(vt, Math.max(0, stop) * 0.9)
+                continue
+              }
+              if (Math.hypot(o.x - q.x, o.z - q.z) > 7) continue
+              seen.add(o)
+              // La chapa mira a los que llegan (semáforo suelto: los dos sentidos)
+              if (o.kind !== 'semaforo' && o.kind !== 'lomo' && o.fy != null && Math.cos(o.fy - (hd + Math.PI)) < 0.3) continue
+              const rem = dd
+              if (o.kind === 'semaforo') {
+                const li = signalLight(o.axis, t)
+                if (li !== 'g' && rem > 1 && !(li === 'y' && rem < 6)) vt = Math.min(vt, Math.max(0, rem - 3) * 0.9)
+              } else if (o.kind === 'pare' && R.passed !== o) {
+                vt = Math.min(vt, Math.max(0, rem - 2) * 0.8)
+                if (rem < 5 && R.v < 0.4) {
+                  R.waitT = (R.waitT || 0) + k
+                  if (R.waitT > 1.6) (R.passed = o), (R.waitT = 0)
+                }
+              } else if (o.kind === 'ceda' && rem < 22) vt = Math.min(vt, 3.5 + rem * 0.3)
+              else if (o.kind === 'velocidad' && rem < 8) R.limit = o.limit || null
+              else if (o.kind === 'escuela' && rem < 30) vt = Math.min(vt, 5.5)
+              else if (o.kind === 'lomo' && rem < 20) vt = Math.min(vt, 2.8 + rem * 0.3)
+            }
+          }
+        }
         const fx0 = Math.sin(s.yaw)
         const fz0 = Math.cos(s.yaw)
         for (const c of live.cars || []) {
