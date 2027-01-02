@@ -2172,7 +2172,70 @@ export function buildLayout(doc) {
   // parte (también subte, estacionamientos, estaciones de servicio) con un poste o caja asomando delante se adelanta
   unhideSigns(L)
   supportSigns(L, doc)
+  shapeBenches(L, doc)
   return L
+}
+
+// Bancos de verdad (2/1/2027, captura x36 "los asientos en las estaciones están flotando"): toda caja marrón de banco
+// (#7a5a3a, 0,4–0,55 m de alto, 0,4–0,65 × 1,4–4,5 m) pasa a banco con tablas y patas, apoyado en el piso real de
+// abajo (la caja más alta que lo contiene con techo hasta 1,6 m abajo / 0,35 arriba, o el terreno). L.seats =
+// lugares para sentarse {x, y (asiento), z, ax (rumbo del largo), len}
+function shapeBenches(L, doc) {
+  const G = new Map()
+  const key = (x, z) => Math.floor(x / 16) * 100003 + Math.floor(z / 16)
+  const floors = []
+  for (const list of [L.boxes, L.paved || [], L.subBoxes || []])
+    for (const b of list) {
+      if (Math.min(b.w, b.d) < 1 || b.rx) continue
+      floors.push(b)
+      const r = Math.hypot(b.w, b.d) / 2
+      for (let gx = Math.floor((b.x - r) / 16); gx <= Math.floor((b.x + r) / 16); gx++)
+        for (let gz = Math.floor((b.z - r) / 16); gz <= Math.floor((b.z + r) / 16); gz++) {
+          const k = gx * 100003 + gz
+          if (!G.has(k)) G.set(k, [])
+          G.get(k).push(b)
+        }
+    }
+  const out = []
+  const seats = []
+  for (const b of L.boxes) {
+    const lo = Math.min(b.w, b.d)
+    const hi = Math.max(b.w, b.d)
+    if (b.color !== '#7a5a3a' || b.h < 0.4 || b.h > 0.55 || lo < 0.4 || lo > 0.65 || hi < 1.4 || hi > 4.5 || b.rx) {
+      out.push(b)
+      continue
+    }
+    let fl = -Infinity
+    for (const f of G.get(key(b.x, b.z)) || []) {
+      if (f === b) continue
+      const top = f.y + f.h
+      if (top > b.y + 0.35 || top < b.y - 1.6) continue
+      if (inRect({ ...f, ry: f.ry || 0 }, b.x, b.z)) fl = Math.max(fl, top)
+    }
+    if (fl === -Infinity) {
+      const g = heightAt(doc.terrain, b.x, b.z)
+      fl = Math.abs(g - b.y) < 1.6 ? g : b.y
+    }
+    const ry = b.ry || 0
+    const c = Math.cos(ry)
+    const sn = Math.sin(ry)
+    const alongX = b.w >= b.d
+    const dir = alongX ? { x: c, z: -sn } : { x: sn, z: c }
+    const nrm = { x: dir.z, z: -dir.x }
+    const at = (u, v) => ({ x: b.x + dir.x * u + nrm.x * v, z: b.z + dir.z * u + nrm.z * v })
+    const bx = (u, v, len, wid, y, h, color) => out.push({ ...at(u, v), y, w: alongX ? len : wid, d: alongX ? wid : len, h, ry, color })
+    const sy = fl + 0.42
+    // 3 tablas del asiento con luz entre medio, patas de hierro en las puntas con travesaño
+    for (const v of [-lo / 3, 0, lo / 3]) bx(0, v, hi, lo / 3 - 0.03, sy, 0.045, '#7a5a3a')
+    for (const e of [-1, 1]) {
+      const u = e * (hi / 2 - 0.18)
+      for (const v of [-lo / 2 + 0.06, lo / 2 - 0.06]) bx(u, v, 0.06, 0.05, fl, 0.42, '#3a3d42')
+      bx(u, 0, 0.05, lo - 0.08, sy - 0.05, 0.05, '#3a3d42')
+    }
+    seats.push({ x: b.x, y: sy + 0.045, z: b.z, ax: Math.atan2(dir.x, dir.z), len: hi, wid: lo })
+  }
+  L.boxes = out
+  L.seats = [...(L.seats0 || []), ...seats]
 }
 
 // Ningún cartel en el aire (2/1/2027, captura x27 "otra vez carteles en el aire", regla para siempre): cada cartel
@@ -5814,6 +5877,9 @@ function benchSeat(L, T, lx, lz, len, y, ax, s) {
   const bx = ax === 'x' ? lx - s * 0.22 : lx
   const bz = ax === 'z' ? lz - s * 0.22 : lz
   L.boxes.push(T.box(bx, bz, ax === 'z' ? len : 0.05, ax === 'z' ? 0.05 : len, y + 0.55, 0.45, '#7a5a3a'))
+  // Lugar para sentarse (mirando hacia adelante del respaldo)
+  const R0 = T.ry || 0
+  ;(L.seats0 ||= []).push({ ...T.W(lx, lz), y: y + 0.48, ax: ax === 'z' ? R0 + Math.PI / 2 : R0, len, wid: 0.5, face: ax === 'z' ? R0 + (s > 0 ? 0 : Math.PI) : R0 + (s > 0 ? Math.PI / 2 : -Math.PI / 2) })
 }
 
 function ticketMachine(L, T, lx, lz, y, ry0 = 0) {

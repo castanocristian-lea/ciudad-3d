@@ -63,6 +63,10 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
   const hintRef = useRef(null)
   const [liftHint, setLiftHint] = useState(null)
   const liftRef = useRef(null)
+  // Sentarse (2/1/2027): Enter junto a un banco (L.seats vía net.seats) = sentarse; Enter o caminar = pararse
+  const [seatHint, setSeatHint] = useState(null)
+  const seatRef = useRef(null)
+  const sitRef = useRef(null)
   const hintT = useRef(0)
   const { camera, gl, controls } = useThree()
   const keys = useRef(new Set())
@@ -146,6 +150,21 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     const kd = (e) => {
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return
       if (e.key === 'Escape') return onExit()
+      if (e.key === 'Enter' && avRef.current && (sitRef.current || seatRef.current) && !liftRef.current) {
+        const f = feet.current
+        if (sitRef.current) {
+          const S = sitRef.current
+          sitRef.current = null
+          if (f) (f.x = S.x + Math.sin(S.ry) * 0.75), (f.z = S.z + Math.cos(S.ry) * 0.75)
+        } else if (f) {
+          const q = seatRef.current
+          sitRef.current = { x: q.x, z: q.z, y: q.y, ry: q.ry }
+          f.x = q.x
+          f.z = q.z
+        }
+        if (crowd.me) crowd.me.sit = !!sitRef.current
+        return
+      }
       // Enter junto a un ascensor: llamarlo / mandarlo al otro piso
       if (e.key === 'Enter' && liftRef.current) return pressLift(liftRef.current)
       // Enter = subirse al tranvía/tren detenido al lado (de pasajero)
@@ -253,6 +272,40 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
     }
+    // Sentado: quieto en el banco; si quiere caminar, primero se para
+    if (sitRef.current) {
+      const S = sitRef.current
+      if (mv.lengthSq() > 0) {
+        sitRef.current = null
+        f.x = S.x + Math.sin(S.ry) * 0.75
+        f.z = S.z + Math.cos(S.ry) * 0.75
+      } else {
+        f.x = S.x
+        f.z = S.z
+      }
+    }
+    if (hintT.current === 0 && avRef.current) {
+      let best = null
+      if (!sitRef.current)
+        for (const q of netRef.current?.seats || []) {
+          if (Math.abs(q.x - f.x) > 4 || Math.abs(q.z - f.z) > 4 || Math.abs(q.y - 0.45 - f.y) > 1.2) continue
+          const ux = Math.sin(q.ax)
+          const uz = Math.cos(q.ax)
+          const dx = f.x - q.x
+          const dz = f.z - q.z
+          const u = Math.max(-(q.len / 2 - 0.3), Math.min(q.len / 2 - 0.3, dx * ux + dz * uz))
+          const v = dx * uz - dz * ux
+          const d = Math.hypot(dx - ux * u, dz - uz * u)
+          if (d > 1.4 || (best && d >= best.d)) continue
+          // Mira hacia el lado donde está parado (o hacia adelante del respaldo)
+          const ry = q.face != null ? q.face : Math.atan2(uz * Math.sign(v || 1), -ux * Math.sign(v || 1))
+          const off = q.face != null ? 0.05 : 0
+          best = { d, x: q.x + ux * u + Math.sin(ry) * off, z: q.z + uz * u + Math.cos(ry) * off, y: q.y, ry }
+        }
+      const txt = sitRef.current ? 'pararse' : best ? 'sentarse' : ''
+      if (txt !== (seatHint?.txt || '')) setSeatHint(txt ? { txt, x: f.x, y: f.y, z: f.z } : null)
+      seatRef.current = best
+    }
     const moving = mv.lengthSq() > 0
     // Cuanto más tiempo seguido camina, más rápido va (hasta 4 veces en ~8 s); al parar vuelve al paso normal
     walkT.current = moving ? Math.min(8, walkT.current + k) : Math.max(0, walkT.current - k * 6)
@@ -312,7 +365,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     }
     if (av) {
       // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante
-      crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, pace, look: av, show: true }
+      crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, pace, look: av, show: true, sit: !!sitRef.current }
+      if (sitRef.current) Object.assign(crowd.me, { y: sitRef.current.y, ry: sitRef.current.ry, moving: false })
       const back = zoom.current
       // Techo transparente: si algo tapa a la persona desde arriba (losa, techo, piso de arriba, terreno sobre el
       // subte) y la cámara está cerca (≤ 35 m), se corta todo lo que está arriba de ese techo en 45 m alrededor;
@@ -354,6 +408,12 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     camera.rotation.order = 'YXZ'
     camera.rotation.set(look.current.pitch, look.current.yaw, 0)
   })
+  if (active && seatHint && !liftHint && !hint)
+    return (
+      <Html position={[feet.current?.x ?? seatHint.x, (feet.current?.y ?? seatHint.y) + 2.4, feet.current?.z ?? seatHint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
+        <div className="whitespace-nowrap rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white shadow-lg">⏎ Enter: {seatHint.txt} 🪑</div>
+      </Html>
+    )
   if (active && liftHint)
     return (
       <Html position={[liftHint.x, liftHint.y + 2.9, liftHint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>

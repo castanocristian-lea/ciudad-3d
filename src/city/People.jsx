@@ -294,7 +294,7 @@ export function buildWalkNet(doc, layout) {
   const homes = [...(layout?.houses || []), ...(layout?.towers || [])]
   const hs = Math.max(1, Math.floor(homes.length / 700))
   for (let i = 0; i < homes.length; i += hs) dests.push({ kind: 'home', x: homes[i].x, z: homes[i].z })
-  return { lines, bands, areas, floors, block, gy, low: lowSegs, dens: layout?.densAt, dests, holes: layout.walkHoles || [] }
+  return { lines, bands, areas, floors, block, gy, low: lowSegs, dens: layout?.densAt, dests, holes: layout.walkHoles || [], seats: layout?.seats || [] }
 }
 
 const inRect = (a, x, z, m = 0) => {
@@ -905,10 +905,13 @@ export function People({ net, enabled, onSelect, look }) {
   }, [sim])
 
   // Pose: torso (origen en la cadera), cabeza con cuello, pelo, piernas con zapato y brazos con mano (origen arriba)
-  const pose = (p, x, y, z, ry, swing, i, R) => {
+  // sit = sentado (2/1/2027): y = altura del asiento; cadera ahí, piernas 60° hacia adelante hasta el piso y manos
+  // sobre las rodillas
+  const pose = (p, x, y, z, ry, swing, i, R, sit = false) => {
     const s = p.h || 1
     const w = p.wide || 1
     const hip = 0.9 * s
+    if (sit) y -= hip - 0.06
     dummy.rotation.set(0, ry, 0)
     dummy.position.set(x, y + hip, z)
     dummy.scale.set(s * w, s, s * w)
@@ -932,7 +935,7 @@ export function People({ net, enabled, onSelect, look }) {
       dummy.rotation.set(0, ry, 0)
       dummy.scale.set(s, s, s)
       dummy.translateX(side * 0.095 * s * w)
-      dummy.rotateX(side * swing)
+      dummy.rotateX(sit ? -1.05 : side * swing)
       dummy.updateMatrix()
       R.legs.setMatrixAt(k, dummy.matrix)
       R.shoes.setMatrixAt(k, dummy.matrix)
@@ -940,7 +943,7 @@ export function People({ net, enabled, onSelect, look }) {
       dummy.position.set(x, y + 1.47 * s, z)
       dummy.rotation.set(0, ry, 0)
       dummy.translateX(side * 0.205 * s * w)
-      dummy.rotateX(-side * swing * 0.85)
+      dummy.rotateX(sit ? -0.55 : -side * swing * 0.85)
       dummy.rotateZ(side * 0.07)
       dummy.updateMatrix()
       R.arms.setMatrixAt(k, dummy.matrix)
@@ -1237,7 +1240,7 @@ export function People({ net, enabled, onSelect, look }) {
         me.t = (me.t || 0) + (M.moving ? Math.min(0.05, dt) * (M.run ? 13 : 8) * Math.sqrt(pc) : 0)
         const sw = M.moving ? Math.sin(me.t) * Math.min(1.0, (M.run ? 0.7 : 0.5) + (pc - 1) * 0.12) : 0
         const ch = me.current.children
-        pose({ ...M.look, h: M.look?.h || 1 }, M.x, M.y, M.z, M.ry, sw, 0, { body: ch[0], head: ch[1], legs: ch[2], arms: ch[3], hair: ch[4], shoes: ch[5], hands: ch[6] })
+        pose({ ...M.look, h: M.look?.h || 1 }, M.x, M.y, M.z, M.ry, sw, 0, { body: ch[0], head: ch[1], legs: ch[2], arms: ch[3], hair: ch[4], shoes: ch[5], hands: ch[6] }, !!M.sit)
         for (const c of me.current.children) c.instanceMatrix.needsUpdate = true
       }
     }
