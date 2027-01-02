@@ -11,9 +11,10 @@ import { clockMin } from './clock'
 import { lineColor } from './transit'
 import { tramLive } from './Trams'
 import { trainLive } from './Trains'
+import { lineRoutes } from './lineMap'
 
 const NEAR = 280
-const SIZE = { tram: [384, 230], train: [448, 224], central: [1024, 320], anden: [384, 140], subte: [448, 172] }
+const SIZE = { tram: [384, 230], train: [448, 224], central: [1024, 320], anden: [384, 140], subte: [768, 340] }
 const andenOf = (num, dir, nAnd) => ((num * 7 + (dir > 0 ? 0 : 3)) % Math.max(1, nAnd)) + 1
 
 // Destino que muestra el cartel: la última estación con nombre en ese sentido (las puntas sin estación se llaman
@@ -65,36 +66,115 @@ function draw(ctx, b, rows, title) {
   const now = hhmm(clockMin())
   const amber = '#ffb300'
   if (b.kind === 'subte') {
-    // Andén de subte: línea, destino y en cuántos minutos llegan los próximos dos
-    ctx.fillStyle = b.color || '#1d6fb8'
+    // Pantalla LED del andén (2/1/2027, captura x31 "pantallas LED modernas con el recorrido: qué estación sigue, cuál
+    // ya pasó, dirección"): arriba línea + destino + hora; al medio el recorrido en el sentido de este andén (ya
+    // pasadas en gris, ESTÁS AQUÍ, las que faltan en el color de la línea y la próxima resaltada); abajo los próximos
+    const col = b.color || '#1d6fb8'
+    ctx.fillStyle = '#15191e'
+    ctx.fillRect(0, 0, W, 64)
+    ctx.fillStyle = col
     ctx.beginPath()
-    ctx.arc(34, 34, 24, 0, Math.PI * 2)
+    ctx.arc(36, 32, 24, 0, Math.PI * 2)
     ctx.fill()
     ctx.fillStyle = '#ffffff'
     ctx.font = 'bold 30px sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(b.letter || '', 34, 35)
+    ctx.fillText(b.letter || '', 36, 33)
     ctx.textAlign = 'left'
-    ctx.font = 'bold 26px sans-serif'
-    ctx.fillText(('→ ' + (b.dest || '')).slice(0, 24), 70, 34)
+    ctx.font = 'bold 30px sans-serif'
+    ctx.fillText(('Hacia ' + (b.dest || '')).slice(0, 30), 74, 33)
     ctx.textAlign = 'right'
     ctx.fillStyle = '#9aa3aa'
-    ctx.font = '22px sans-serif'
-    ctx.fillText(now, W - 12, 34)
+    ctx.font = '26px sans-serif'
+    ctx.fillText(now, W - 14, 33)
     ctx.textAlign = 'left'
-    ctx.font = 'bold 34px sans-serif'
+    // Recorrido
+    const R = b.lid && lineRoutes[b.lid]
+    let names = R ? [...R.names] : []
+    const up = (t) => String(t || '').toUpperCase()
+    if (names.length && up(names[0]) === up(b.dest)) names.reverse()
+    const cur = names.findIndex((n) => up(n) === up(b.stName))
+    if (names.length >= 2 && cur >= 0) {
+      const i0 = Math.max(0, cur - 2)
+      const i1 = Math.min(names.length - 1, i0 + 7)
+      const show = names.slice(i0, i1 + 1)
+      const x0 = 40
+      const x1 = W - 40
+      const step = show.length > 1 ? (x1 - x0) / (show.length - 1) : 0
+      const yL = 200
+      const X = (k) => x0 + k * step
+      // línea: gris hasta aquí, color después
+      ctx.lineWidth = 10
+      ctx.lineCap = 'round'
+      const kc = cur - i0
+      if (kc > 0) {
+        ctx.strokeStyle = '#4a5056'
+        ctx.beginPath()
+        ctx.moveTo(X(0), yL)
+        ctx.lineTo(X(kc), yL)
+        ctx.stroke()
+      }
+      if (kc < show.length - 1) {
+        ctx.strokeStyle = col
+        ctx.beginPath()
+        ctx.moveTo(X(kc), yL)
+        ctx.lineTo(X(show.length - 1), yL)
+        ctx.stroke()
+      }
+      if (i0 > 0 || i1 < names.length - 1) {
+        ctx.fillStyle = '#6b7278'
+        ctx.font = '22px sans-serif'
+        if (i0 > 0) ctx.fillText('…', 6, yL + 7)
+        ctx.textAlign = 'right'
+        if (i1 < names.length - 1) ctx.fillText('…', W - 6, yL + 7)
+        ctx.textAlign = 'left'
+      }
+      show.forEach((n, k) => {
+        const past = k < kc
+        const here = k === kc
+        const next = k === kc + 1
+        ctx.beginPath()
+        ctx.arc(X(k), yL, here ? 14 : 9, 0, Math.PI * 2)
+        ctx.fillStyle = past ? '#4a5056' : here ? '#ffffff' : '#0b0d10'
+        ctx.fill()
+        ctx.lineWidth = 4
+        ctx.strokeStyle = past ? '#4a5056' : here ? col : col
+        ctx.stroke()
+        // nombre en diagonal arriba
+        ctx.save()
+        ctx.translate(X(k) + 4, yL - 20)
+        ctx.rotate(-0.62)
+        ctx.font = (here || next ? 'bold ' : '') + (here ? '24px' : '21px') + ' sans-serif'
+        ctx.fillStyle = past ? '#5d646a' : here ? '#ffffff' : next ? '#ffd54f' : '#cfd6dc'
+        ctx.fillText(n.slice(0, 18), 0, 0)
+        ctx.restore()
+      })
+      ctx.font = 'bold 18px sans-serif'
+      ctx.fillStyle = '#ffffff'
+      ctx.textAlign = 'center'
+      ctx.fillText('ESTÁS AQUÍ', Math.min(W - 60, Math.max(60, X(kc))), yL + 32)
+      ctx.textAlign = 'left'
+      if (kc < show.length - 1) {
+        ctx.fillStyle = '#ffd54f'
+        ctx.font = 'bold 18px sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText('PRÓXIMA', Math.min(W - 50, X(kc + 1)), yL + 32)
+        ctx.textAlign = 'left'
+      }
+    }
+    // Próximos trenes
+    ctx.fillStyle = '#15191e'
+    ctx.fillRect(0, 264, W, 76)
     const fmt = (t) => (t < 40 ? 'LLEGANDO' : Math.max(1, Math.round(t / 60)) + ' min')
+    ctx.font = 'bold 32px sans-serif'
+    ctx.textBaseline = 'middle'
     ctx.fillStyle = amber
-    ctx.fillText('Próximo', 14, 96)
+    ctx.fillText('Próximo  ' + (rows[0] ? fmt(rows[0].t) : '—'), 16, 302)
     ctx.textAlign = 'right'
-    ctx.fillText(rows[0] ? fmt(rows[0].t) : '—', W - 14, 96)
-    ctx.textAlign = 'left'
-    ctx.font = 'bold 26px sans-serif'
     ctx.fillStyle = '#d8c48a'
-    ctx.fillText('Siguiente', 14, 146)
-    ctx.textAlign = 'right'
-    ctx.fillText(rows[1] ? fmt(rows[1].t) : '—', W - 14, 146)
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillText('Siguiente  ' + (rows[1] ? fmt(rows[1].t) : '—'), W - 16, 302)
     ctx.textAlign = 'left'
     return
   }

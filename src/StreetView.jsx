@@ -324,7 +324,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
         const c = N.block?.get(Math.floor(f.x / 16) * 100003 + Math.floor(f.z / 16))
         if (c)
           for (const b of c) {
-            if (b.y < f.y + 1.9 || b.y > f.y + 40) continue
+            // solo losas/techos (no luces, vigas ni carteles: cortaban a media altura)
+            if (b.y < f.y + 1.9 || b.y > f.y + 40 || Math.min(b.w, b.d) < 2.5) continue
             const dx = f.x - b.x
             const dz = f.z - b.z
             const cs = Math.cos(b.ry || 0)
@@ -332,7 +333,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
             if (Math.abs(dx * cs - dz * sn) <= b.w / 2 && Math.abs(dx * sn + dz * cs) <= b.d / 2) top = Math.min(top, b.y)
           }
         const g = N.gy(f.x, f.z)
-        if (g > f.y + 2.2) top = Math.min(top, f.y + 3.2)
+        // bajo tierra sin losa encontrada: el terreno de arriba
+        if (top === Infinity && g > f.y + 2.2) top = f.y + 3.2
         if (top < Infinity) cw.set(f.x, top - 0.03, f.z, 45)
       }
       const cp = new THREE.Vector3(f.x - fwd.x * back * Math.cos(pitch), f.y + 2.1 - Math.sin(pitch) * back, f.z - fwd.z * back * Math.cos(pitch))

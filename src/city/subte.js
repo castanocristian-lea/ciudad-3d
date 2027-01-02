@@ -979,7 +979,9 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       }
       for (let v = -h + 5; v < h - 3; v += 15) sign(F, sd * (WALL - 0.06), v, yP + 2.4, sd > 0 ? '-r' : 'r', Math.min(7, 1.5 + name.length * 0.32), 0.7, name, '#14213d')
       // Cartel colgado de dirección
-      const dir = sd < 0 ? q.dirs[1] : q.dirs[0]
+      let dir = sd < 0 ? q.dirs[1] : q.dirs[0]
+      // Terminal: el andén que "va hacia" esta misma estación en realidad sale hacia la otra punta
+      if (dir && dir.toUpperCase() === name) dir = sd < 0 ? q.dirs[0] : q.dirs[1]
       if (dir) for (const v of [-h * 0.55, h * 0.6]) for (const f of ['t', '-t']) sign(F, sd * (PLAT_IN + 2.4), v + (f === 't' ? 0.03 : -0.03), yR + TOP - 1.0, f, 3.6, 0.5, `${lineLetter(q.num)} → ${dir.toUpperCase()}`, color)
       // Cartel en vivo "próximo en N min" (Boards, kind 'subte'), colgado sobre el andén mirando a la gente
       if (q.lid) {
@@ -987,7 +989,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         const along = sd < 0 ? 1 : -1
         for (const v of [-h * 0.25, h * 0.3]) {
           const P0 = F.W(sd * (PLAT_IN + 1.2), v)
-          ;(L.boards ||= []).push({ ...P0, y: yR + TOP - 1.9, ry: Math.atan2(sd * F.r.x, sd * F.r.z), w: 2.6, h: 1.0, kind: 'subte', id: 'sb:' + q.lid + ':' + q.num + ':' + sd + ':' + v.toFixed(0), track: 'sb:' + q.lid, s: q.sAt, dir: along * (q.tdir || 1), dest: dir || 'Cabecera', num: q.num, color, letter: lineLetter(q.num) })
+          ;(L.boards ||= []).push({ ...P0, y: yR + TOP - 1.85, ry: Math.atan2(sd * F.r.x, sd * F.r.z), w: 3.4, h: 1.5, kind: 'subte', lid: q.lid, stName: name, id: 'sb:' + q.lid + ':' + q.num + ':' + sd + ':' + v.toFixed(0), track: 'sb:' + q.lid, s: q.sAt, dir: along * (q.tdir || 1), dest: dir || 'Cabecera', num: q.num, color, letter: lineLetter(q.num) })
         }
       }
       L.crowdAreas ||= []
@@ -1081,7 +1083,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       ;(L.elevators ||= []).push({ ...F.W(sd * 8.8, vA + 1.2), ry: F.ry, w: 1.7, y0: yP, y1: yM })
       sign(F, sd * 8.8, vA + 0.2, yM + 2.25, '-t', 1.2, 0.28, 'ASCENSOR', '#0b5aa8')
       // Cartel sobre las escaleras
-      const dir = sd < 0 ? q.dirs[1] : q.dirs[0]
+      let dir = sd < 0 ? q.dirs[1] : q.dirs[0]
+      if (dir && dir.toUpperCase() === name) dir = sd < 0 ? q.dirs[0] : q.dirs[1]
       for (const f of ['t', '-t']) sign(F, sd * 7.3, vB + 1.2 + (f === 't' ? 0.03 : -0.03), yM + 2.55, f, 4.2, 0.55, dir ? `ANDÉN ${lineLetter(q.num)} → ${dir.toUpperCase()}` : 'ANDENES', color)
     }
     box(F, 0, 0, 2 * WALL + 0.56, mL, yM + 3.4, 0.4, '#eeebe4')
