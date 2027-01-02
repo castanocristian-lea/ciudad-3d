@@ -70,6 +70,7 @@ import { setStreetProp,
   layoutDistricts,
   nodeNear,
   addRoundabout,
+  addUTurn,
   removeRoundabout,
   ROUNDABOUT,
 } from './model'
@@ -557,6 +558,9 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
   // Unir: primera punta elegida (y la esquina bajo el mouse)
   const [joinFrom, setJoinFrom] = useState(null)
   const [joinHover, setJoinHover] = useState(null)
+  // Aviso corto junto al clic (p. ej. "no se puede poner un retorno acá")
+  const [flash, setFlash] = useState(null)
+  const flashT = useRef(0)
   useEffect(() => {
     setJoinFrom(null)
     setJoinHover(null)
@@ -1654,6 +1658,18 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
         checkpoint()
         commit(r.doc)
       }
+    } else if (tool === 'retorno') {
+      const p = groundPoint(e)
+      if (!p) return
+      const r = addUTurn(docRef.current, p.x, p.z)
+      if (r.ok) {
+        checkpoint()
+        commit(r.doc)
+      } else {
+        setFlash({ x: p.x, y: p.y + 3, z: p.z, text: r.why })
+        clearTimeout(flashT.current)
+        flashT.current = setTimeout(() => setFlash(null), 4500)
+      }
     } else if (tool === 'unir') {
       const p = hitPoint(e)
       if (!p) return
@@ -2178,6 +2194,11 @@ export default function Editor({ doc, setDoc, checkpoint, tool, options, shift, 
       {tool === 'medir' && <Measure pts={meas} hover={measHover} />}
       {tool === 'linea' && <LinePreview doc={doc} />}
       {tool === 'unir' && <JoinMarks from={joinFrom} hover={joinHover} />}
+      {flash && (
+        <Html position={[flash.x, flash.y, flash.z]} center style={{ pointerEvents: 'none' }}>
+          <div style={{ background: 'rgba(20,22,26,0.88)', color: '#fff', padding: '6px 10px', borderRadius: 8, fontSize: 13, width: 260, textAlign: 'center' }}>{flash.text}</div>
+        </Html>
+      )}
       {tool === 'rotonda' && joinHover?.R && (
         <mesh position={[joinHover.x, (joinHover.y || 0) + 0.8, joinHover.z]} rotation-x={-Math.PI / 2} scale={joinHover.R} renderOrder={6} raycast={() => null}>
           <ringGeometry args={[0.95, 1, 72]} />

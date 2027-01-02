@@ -6044,3 +6044,101 @@ export function setEdgeLevel(doc, key, lv) {
   }
   return { doc: next, skipped, key: cur.get(key)?.key || key }
 }
+
+// Retorno en autopista/autovía (2/1/2027, captura x23 "una opción de retorno que haga automáticamente eso que hice a
+// mano, para hacer retornos en las autopistas sin poner una rotonda"): clic al costado de una autopista o autovía
+// (tramo recto a nivel) → gota de mano única del lado del clic: sale por la derecha de esa mano (E), da la vuelta,
+// cruza por arriba de la autopista (elevada, lv 7) y entra a la otra mano por la derecha (Mg). Marco local: x = sentido
+// de la mano del lado del clic (f), y = hacia afuera de ese lado (S = derecha de f); la derecha de (x, z) es (−z, x).
+const UTURN_HW = { autopista: 13.5, autovia: 10.5 }
+export function addUTurn(doc, x, z) {
+  let best = null
+  for (const [k, s] of Object.entries(doc.streets)) {
+    if (!UTURN_HW[s.kind] || s.bridge || s.rail || s.hump || doc.curves?.[k]) continue
+    const A = doc.nodes[s.a]
+    const B = doc.nodes[s.b]
+    if (!A || !B || A.lv || B.lv) continue
+    const len = Math.hypot(B.x - A.x, B.z - A.z)
+    if (len < 1) continue
+    const t = { x: (B.x - A.x) / len, z: (B.z - A.z) / len }
+    const sA = (x - A.x) * t.x + (z - A.z) * t.z
+    const lat = (x - A.x) * -t.z + (z - A.z) * t.x
+    const hw = s.hw || UTURN_HW[s.kind]
+    if (sA < -20 || sA > len + 20 || Math.abs(lat) > hw + 160) continue
+    const dd = Math.abs(lat)
+    if (!best || dd < best.dd) best = { k, s, A, B, len, t, sA, lat, hw, dd }
+  }
+  if (!best) return { doc, ok: false, why: 'Hacé clic al costado de una autopista o autovía (tramo recto y a nivel).' }
+  const { k, s, A, B, len, t, lat, hw } = best
+  const sN = lat >= 0 ? 1 : -1
+  const f = sN > 0 ? t : { x: -t.x, z: -t.z }
+  const S = { x: -f.z, z: f.x }
+  // Largo que ocupa a lo largo: de Mg (x = −190) a E (x = +0); el centro de la gota (x ≈ −60) cae en el clic
+  const X0 = 190
+  const X1 = 10
+  if (len < X0 + X1 + 40) return { doc, ok: false, why: 'El tramo recto de la autopista es muy corto para un retorno (hace falta unos 240 m sin esquinas).' }
+  // Posición de E a lo largo del tramo (de A hacia B), dentro del tramo con margen
+  const fs = sN > 0 ? 1 : -1
+  let sE = best.sA + fs * 60
+  const lo = fs > 0 ? X0 + 20 : X1 + 20
+  const hi = fs > 0 ? len - X1 - 20 : len - X0 - 20
+  sE = Math.max(lo, Math.min(hi, sE))
+  const P = { x: A.x + t.x * sE, z: A.z + t.z * sE }
+  const W = (lx, ly) => ({ x: P.x + f.x * lx + S.x * ly, z: P.z + f.z * lx + S.z * ly })
+  const G = hw + 14
+  const yAt = (q) => Math.max(0, heightAt(doc.terrain, q.x, q.z))
+  // Partir la autopista en E y en Mg
+  const onEdge = (d, q) => {
+    for (const kk of Object.keys(d.streets)) {
+      const st = d.streets[kk]
+      if (st.kind !== s.kind) continue
+      const a = d.nodes[st.a]
+      const b = d.nodes[st.b]
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1
+      const u = ((q.x - a.x) * (b.x - a.x) + (q.z - a.z) * (b.z - a.z)) / (l * l)
+      const dd = Math.abs(((q.x - a.x) * (b.z - a.z) - (q.z - a.z) * (b.x - a.x)) / l)
+      if (u > 0.02 && u < 0.98 && dd < 1) return { key: kk, a: st.a, b: st.b, x: q.x, z: q.z, straight: true }
+    }
+    return null
+  }
+  const E0 = W(0, 0)
+  const M0 = W(-X0, 0)
+  const h1 = onEdge(doc, E0)
+  if (!h1) return { doc, ok: false, why: 'No se pudo partir la autopista ahí.' }
+  const r1 = splitStreetAt(doc, h1)
+  if (!r1) return { doc, ok: false, why: 'No se pudo partir la autopista ahí.' }
+  const h2 = onEdge(r1.doc, M0)
+  const r2 = h2 && splitStreetAt(r1.doc, h2)
+  if (!r2) return { doc, ok: false, why: 'No se pudo partir la autopista ahí.' }
+  const next = { ...r2.doc, nodes: { ...r2.doc.nodes }, streets: { ...r2.doc.streets }, curves: { ...(r2.doc.curves || {}) } }
+  const E = r1.id
+  const Mg = r2.id
+  const node = (lx, ly, lv) => {
+    const id = `n${next.nextId++}`
+    const q = W(lx, ly)
+    next.nodes[id] = { x: q.x, y: yAt(q), z: q.z, ...(lv ? { lv } : {}) }
+    return id
+  }
+  // Gota del lado del clic, vuelta por arriba y bajada del otro lado
+  const nA = node(60, G + 15)
+  const nB = node(40, G + 110)
+  const nC = node(-40, G + 75)
+  const U1 = node(-40, hw + 6, 7)
+  const U2 = node(-40, -(hw + 6), 7)
+  const nF = node(-95, -(G + 40))
+  const RHW = 4.5
+  const link = (u, v, ctrl) => {
+    const kk = edgeKey(u, v)
+    const [x1] = kk.split('|')
+    next.streets[kk] = { a: kk.split('|')[0], b: kk.split('|')[1], bridge: false, hw: RHW, oneway: x1 === u ? 1 : -1, uturn: true }
+    if (ctrl) next.curves[kk] = W(ctrl[0], ctrl[1])
+  }
+  link(E, nA, [30, hw * 0.55])
+  link(nA, nB, [95, G + 60])
+  link(nB, nC, [-30, G + 125])
+  link(nC, U1)
+  link(U1, U2)
+  link(U2, nF, [-40, -(G + 40)])
+  link(nF, Mg, [-150, -hw * 0.6])
+  return { doc: next, ok: true }
+}

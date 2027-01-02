@@ -670,6 +670,7 @@ const placeTool = (id, hint) => ({
 export const TOOLS = [
   { id: 'mirar', icon: '🖐', label: 'Mirar', hint: 'Arrastrá para moverte · clic derecho o Shift + arrastrar para girar · rueda o pellizco para acercar · flechas del teclado para moverte' },
   { id: 'manzanas', icon: '▦', label: 'Barrio nuevo', hint: 'Arrastrá sobre el terreno: se crea una cuadrícula de manzanas con sus calles. Después pintalas desde Zonas' },
+  { id: 'retorno', icon: '↩️', label: 'Retorno', hint: 'Clic al costado de una autopista o autovía (tramo recto): arma un retorno de mano única de ese lado (sale por la derecha, da la vuelta, cruza por arriba y entra a la otra mano). Sin rotonda.' },
   { id: 'rotonda', icon: '⭕', label: 'Rotonda', variantKey: 'rotonda', hint: 'Clic en un cruce: lo cambia por una rotonda y engancha ahí las calles que llegaban (los autos giran en un solo sentido). Clic en la punta de una vía de tranvía o tren: le hace un bucle para que pegue la vuelta. Clic en el pasto: rotonda suelta.' },
   { id: 'calle', icon: '🛣️', label: 'Calle o vía', variantKey: 'calle', hint: 'Calle: clic donde empieza y clic donde termina (con Shift seguís). Vías: cuadra por cuadra, clic en cada esquina; la vía sigue hasta Esc o doble clic. Tranvía sobre calles que ya existen = rieles en esas cuadras.' },
   { id: 'puente', icon: '🌉', label: 'Puente', variantKey: 'puente', hint: 'Elegí el estilo, clic en una orilla y clic en la otra · Esc cancela' },
@@ -751,7 +752,7 @@ export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]))
 
 // Menú de abajo, agrupado
 export const GROUPS = [
-  { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Barrios, calles, avenidas, rotondas, puentes y niveles', tools: ['§Trazar', 'manzanas', 'calle', 'rotonda', 'puente', 'calles', '§Arriba o abajo', 'elevado', 'bajoNivel', '§Ordenar', 'unir'] },
+  { id: 'calles', icon: '🛣️', label: 'Calles', desc: 'Barrios, calles, avenidas, rotondas, puentes y niveles', tools: ['§Trazar', 'manzanas', 'calle', 'rotonda', 'retorno', 'puente', 'calles', '§Arriba o abajo', 'elevado', 'bajoNivel', '§Ordenar', 'unir'] },
   { id: 'transporte', icon: '🚉', label: 'Transporte', desc: 'Vías, carriles, estaciones, aeropuerto, carruajes y barcos', tools: ['§Vías', 'via', 'carril', 'linea', '§Estaciones', 'tren', 'tallerTren', 'subte', 'tallerSubte', 'colectivo', 'tranvia', 'aeropuerto', 'puerto', 'servicio', 'estacionamiento', '§Vehículos', 'carruaje', 'barco'] },
   { id: 'vialidad', icon: '🚦', label: 'Vialidad', desc: 'Señales, semáforos, luces, barreras, barandas y cruces', tools: ['§En la calle', 'senal', 'semaforo', 'luminaria', 'barrera', 'baranda', '§Cruces con el tren', 'pasoNivel', 'pasoBajo'] },
   { id: 'peatones', icon: '🚶', label: 'Peatones', desc: 'Senderos, costaneras y plazas', tools: ['sendero', 'costanera', 'parqueLibre'] },
