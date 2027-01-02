@@ -2171,9 +2171,132 @@ export function buildLayout(doc) {
   // Al final de todo (2/1/2027, "casi todos los carteles siguen tapados por los palos"): cualquier cartel de cualquier
   // parte (también subte, estacionamientos, estaciones de servicio) con un poste o caja asomando delante se adelanta
   unhideSigns(L)
+  clearFrontOnRoad(L)
   supportSigns(L, doc)
+  supportLamps(L, doc)
   shapeBenches(L, doc)
   return L
+}
+
+// Mobiliario de vereda de edificios (front: true) que cae sobre la calzada de una calle: se saca entero (una pieza
+// larga como la marquesina, si alguna punta o el medio pisa la calle)
+function clearFrontOnRoad(L) {
+  if (!L.boxes.some((b) => b.front)) return
+  const inRoad = L.__inRoad || (L.__inRoad = makeInRoad(L))
+  const hit = (b) => {
+    const c = Math.cos(b.ry || 0)
+    const sn = Math.sin(b.ry || 0)
+    for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [-0.5, 0], [0.5, 0], [0, 0.5], [0, -0.5]]) {
+      const lx = u * b.w
+      const lz = v * b.d
+      if (inRoad(b.x + lx * c + lz * sn, b.z - lx * sn + lz * c, b.fy0, null, -0.2)) return true
+    }
+    return false
+  }
+  L.boxes = L.boxes.filter((b) => !b.front || !hit(b))
+  L.lamps = L.lamps.filter((l) => !l.front || !inRoad(l.x, l.z, l.y + 5.85 - 5, null, -0.2))
+}
+
+// Ningún farol colgante en el aire (2/1/2027 "la estación sigue teniendo cosas flotando"; regla como los carteles):
+// cada farol suelto (bare, no LED/moderno) que no toca nada arriba, abajo ni al costado se cuelga de un techo a ≤ 4 m
+// con una varilla; si no hay techo, con un brazo a una pared a ≤ 1,2 m; si no, lleva poste hasta el piso
+function supportLamps(L, doc) {
+  const t0 = Date.now()
+  const G = 16
+  const grid = new Map()
+  const want = new Set()
+  const ok = (l) => l.bare && !l.modern && !l.led && !l.hung
+  for (const l of L.lamps) if (ok(l)) for (let i = Math.floor((l.x - 2) / G); i <= Math.floor((l.x + 2) / G); i++) for (let j = Math.floor((l.z - 2) / G); j <= Math.floor((l.z + 2) / G); j++) want.add(i * 100003 + j)
+  if (!want.size) return
+  const cylBox = (L.cyls || []).map((c) => ({ x: c.x, y: c.y, z: c.z, w: c.r * 2, d: c.r * 2, h: c.h, ry: 0 }))
+  for (const list of [L.boxes, L.subBoxes, L.towers, L.shops, L.houses, L.glass, L.paved, L.lightBoxes, cylBox])
+    for (const b of list || []) {
+      if (!b || !(b.w > 0) || !(b.d > 0) || !(b.h > 0)) continue
+      const r = Math.hypot(b.w, b.d) / 2
+      if (r > 300) continue
+      for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++)
+        for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
+          const k = i * 100003 + j
+          if (!want.has(k)) continue
+          let c = grid.get(k)
+          if (!c) grid.set(k, (c = []))
+          c.push(b)
+        }
+    }
+  const near = (x, z) => grid.get(Math.floor(x / G) * 100003 + Math.floor(z / G)) || []
+  const inside = (b, x, y, z, m = 0.06) => {
+    if (y < b.y - m || y > b.y + b.h + m) return false
+    const dx = x - b.x
+    const dz = z - b.z
+    const c = Math.cos(b.ry || 0)
+    const sn = Math.sin(b.ry || 0)
+    return Math.abs(dx * c - dz * sn) <= b.w / 2 + m && Math.abs(dx * sn + dz * c) <= b.d / 2 + m
+  }
+  // Postes de faroles comunes y columnas modernas (los dibuja CityView, no son cajas): sostienen con un brazo
+  const PG = new Map()
+  for (const q of L.lamps)
+    if (!q.bare) {
+      const k = Math.floor(q.x / G) * 100003 + Math.floor(q.z / G)
+      if (!want.has(k)) continue
+      if (!PG.has(k)) PG.set(k, [])
+      PG.get(k).push({ x: q.x, z: q.z, y0: q.y, top: q.y + (q.modern ? 9 : 5.6) })
+    }
+  let rods = 0
+  let arms = 0
+  let poles = 0
+  for (const l of L.lamps) {
+    if (!ok(l)) continue
+    const cy = l.y + 5.85
+    const top = cy + 0.3
+    const bot = cy - 0.3
+    const cand = near(l.x, l.z)
+    const pts = [[l.x, top + 0.12, l.z], [l.x, bot - 0.12, l.z]]
+    for (const [dx, dz] of [[0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45]]) pts.push([l.x + dx, cy, l.z + dz])
+    if (pts.some(([x, y, z]) => cand.some((b) => inside(b, x, y, z)))) continue
+    let ceil = Infinity
+    for (const b of cand) if (b.y >= top - 0.05 && b.y <= top + 4 && inside(b, l.x, b.y + b.h / 2, l.z, 0)) ceil = Math.min(ceil, b.y)
+    if (ceil < Infinity) {
+      L.boxes.push({ x: l.x, y: top - 0.02, z: l.z, w: 0.04, d: 0.04, h: ceil - top + 0.06, ry: 0, color: '#2b2f33' })
+      L.cyls.push({ x: l.x, y: ceil - 0.06, z: l.z, r: 0.12, h: 0.06, color: '#2b2f33' })
+      rods++
+      continue
+    }
+    let pole = null
+    for (let i = Math.floor(l.x / G) - 1; i <= Math.floor(l.x / G) + 1; i++)
+      for (let j = Math.floor(l.z / G) - 1; j <= Math.floor(l.z / G) + 1; j++)
+        for (const q of PG.get(i * 100003 + j) || []) {
+          const dd = Math.hypot(q.x - l.x, q.z - l.z)
+          if (dd < 2.6 && q.top > cy - 0.6 && q.y0 < cy && (!pole || dd < pole.dd)) pole = { ...q, dd }
+        }
+    if (pole) {
+      if (pole.dd > 0.35) {
+        const ay = Math.min(pole.top, top + 0.05)
+        L.boxes.push({ x: (l.x + pole.x) / 2, y: ay - 0.03, z: (l.z + pole.z) / 2, w: 0.06, d: pole.dd, h: 0.06, ry: Math.atan2(pole.x - l.x, pole.z - l.z), color: '#2b2f33' })
+        if (ay > top) L.boxes.push({ x: l.x, y: top - 0.02, z: l.z, w: 0.04, d: 0.04, h: ay - top + 0.05, ry: 0, color: '#2b2f33' })
+      }
+      arms++
+      continue
+    }
+    let wall = null
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+      for (let r = 0.5; r <= 1.2 && !wall; r += 0.1) if (cand.some((b) => b.h > 2 && inside(b, l.x + dx * r, cy + 0.35, l.z + dz * r, 0))) wall = { dx, dz, r }
+    if (wall) {
+      const { dx, dz, r } = wall
+      L.boxes.push({ x: l.x + (dx * r) / 2, y: top, z: l.z + (dz * r) / 2, w: dx ? r : 0.05, d: dz ? r : 0.05, h: 0.05, ry: 0, color: '#2b2f33' })
+      L.boxes.push({ x: l.x, y: top - 0.02, z: l.z, w: 0.04, d: 0.04, h: 0.08, ry: 0, color: '#2b2f33' })
+      arms++
+      continue
+    }
+    let fl = -Infinity
+    for (const b of cand) if (b.y + b.h <= bot + 0.05 && b.y + b.h > bot - 12 && inside(b, l.x, b.y + b.h / 2, l.z, 0)) fl = Math.max(fl, b.y + b.h)
+    const g = doc?.terrain ? heightAt(doc.terrain, l.x, l.z) : 0
+    if (g <= bot && g > fl) fl = g
+    if (fl === -Infinity || bot - fl > 12) continue
+    L.boxes.push({ x: l.x, y: fl, z: l.z, w: 0.1, d: 0.1, h: bot - fl + 0.05, ry: 0, color: '#2f3a45' })
+    poles++
+    if (import.meta.env.DEV) (L.__lampPoles ||= []).push([Math.round(l.x), Math.round(cy - fl), Math.round(l.z)])
+  }
+  L.__lampFix = { rods, arms, poles, ms: Date.now() - t0 }
 }
 
 // Bancos de verdad (2/1/2027, captura x36 "los asientos en las estaciones están flotando"): toda caja marrón de banco
@@ -2753,7 +2876,8 @@ function coveredWalk(L, pts, half, era) {
       const z = q.z + q.sp.rz * o
       L.boxes.push({ x, y: q.y + H - 0.62, z, w: 0.05, d: 0.05, h: 0.4, ry: q.sp.ry, color: '#2a2c2e', keep: true })
       L.boxes.push({ x, y: q.y + H - 0.74, z, w: 0.5, d: 1.1, h: 0.12, ry: q.sp.ry, color: '#3a3d40', keep: true })
-      L.lamps.push({ x, y: q.y + H - 0.82, z, bare: true })
+      // (faltaba restar 5,85: el foco quedaba 5,85 m arriba del techo, flotando)
+      L.lamps.push({ x, y: q.y + H - 0.95 - 5.85, z, bare: true, hung: true })
     }
   }
   const rib = S.ribs || S.slats
@@ -3547,7 +3671,9 @@ function levelWork(L, pts, hw, terrain, inOther = null, leveled = false, under =
     const s = acc + sl * (k + 0.5)
     if (s - lastLight < 12) return
     lastLight = s
-    L.lamps.push({ x, y: my - 1.35 - 5.85, z, bare: true })
+    // Colgado del tablero con una varilla (el tablero lo dibuja Roads: supportLamps no lo ve)
+    L.lamps.push({ x, y: my - 1.35 - 5.85, z, bare: true, hung: true })
+    L.boxes.push({ x, y: my - 1.05, z, w: 0.04, d: 0.04, h: 0.85, ry: 0, color: '#2b2f33' })
   }
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i]
@@ -12071,8 +12197,12 @@ function station(rnd, p, L, id) {
       }
       B(0.45, fz + 1.0, 0.95, 0.05, cy - 0.06, 0.12, '#111')
       B(0, fz + 1.02, 0.1, 0.05, cy - 0.05, 1.45, '#111')
-      L.lamps.push({ ...T.W(0, fz + 2.5), y: cy - 5.85, bare: true })
+      L.lamps.push({ ...T.W(0, fz + 1.0), y: cy + 2.3 - 5.85, bare: true })
     }
+    // Todo lo de la vereda (marquesina, bolardos, bicicleteros, bancos, faroles) se marca front: lo que cae en la
+    // calzada lo saca clearFrontOnRoad al final (2/1/2027 captura x36: estación pegada a la calle)
+    const f0b = L.boxes.length
+    const f0l = L.lamps.length
     B(0, d / 2 + 2.3, w - 2, 4.6, y + 4.95, 0.1, '#a9cbdc')
     for (let lx = -w / 2 + 1; lx <= w / 2 - 1; lx += 3) B(lx, d / 2 + 2.3, 0.12, 4.6, y + 5.05, 0.12, '#2f3a45')
     for (let lx = -w / 2 + 3; lx <= w / 2 - 3; lx += 9) {
@@ -12089,7 +12219,8 @@ function station(rnd, p, L, id) {
         L.lamps.push({ ...T.W(s2 * (w / 2 - 2), lz), y: y + 5.6 - 5.85, bare: true })
       }
     }
-    // (la parada de taxis la pone addTaxiRanks, conectada con la calle)
+    for (let i = f0b; i < L.boxes.length; i++) (L.boxes[i].front = true), (L.boxes[i].fy0 = y)
+    for (let i = f0l; i < L.lamps.length; i++) L.lamps[i].front = true
     // La gente entra: por cada puerta, de la vereda al hall; el hall de punta a punta; del hall a cada andén y a lo
     // largo del andén (con escalón para subir)
     {
@@ -13940,7 +14071,7 @@ function industryFront(rnd, F, L, mark) {
     bx(gs, 2.2, 2.6, 2.6, y, 2.7, '#eceff1')
     bx(gs, 2.2 - 1.31, 2.0, 0.05, y + 1.1, 1.0, '#33505f')
     bx(gs, 2.2, 3.0, 3.0, y + 2.7, 0.2, '#455a64')
-    L.lamps.push({ ...Q(gs, 0.6), y: y + 2.9, bare: true })
+    L.lamps.push({ ...Q(gs, 0.6), y: y + 2.4 - 5.85, bare: true })
     const sg = Q(tg, 0.07)
     L.signs.push({ ...sg, y: y + 4.9, ry: ryIn + Math.PI, w: 4.2, h: 0.55, text: 'INGRESO CAMIONES', bg: '#f9a825', fg: '#111111' })
     // Playón
@@ -14935,7 +15066,7 @@ function airport(rnd, p, L, id) {
       for (let k = 1; k * 18 + rl / 2 < W / 2 - 4; k++) {
         const ax = sd * (rl / 2 + k * 18)
         B(ax, rz, 0.4, k % 3 === 0 ? rw * 0.6 : 3, 0.12, 0.8, '#ffe082')
-        L.lamps.push({ ...P(ax, rz), y: y + 1.2, bare: true })
+        L.lamps.push({ ...P(ax, rz), y: y + 1.25 - 5.85, bare: true })
       }
     }
   }
@@ -15068,7 +15199,7 @@ function airport(rnd, p, L, id) {
   L.cyls.push({ ...tc, y: y + towerH, r: big ? 7 : 4.6, h: 5, color: '#3f6f8f' })
   L.cyls.push({ ...tc, y: y + towerH + 5, r: big ? 7.6 : 5, h: 1, color: '#d6d6d2' })
   L.boxes.push({ ...tc, y: y + towerH + 6, w: 0.25, d: 0.25, h: 7, ry: p.ry, color: '#c62828' })
-  L.lamps.push({ ...tc, y: y + towerH + 13, bare: true })
+  L.lamps.push({ ...tc, y: y + towerH + 13.2 - 5.85, bare: true })
   // Hangares (techo de dos aguas, portón hacia la plataforma) con una avioneta adelante
   const hangar = (lx, lz, w, d, h) => {
     S(lx, lz, w, d, 0.1, h, '#b9bcbf')
