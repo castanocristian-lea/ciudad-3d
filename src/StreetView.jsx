@@ -335,7 +335,10 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
         const g = N.gy(f.x, f.z)
         // bajo tierra sin losa encontrada: el terreno de arriba
         if (top === Infinity && g > f.y + 2.2) top = f.y + 3.2
-        if (top < Infinity) cw.set(f.x, top - 0.03, f.z, 45)
+        // Solo si la cámara queda por encima del techo (vista de arriba): con la cámara abajo (pasillo, túnel) el techo
+        // no tapa nada y cortarlo mostraba el cielo
+        const camY = f.y + 2.1 - Math.sin(pitch) * back
+        if (top < Infinity && camY > top - 0.4) cw.set(f.x, top - 0.03, f.z, 45)
       }
       const cp = new THREE.Vector3(f.x - fwd.x * back * Math.cos(pitch), f.y + 2.1 - Math.sin(pitch) * back, f.z - fwd.z * back * Math.cos(pitch))
       camera.position.lerp(cp, Math.min(1, k * 12))

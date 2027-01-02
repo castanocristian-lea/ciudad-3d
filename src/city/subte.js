@@ -379,7 +379,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const inSt = new Uint8Array(pts.length)
     for (const [a, b] of ranges) for (let i = a; i < b; i++) inSt[i] = 1
     for (let i = 0; i < pts.length - 1; i++) if (pts[i].shed && pts[i + 1].shed) inSt[i] = 1
-    tunnel(L, pts, inSt, color, g0)
+    tunnel(L, pts, inSt, color, g0, l.style || 'setenta')
     st.forEach((q, i) => {
       const F = frame(q.C, q.t)
       const yR = y[ranges[i][0]]
@@ -1528,7 +1528,7 @@ function carveJoined(L) {
 }
 
 // Túnel: piso, paredes, bóveda, vías dobles y luces, salvo en los andenes (los dibuja la estación)
-function tunnel(L, pts, inSt, color, g0) {
+function tunnel(L, pts, inSt, color, g0, style = 'setenta') {
   for (let i = 0; i < pts.length - 1; i++) {
     const A = pts[i]
     const B = pts[i + 1]
@@ -1562,15 +1562,43 @@ function tunnel(L, pts, inSt, color, g0) {
       if (i % 4 === 0) for (const sd of [-1, 1]) L.lamps.push({ ...at(sd * 5.3), y: my + wh + 0.3 - 5.85, bare: true })
       continue
     }
+    // Estilo del túnel (2/1/2027, "2 o 3 estilos para elegir al hacer el túnel" + "mejor luminaria"): lines[id].style
     P(0, -0.5, 10.2, 0.5, '#3e3d3b')
-    for (const sd of [-1, 1]) {
-      P(sd * 5.1, -0.5, 0.28, 6.9, CONC)
-      P(sd * 4.9, 3.5, 0.14, 0.14, '#2b2a28')
-    }
-    P(0, 6.0, 10.5, 0.4, '#6d6a65')
-    if (i % 3 === 0) {
-      const sd = (i / 3) % 2 ? 1 : -1
-      L.lightBoxes.push({ ...at(sd * 4.93), y: my + 4.6, w: 0.1, d: 1.1, h: 0.12, ry })
+    const Lt = (u, y, w, h) => L.lightBoxes.push({ ...at(u), y: my + y, w, d: len * 0.96, h, ry, rx })
+    if (style === 'historico') {
+      // Azulejo blanco con zócalo oscuro, guarda del color de la línea, bóveda de ladrillo y faroles colgantes
+      for (const sd of [-1, 1]) {
+        P(sd * 5.1, -0.5, 0.28, 6.9, '#ece7da')
+        P(sd * 4.95, -0.02, 0.04, 0.9, '#3b3f3a')
+        P(sd * 4.95, 2.1, 0.04, 0.32, color)
+        P(sd * 4.95, 2.5, 0.04, 0.06, '#c9a24a')
+        P(sd * 4.3, 5.35, 1.4, 0.35, '#9a6f55')
+      }
+      P(0, 6.0, 10.5, 0.4, '#8a6150')
+      if (i % 2 === 0) for (const sd of [-1, 1]) {
+        P(sd * 2.6, 4.9, 0.04, 1.1, '#1f1f1f')
+        L.lamps.push({ ...at(sd * 2.6), y: my + 4.55 - 5.85, bare: true })
+      }
+    } else if (style === 'moderno') {
+      // Paneles claros, cielorraso liso, LED lineal continuo arriba y al pie de las paredes, filete del color de la línea
+      for (const sd of [-1, 1]) {
+        P(sd * 5.1, -0.5, 0.28, 6.9, '#d9dde0')
+        P(sd * 4.95, 3.1, 0.04, 0.12, color)
+        Lt(sd * 4.93, 0.35, 0.03, 0.05)
+        Lt(sd * 4.93, 5.3, 0.05, 0.1)
+      }
+      P(0, 6.0, 10.5, 0.4, '#c8ccd0')
+      Lt(0, 5.96, 0.35, 0.04)
+    } else {
+      // Años 70: hormigón con costillas, franja ancha del color de la línea y tubos fluorescentes corridos
+      for (const sd of [-1, 1]) {
+        P(sd * 5.1, -0.5, 0.28, 6.9, CONC)
+        P(sd * 4.9, 3.5, 0.14, 0.14, '#2b2a28')
+        P(sd * 4.95, 1.0, 0.04, 0.55, color)
+        Lt(sd * 4.9, 4.2, 0.08, 0.08)
+      }
+      P(0, 6.0, 10.5, 0.4, '#6d6a65')
+      if (i % 2 === 0) for (const sd of [-1, 1]) P(sd * 4.75, -0.5, 0.5, 6.9, '#8f8b84')
     }
     // Faldones de calles: el túnel en lomas puede quedar arriba de BASE_Y
     if (my + 6.4 > BASE_Y - 0.3) L.subteZones.push({ ...at(0), c: Math.cos(ry), s: Math.sin(ry), hw: 5.6, hd: len / 2 + 0.3, y0: my - 1, y1: my + 6.6 })

@@ -12,6 +12,12 @@ const KINDS = [
   { id: 'colectivo', label: '🚌 Colectivos' },
   { id: 'subte', label: '🚇 Subte' },
 ]
+// Estilos de túnel del subte (2/1/2027): se eligen al crear/cambiar la línea
+export const SUBTE_STYLES = [
+  { id: 'historico', label: '🏛 Histórico', hint: 'Azulejo blanco biselado, guarda del color de la línea y faroles colgantes cálidos' },
+  { id: 'setenta', label: '🧱 Años 70', hint: 'Hormigón a la vista, costillas, franjas de color y tubos fluorescentes corridos' },
+  { id: 'moderno', label: '✨ Moderno', hint: 'Paneles claros, luz LED lineal continua y bordes iluminados' },
+]
 const TYPES = [
   { id: 'rapido', label: '⚡ Rápido', hint: 'para en las estaciones centrales y en las que toques al armarla (con menos de 2 centrales para en todas), 130 km/h' },
   { id: 'regional', label: '🚆 Regional', hint: 'para en todas, 100 km/h' },
@@ -59,7 +65,7 @@ export default function LinesPanel({ doc, apply }) {
   const draft = useMemo(() => (sub ? { keys: [], broken: false } : draftKeys(doc, D.kind, D.stops)), [doc, D.kind, D.stops, sub])
   const start = (id) => {
     const l = id ? doc.lines[id] : null
-    setForm({ id, name: l?.name || '', type: l?.type || (D.kind === 'tren' ? 'local' : undefined), color: l?.color || '' })
+    setForm({ id, name: l?.name || '', type: l?.type || (D.kind === 'tren' ? 'local' : undefined), color: l?.color || '', style: l?.style || 'setenta' })
     // Editar: arranca con los puntos y estaciones que ya tiene (se suman o se sacan tocando en el mapa)
     lineDraft.set({ stops: l ? lineWaypoints(doc, l) : [], stations: l?.stops ? [...l.stops] : [], editing: id || 'nueva', show: id || null })
   }
@@ -73,7 +79,7 @@ export default function LinesPanel({ doc, apply }) {
       if (!stations?.length) return
       let newId = null
       apply((d) => {
-        const r = saveSubteLine(d, { id: form.id, stations, name: form.name.trim() || undefined, color: form.color || undefined })
+        const r = saveSubteLine(d, { id: form.id, stations, name: form.name.trim() || undefined, color: form.color || undefined, style: form.style })
         newId = r.id
         return r.doc
       })
@@ -166,6 +172,16 @@ export default function LinesPanel({ doc, apply }) {
             placeholder="Nombre (ej. Expreso Aeropuerto)"
             className="w-full rounded bg-black/40 px-2 py-1 outline-none"
           />
+          {sub && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-white/55">Túnel</span>
+              {SUBTE_STYLES.map((t) => (
+                <button key={t.id} title={t.hint} onClick={() => setForm({ ...form, style: t.id })} className={`rounded-md px-2 py-1 ${form.style === t.id ? 'bg-sky-500 text-white' : 'bg-white/10 hover:bg-white/20'}`}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          )}
           {D.kind === 'tren' && (
             <div className="flex flex-wrap gap-1">
               {TYPES.map((t) => (
