@@ -11739,10 +11739,12 @@ function station(rnd, p, L, id) {
     let na = 0
     for (let lx = -w / 2 + 5; lx < w / 2 - 3; lx += 7) {
       na++
-      B(lx, z0 - 1.5, 0.08, 0.08, y + 4.6, 3.4, '#2b2f33')
-      L.signs.push({ ...T.W(lx, z0 - 1.5), y: y + 4.0, ry: p.ry, w: 2.6, h: 1.1, text: 'ANDÉN ' + na, bg: '#1f3a5f', fg: '#ffffff' })
+      // (2/1/2027, captura x25: el indicador quedaba a la altura de la cabeza) → colgados más arriba: tablero con
+      // el borde de abajo a 3,6 m y el número del andén encima
+      B(lx, z0 - 1.5, 0.08, 0.08, y + 5.75, 2.25, '#2b2f33')
+      L.signs.push({ ...T.W(lx, z0 - 1.5), y: y + 5.2, ry: p.ry, w: 2.6, h: 1.1, text: 'ANDÉN ' + na, bg: '#1f3a5f', fg: '#ffffff' })
       // Indicador del andén: el próximo tren que sale de acá
-      L.boards.push({ ...T.W(lx, z0 - 1.5), y: y + 2.95, ry: p.ry, w: 2.6, h: 0.95, kind: 'anden', id, num: na, nAnd })
+      L.boards.push({ ...T.W(lx, z0 - 1.5), y: y + 4.1, ry: p.ry, w: 2.6, h: 0.95, kind: 'anden', id, num: na, nAnd })
     }
     // Bóveda sobre los andenes
     for (let k = 0; k < 6; k++) B(0, bz, w * (1 - k * 0.15), back, y + 8 + k * 1.3, 1.3, k % 2 ? '#6b7b8c' : '#8fa1b3')

@@ -218,8 +218,9 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
         }
       return false
     }
-    const ground = (x, z) => {
-      if (solidAt(x, z)) return null
+    // Paso de 0,6 m (2/1/2027): el escalón de 55 cm de la cabecera del andén no se podía subir
+    const ground = (x, z, land = false) => {
+      if (!land && solidAt(x, z)) return null
       // Ascensor: adentro se pisa la cabina; el hueco sin cabina no se pasa
       const lf = liftFloor(x, z, f.y, f)
       if (lf === false) return null
@@ -227,7 +228,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       // Escalera mecánica: la altura de la rampa (pareja, sin escalones en el aire); la baranda no se cruza
       const es = escAt(x, z, f.y)
       if (es) return es.side ? null : es.y
-      if (N) return standOn(N, x, z, f.y)
+      if (N) return standOn(N, x, z, f.y, 0.6, land)
       const n = nearestOnRoads(segs.current, x, z)
       return n && n.score <= 0 ? n.y + (n.d > n.half ? SIDEWALK_H : 0) : null
     }
@@ -241,6 +242,15 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       if (ground(f.x + mv.x, f.z + mv.z) != null) (f.x += mv.x), (f.z += mv.z)
       else if (ground(f.x + mv.x, f.z) != null) f.x += mv.x
       else if (ground(f.x, f.z + mv.z) != null) f.z += mv.z
+      else if (N && !jump.current.air) {
+        // Trepar (2/1/2027, captura x25 "queda atascada en el andén"): empujando ~0,3 s contra un borde de hasta 1,1 m
+        // (andén, cabecera, muro bajo) pega un saltito y sube
+        const q = mv.clone().normalize().multiplyScalar(0.7)
+        const up = standOn(N, f.x + q.x, f.z + q.z, f.y, 1.1)
+        jump.current.push = (jump.current.push || 0) + k
+        if (up != null && up > f.y + 0.5 && jump.current.push > 0.3) (jump.current.vy = 5.6), (jump.current.air = true), (jump.current.push = 0)
+      }
+      if (ground(f.x, f.z) != null && jump.current.push && !jump.current.air) jump.current.push = Math.max(0, jump.current.push - k * 0.5)
     }
     // Escalera mecánica: parado (o caminando) te lleva en su sentido
     if (!jump.current.air) {
@@ -260,12 +270,12 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     // Vertical: en el aire cae con gravedad y aterriza en lo más alto que tenga debajo (vereda, banco, muro, techo…);
     // en el piso sigue la altura (si de golpe queda > 0,6 m abajo, cae)
     const J = jump.current
-    const gy = ground(f.x, f.z)
+    const gy = ground(f.x, f.z, J.air && J.vy <= 0)
     if (J.air) {
       J.vy -= 9.8 * k
       f.y += J.vy * k
       if (gy != null && f.y <= gy && J.vy <= 0) (f.y = gy), (J.air = false), (J.vy = 0)
-      else if (f.y < -45) {
+      else if (f.y < -45 || (N && J.vy < -3 && f.y < N.gy(f.x, f.z) - 8)) {
         // Cayó al vacío (no hay nada debajo): vuelve al último lugar firme (29/12)
         const L0 = jump.current.safe
         if (L0) (f.x = L0.x), (f.z = L0.z), (f.y = L0.y)

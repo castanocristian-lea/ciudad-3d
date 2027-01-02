@@ -322,7 +322,9 @@ export function walkFree(net, x, z, fromY) {
 
 // Para saltar y subirse a cosas: piso más alto en (x,z) que no pase de y + paso (red de caminar, pisos, terreno o el
 // techo de una caja/edificio); null si ahí hay algo que choca a la altura del cuerpo (de y + 0,45 a y + 1,6)
-export function standOn(net, x, z, y, step = 0.5) {
+// land = cayendo (2/1/2027, captura x25): lo que está al costado no frena, se aterriza en lo más alto de abajo (antes,
+// pegado al borde de un andén daba null y la persona caía sin fin)
+export function standOn(net, x, z, y, step = 0.5, land = false) {
   if (!net) return null
   // Hueco de una boca de subte: ahí no hay vereda ni terreno, solo los escalones
   const hole = (net.holes || []).some((h) => inRect(h, x, z) && y < h.y1)
@@ -362,7 +364,7 @@ export function standOn(net, x, z, y, step = 0.5) {
         if (inRect(b, x, z, 0) && (best == null || top > best)) best = top
         continue
       }
-      if (b.y < y + 1.6 && top > y + 0.45) return null
+      if (!land && b.y < y + 1.6 && top > y + 0.45) return null
     }
   return best
 }
