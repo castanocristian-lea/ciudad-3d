@@ -481,7 +481,7 @@ function recycleNear(sim, cam) {
   let moved = 0
   for (let n = 0; n < 60 && moved < 6; n++) {
     const p = people[(sim.rcI = (sim.rcI + 1) % people.length)]
-    if (!p || p.mode !== 'line' || p.ride || p.go || p.waitUntil || p.inside || p === crowd.hidden || p.x === undefined) continue
+    if (!p || p.lead || p.mode !== 'line' || p.ride || p.go || p.waitUntil || p.inside || p === crowd.hidden || p.x === undefined) continue
     if (Math.hypot(p.x - cam.x, p.z - cam.z) < 900) continue
     const c = sim.rcNear[Math.floor(rnd() * sim.rcNear.length)]
     const j = Math.floor(rnd() * (c.length / 2)) * 2
@@ -652,7 +652,7 @@ function boardStep(sim) {
     let n = riders.get(v) || 0
     for (const p of people) {
       const inStop = p.mode === 'area' && sim.areas?.[p.ai]?.stop
-      if (n >= cap || p.ride || (p.mode !== 'line' && !inStop) || p === crowd.hidden || p.inside) continue
+      if (n >= cap || p.lead || p.ride || (p.mode !== 'line' && !inStop) || p === crowd.hidden || p.inside) continue
       // Los que esperan en la parada (o en el andén del subte) suben casi todos; alguno que pasa por al lado, de vez en cuando
       const waiting = inStop || p.waitUntil > sim.now
       const r = waiting ? 16 : 11
@@ -871,6 +871,16 @@ export function People({ net, enabled, onSelect, look }) {
         startWait(q, d, lines, rnd, rnd() * 400)
       }
     }
+    // Parejas (2/1/2027): ~1 de cada 10 caminantes va con alguien de la mano (p.lead = quien guía; va a su izquierda).
+    // Los muñecos no tienen género marcado: hay parejas de todo tipo
+    const solos = people.filter((q) => q.mode === 'line' && !q.waitUntil)
+    for (let k = 0; k + 1 < solos.length; k += 2) {
+      if (rnd() > 0.2) continue
+      const [a, b] = people.indexOf(solos[k]) < people.indexOf(solos[k + 1]) ? [solos[k], solos[k + 1]] : [solos[k + 1], solos[k]]
+      b.lead = a
+      a.mate = b
+      b.v = a.v
+    }
     return { lines, people, rnd, pools, areas: net.areas, now: 0 }
   }, [net])
 
@@ -907,7 +917,10 @@ export function People({ net, enabled, onSelect, look }) {
   // Pose: torso (origen en la cadera), cabeza con cuello, pelo, piernas con zapato y brazos con mano (origen arriba)
   // sit = sentado (2/1/2027): y = altura del asiento; cadera ahí, piernas 60° hacia adelante hasta el piso y manos
   // sobre las rodillas
+  // p.armMode: ±1 = da la mano con ese brazo (+1 = izquierdo), 2 = abrazo (los dos brazos adelante)
   const pose = (p, x, y, z, ry, swing, i, R, sit = false) => {
+    p.sw = swing
+    const am = p.armMode || 0
     const s = p.h || 1
     const w = p.wide || 1
     const hip = 0.9 * s
@@ -943,8 +956,9 @@ export function People({ net, enabled, onSelect, look }) {
       dummy.position.set(x, y + 1.47 * s, z)
       dummy.rotation.set(0, ry, 0)
       dummy.translateX(side * 0.205 * s * w)
-      dummy.rotateX(sit ? -0.55 : -side * swing * 0.85)
-      dummy.rotateZ(side * 0.07)
+      if (am === 2) dummy.rotateX(-1.2), dummy.rotateZ(-side * 0.38)
+      else if (am === side) dummy.rotateX(-0.12), dummy.rotateZ(side * 0.26)
+      else dummy.rotateX(sit ? -0.55 : -side * swing * 0.85), dummy.rotateZ(side * 0.07)
       dummy.updateMatrix()
       R.arms.setMatrixAt(k, dummy.matrix)
       R.hands.setMatrixAt(k, dummy.matrix)
@@ -1030,7 +1044,31 @@ export function People({ net, enabled, onSelect, look }) {
         p.inside = 0
         pickGoal(p, lines, rnd, sim.pools)
       }
-      if (crowd.hidden === p || p.ride || p.inside) {
+      const L0 = p.lead
+      const apart = L0 && (L0.ride || L0.inside || crowd.hidden === L0 || L0.x === undefined)
+      if (L0 && !apart && !(crowd.hidden === p)) {
+        // Pareja: al lado de quien guía (0,75 m a su izquierda), de la mano; esperando en una parada, cada tanto
+        // (3 s cada ~25 s) se ponen de frente y se abrazan
+        const hug = !!L0.waitUntil && (t + p.ph * 7) % 25 < 3
+        if (hug) {
+          const fx = Math.sin(L0.ry)
+          const fz = Math.cos(L0.ry)
+          p.x = L0.x + fx * 0.42
+          p.z = L0.z + fz * 0.42
+          p.ry = L0.ry + Math.PI
+        } else {
+          p.x = L0.x + Math.cos(L0.ry) * 0.75
+          p.z = L0.z - Math.sin(L0.ry) * 0.75
+          p.ry = L0.ry
+        }
+        p.y = L0.y
+        p.armMode = hug ? 2 : -1
+        L0.armMode = hug ? 2 : 1
+        pose(p, p.x, p.y, p.z, p.ry, hug ? 0 : L0.sw || 0, i, R)
+        continue
+      }
+      if (L0) L0.armMode = 0
+      if (crowd.hidden === p || p.ride || p.inside || apart) {
         dummy.position.set(0, -500, 0)
         dummy.scale.set(0.001, 0.001, 0.001)
         dummy.updateMatrix()
