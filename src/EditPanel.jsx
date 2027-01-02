@@ -46,7 +46,7 @@ function ExtendButton({ onClick }) {
 const btn = 'rounded-lg bg-white/10 px-2.5 py-1 text-sm hover:bg-white/20'
 
 // Lo mismo para todo: nombre + acciones (mover, girar, duplicar, borrar)
-function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelete }) {
+function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelete, onNudge }) {
   return (
     <div className="mb-1">
       <div className="flex items-center gap-2 px-1 text-sm font-semibold">
@@ -80,6 +80,18 @@ function Header({ icon, title, name, onName, move, turns, onTurn, onDup, onDelet
           </button>
         )}
       </div>
+      {onNudge && (
+        // Correr de a 2 m (Shift = 10 m) en sus propios ejes (2/1/2027: una parada encima de un cruce no se podía
+        // agarrar con el mouse: el clic tomaba la esquina de la calle)
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-white/55">Correr</span>
+          {[[-1, 0, '◀ Izq.'], [1, 0, 'Der. ▶'], [0, 1, '▲ Adelante'], [0, -1, '▼ Atrás']].map(([x, z, t]) => (
+            <button key={t} onClick={(e) => onNudge(x * (e.shiftKey ? 10 : 2), z * (e.shiftKey ? 10 : 2))} className={btn} title="2 m (con Shift, 10 m)">
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
       {move && <p className="mt-1 px-1 text-[11px] text-white/50">✋ {move}</p>}
     </div>
   )
@@ -244,6 +256,12 @@ export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, 
           onTurn={turnable ? (g) => each((d, id, o) => updatePlace(d, id, { ry: (o.ry || 0) + (g * Math.PI) / 180 })) : null}
           onDup={() => dup((d) => duplicatePlace(d, sel.id), 'place')}
           onDelete={() => del((d) => group.reduce((acc, id) => deletePlace(acc, id), d))}
+          onNudge={(lx, lz) => {
+            const r = q.ry || 0
+            const dx = lx * Math.cos(r) + lz * Math.sin(r)
+            const dz = -lx * Math.sin(r) + lz * Math.cos(r)
+            each((d, id, o) => updatePlace(d, id, { x: o.x + dx, z: o.z + dz, ...(o.pts ? { pts: o.pts.map((c) => ({ ...c, x: c.x + dx, z: c.z + dz })) } : {}) }))
+          }}
         />
         {q.w && q.d && !line && PLACES[q.type]?.free !== undefined && (
           <>
