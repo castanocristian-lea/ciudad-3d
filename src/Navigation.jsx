@@ -141,7 +141,7 @@ const HELP = [
   ['Acercar / alejar', 'Rueda del mouse (va hacia donde apuntás) · + / −'],
   ['Ir a un lugar', 'Doble clic sobre la ciudad · buscador (/ o ⌘K)'],
   ['Manejar', 'Clic sobre un auto (en Mirar) · W/S acelerar y frenar · A/D doblar · C cámara · Esc bajarse'],
-  ['Caminar por la calle', 'Botón 🚶 o zoom al máximo sobre una calle · arrastrar mira · W/S o flechas caminan · Shift corre · Esc o rueda atrás sale'],
+  ['Caminar por la calle', 'Botón 🚶 o zoom al máximo sobre una calle · arrastrar mira · W/S o flechas caminan · Shift corre · R/F inclinan la cámara (con persona, hasta verla desde arriba; el techo se vuelve transparente de cerca) · + / − acercan o alejan · Esc o rueda atrás sale'],
   ['Mirar al norte', 'Clic en la brújula'],
   ['Herramientas', 'Teclas 1 … 0 abren las categorías · Esc vuelve a Mirar'],
   ['Mientras editás', 'Barra espaciadora = mover el mapa sin soltar la herramienta'],

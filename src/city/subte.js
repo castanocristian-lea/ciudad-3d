@@ -466,8 +466,9 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   for (const { sA, M } of accDraw) stationDraw({ ...sA, lines: M.lines, yM: M.yMv, name: M.p.name, access: true })
   // Paredes de cada descanso (3 lados cerrados), con los huecos de los pasillos
-  for (const { Ls, exits, T, lx1, yM, HD, LH, cid: c0 } of lands) {
+  for (const { Ls, exits, T, lx1, yM, HD, LH, cid: c0, liftReq } of lands) {
     cid = c0
+    if (liftReq) placeLift(T, liftReq, exits, lx1, yM, HD, LH)
     const sideIds = [0, 1, 3]
     ;[[Ls[0], Ls[1]], [Ls[1], Ls[2]], [Ls[3], Ls[0]]].forEach(([A, B], si) => {
       const gaps = exits.filter((e) => e && e.side === sideIds[si]).map((e) => e.u)
@@ -480,6 +481,100 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   carveJoined(L)
   hangSigns(L, sign0, board0)
   baStyle(L, signs0)
+
+  // Ascensor de la boca: primer lugar del descanso que no tapa ninguna salida de pasillo (franja de 4 m de ancho que
+  // entra 4 m desde el hueco) ni el pie de la escalera; si no hay, nicho afuera de la pared de costado (con hueco).
+  // Puerta mirando al medio del descanso. Letreros ASCENSOR arriba (calle) y abajo, pegados a la pared del nicho.
+  function placeLift(T, q, exits, lx1, yM, HD, LH) {
+    const { lx0, py, cen } = q
+    const uv = (P) => {
+      const o = T.W(0, 0)
+      const ex = T.W(1, 0)
+      const ez = T.W(0, 1)
+      const dx = P.x - o.x
+      const dz = P.z - o.z
+      return [dx * (ex.x - o.x) + dz * (ex.z - o.z), dx * (ez.x - o.x) + dz * (ez.z - o.z)]
+    }
+    // Centro y normal hacia adentro de cada salida, en el marco local
+    const gs = exits.filter(Boolean).map((e) => {
+      const [gx, gz] = uv(e.P)
+      const n = e.side === 0 ? [1, 0] : e.side === 1 ? [0, -1] : e.side === 3 ? [0, 1] : [-1, 0]
+      return { gx, gz, n }
+    })
+    const blocked = (ax, az) => {
+      // pie de la escalera / mecánicas
+      if (ax > lx1 - 3.2 && Math.abs(az) < HD + 0.9) return true
+      for (const g of gs) {
+        const dx = ax - g.gx
+        const dz = az - g.gz
+        const along = Math.abs(dx * g.n[1] - dz * g.n[0])
+        const depth = dx * g.n[0] + dz * g.n[1]
+        if (along < 2.0 + 1.0 && depth > -1 && depth < 4.5) return true
+      }
+      return false
+    }
+    const e = cen ? 1.05 : 1.0
+    const cands = [
+      [lx0 + 1.5, LH - e],
+      [lx0 + 1.5, -(LH - e)],
+      [lx0 + e, 0],
+      [(lx0 + lx1) / 2, LH - e],
+      [(lx0 + lx1) / 2, -(LH - e)],
+    ]
+    let pos = cands.find(([x, z]) => x > lx0 + 0.9 && x < lx1 - 0.9 && !blocked(x, z))
+    let niche = null
+    if (!pos) {
+      // Nicho afuera de un costado largo sin salida cerca
+      for (const sd of [1, -1])
+        for (const x of [lx0 + 1.5, (lx0 + lx1) / 2, lx1 - 1.5, lx0 + 0.9, lx1 - 0.9]) {
+          if (pos) break
+          // hueco del pasillo (4 m) + medio ascensor
+          if (gs.some((g) => Math.abs(g.gz - sd * LH) < 0.5 && Math.abs(g.gx - x) < 2.9)) continue
+          pos = [x, sd * (LH + 1.0)]
+          niche = sd
+        }
+    }
+    if (!pos) {
+      // Último recurso: cualquier lugar libre del descanso, el más pegado a una pared
+      let bd = Infinity
+      for (let x = lx0 + 1; x <= lx1 - 1; x += 0.5)
+        for (let z = -(LH - e); z <= LH - e; z += 0.5) {
+          if (blocked(x, z)) continue
+          const d = Math.min(x - lx0, LH - Math.abs(z))
+          if (d < bd) (bd = d), (pos = [x, z])
+        }
+    }
+    if (!pos) pos = [lx0 + 1.5, LH - e]
+    if (import.meta.env?.DEV) { const k = niche ? 'nicho' : 'c' + cands.findIndex((c) => c === pos); (L.__liftPick ||= {})[k] = (L.__liftPick[k] || 0) + 1; if (!niche && blocked(pos[0], pos[1])) L.__liftPick.tapa = (L.__liftPick.tapa || 0) + 1 }
+    const [ax, az] = pos
+    // Puerta hacia el medio del descanso (la puerta del ascensor está en su local −z)
+    const mid = T.W((lx0 + lx1) / 2, 0)
+    const here = T.W(ax, az)
+    const dx = mid.x - here.x
+    const dz = mid.z - here.z
+    const dirX = niche ? 0 : Math.abs(uv(mid)[0] - ax) > Math.abs(az) ? 1 : 0
+    // (dirección: hacia el medio sobre el eje que más lo separa)
+    const loc = dirX ? [Math.sign((lx0 + lx1) / 2 - ax), 0] : [0, -Math.sign(az) || 1]
+    const a = T.W(0, 0)
+    const b = T.W(loc[0], loc[1])
+    const fx = b.x - a.x
+    const fz = b.z - a.z
+    const ry = Math.atan2(-fx, -fz)
+    void dx
+    void dz
+    ;(L.elevators ||= []).push({ ...here, ry, w: 1.6, y0: yM, y1: py })
+    if (niche) {
+      // hueco en la pared del costado y caja del nicho (paredes y techo)
+      exits.push({ side: niche > 0 ? 1 : 3, u: niche > 0 ? ax - lx0 : lx1 - ax, P: T.W(ax, niche * LH) })
+      for (const o of [-1.1, 1.1]) L.subBoxes.push(T.box(ax + o, az, 0.2, 2.2, yM - 0.4, 3.8, TILE))
+      L.subBoxes.push(T.box(ax, az + niche * 1.1, 2.4, 0.2, yM - 0.4, 3.8, TILE))
+    }
+    // Letreros pegados arriba de la puerta, a la pared de al lado (no en el aire) — abajo y en la calle
+    const sx = here.x + fx * 1.02
+    const sz = here.z + fz * 1.02
+    L.signs.push({ x: sx, z: sz, y: yM + 2.55, ry: Math.atan2(fx, fz), w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
+    L.signs.push({ x: sx, z: sz, y: py + 2.55, ry: Math.atan2(fx, fz), w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
+  }
 
   function stationDraw(s) {
     // (lands: descansos de todas las bocas, ver abajo)
@@ -534,7 +629,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
           slope(FX, u + e * (ww / 2 + 0.05), -run1 / 2 - 0.6, yM + 0.98, run1 / 2 + 0.6, p.y + 0.98, 0.08, 0.07, '#1b1d20')
         }
         // Flechas de sentido arriba y abajo
-        for (const [x, y, f] of [[run1 / 2 + 1.0, p.y, 1], [-run1 / 2 - 1.0, yM, -1]]) L.signs.push({ ...T.W(x, z), y: y + 2.3, ry: (p.ry || 0) + (f > 0 ? -Math.PI / 2 : Math.PI / 2), w: 0.9, h: 0.3, text: dir > 0 ? '▲ SUBE' : '▼ BAJA', bg: dir > 0 ? '#2e7d32' : '#0b5aa8', fg: '#ffffff' })
+        for (const [x, y, f] of [[run1 / 2 + 1.0, p.y, 1], [-run1 / 2 - 1.0, yM, -1]]) L.signs.push({ ...T.W(x, z), y: y + 2.6, ry: (p.ry || 0) + (f > 0 ? -Math.PI / 2 : Math.PI / 2), w: 0.9, h: 0.3, text: dir > 0 ? '▲ SUBE' : '▼ BAJA', bg: dir > 0 ? '#2e7d32' : '#0b5aa8', fg: '#ffffff' })
       }
       // Baranda de vidrio entre la escalera fija y las mecánicas
       slope(FX, (zS - wS / 2 - 0.05) * sgz, -run1 / 2, yM + 0.9, run1 / 2, p.y + 0.9, 0.06, 0.06, '#c0c4c8')
@@ -572,13 +667,9 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const lx0 = -w / 2 - (cen ? 3.6 : 5.6)
     // Ascensor de la calle: cabina vidriada que baja al descanso, fuera de la línea de la escalera (central: nicho al
     // costado, puerta hacia el medio; común: al fondo del descanso, puerta hacia la escalera)
-    const ax = cen ? lx0 + 1.5 : lx0 + 1.1
-    const az = cen ? LH - 1.05 : 0
-    const ary = cen ? p.ry || 0 : (p.ry || 0) + Math.PI
-    // (el hueco —columnas, vidrio entintado, puertas de piso— lo dibuja city/lifts.jsx)
-    ;(L.elevators ||= []).push({ ...T.W(ax, az), ry: ary, w: 1.6, y0: yM, y1: p.y })
-    L.signs.push({ ...(cen ? T.W(ax, az - 1.02) : T.W(ax, 1.02)), y: p.y + 2.35, ry: cen ? (p.ry || 0) + Math.PI : p.ry || 0, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
-    L.signs.push({ ...(cen ? T.W(ax, az - 1.02) : T.W(ax + 1.02, 0)), y: yM + 2.35, ry: cen ? (p.ry || 0) + Math.PI : (p.ry || 0) + Math.PI / 2, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
+    // (2/1/2027, captura x29 "los ascensores tapan los túneles peatonales"): el lugar del ascensor se elige recién
+    // cuando se conocen todas las salidas de pasillo del descanso (ver placeLift en el bucle de paredes)
+    const liftReq = { lx0, py: p.y, cen }
 
     const lx1 = -run1 / 2
     const lc = (lx0 + lx1) / 2
@@ -697,7 +788,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     // Paredes del descanso: se dibujan al final (un acceso puede abrirle una puerta)
     cid = null
-    lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, HD, LH, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -HD - 0.3), T.W(-run1 / 2 - 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, -HD - 0.3)] })
+    lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, HD, LH, liftReq, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -HD - 0.3), T.W(-run1 / 2 - 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, -HD - 0.3)] })
     // Cada línea: vestíbulo y andenes
     if (!s.access) for (const q of s.lines) platformLevel(q, yM, name, s.lines.filter((o) => o !== q && !o.bare && o.num !== q.num))
   }

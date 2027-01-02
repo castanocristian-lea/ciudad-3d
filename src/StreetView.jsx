@@ -9,6 +9,8 @@ import { ESC_V, escAt, liftFloor, liftNear, pressLift } from './city/lifts'
 import { tramLive } from './city/Trams'
 import { trainLive } from './city/Trains'
 import { live } from './city/Traffic'
+import { cutawayUniform } from './city/materials'
+if (import.meta.env.DEV && typeof window !== 'undefined') window.__cutaway = cutawayUniform
 
 // Modo caminar (tipo Street View): a la altura de una persona, solo por calles y veredas
 // (no se puede entrar a los edificios). Arrastrar = mirar alrededor, W/S/flechas = caminar,
@@ -71,6 +73,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
   const walkT = useRef(0)
   // Salto: velocidad vertical y si está en el aire
   const jump = useRef({ vy: 0, air: false })
+  // Distancia de la cámara a la persona (tercera persona)
+  const zoom = useRef(4.2)
   const netRef = useRef(net)
   netRef.current = net
   const avRef = useRef(avatar)
@@ -109,6 +113,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     camera.far = 9000
     camera.updateProjectionMatrix()
     return () => {
+      cutawayUniform.value.w = 0
       const s = saved.current
       // Al salir: vista de arriba mirando donde estaba la persona
       const f = feet.current
@@ -133,7 +138,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     const move = (e) => {
       if (!drag) return
       look.current.yaw += (e.clientX - drag.x) * 0.0035
-      look.current.pitch = Math.max(-1.3, Math.min(1.3, look.current.pitch + (e.clientY - drag.y) * 0.0035))
+      look.current.pitch = Math.max(avRef.current ? -1.52 : -1.3, Math.min(1.3, look.current.pitch + (e.clientY - drag.y) * 0.0035))
       drag = { x: e.clientX, y: e.clientY }
     }
     const up = () => (drag = null)
@@ -187,6 +192,13 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     if (K.has('KeyS') || K.has('ArrowDown')) mv.sub(fwd)
     if (K.has('KeyD')) mv.add(right)
     if (K.has('KeyA')) mv.sub(right)
+    // R / F inclinan la cámara (con persona hasta casi desde arriba) y + / − la acercan o alejan (2/1/2027)
+    const av0 = !!avRef.current
+    const pMin = av0 ? -1.52 : -1.3
+    if (K.has('KeyR')) look.current.pitch = Math.max(pMin, look.current.pitch - 1.2 * k)
+    if (K.has('KeyF')) look.current.pitch = Math.min(1.3, look.current.pitch + 1.2 * k)
+    if (av0 && (K.has('Equal') || K.has('NumpadAdd'))) zoom.current = Math.max(1.6, zoom.current * (1 - 1.6 * k))
+    if (av0 && (K.has('Minus') || K.has('NumpadSubtract') || K.has('Slash'))) zoom.current = Math.min(90, zoom.current * (1 + 1.6 * k))
     if (K.has('ArrowLeft') || K.has('KeyQ')) look.current.yaw += 1.6 * k * Math.sqrt(NAV.speed)
     if (K.has('ArrowRight') || K.has('KeyE')) look.current.yaw -= 1.6 * k * Math.sqrt(NAV.speed)
     const f = feet.current
@@ -300,13 +312,35 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
     if (av) {
       // Tercera persona: detrás y arriba de la persona, mirando un poco hacia adelante
       crowd.me = { ...(crowd.me || {}), x: f.x, y: f.y, z: f.z, ry: Math.atan2(fwd.x, fwd.z), moving, run, pace, look: av, show: true }
-      const back = 4.2
+      const back = zoom.current
+      // Techo transparente: si algo tapa a la persona desde arriba (losa, techo, piso de arriba, terreno sobre el
+      // subte) y la cámara está cerca (≤ 35 m), se corta todo lo que está arriba de ese techo en 45 m alrededor;
+      // de lejos se ve el techo entero
+      const cw = cutawayUniform.value
+      cw.w = 0
+      if (N && back <= 35) {
+        let top = Infinity
+        const c = N.block?.get(Math.floor(f.x / 16) * 100003 + Math.floor(f.z / 16))
+        if (c)
+          for (const b of c) {
+            if (b.y < f.y + 1.9 || b.y > f.y + 40) continue
+            const dx = f.x - b.x
+            const dz = f.z - b.z
+            const cs = Math.cos(b.ry || 0)
+            const sn = Math.sin(b.ry || 0)
+            if (Math.abs(dx * cs - dz * sn) <= b.w / 2 && Math.abs(dx * sn + dz * cs) <= b.d / 2) top = Math.min(top, b.y)
+          }
+        const g = N.gy(f.x, f.z)
+        if (g > f.y + 2.2) top = Math.min(top, f.y + 3.2)
+        if (top < Infinity) cw.set(f.x, top - 0.03, f.z, 45)
+      }
       const cp = new THREE.Vector3(f.x - fwd.x * back * Math.cos(pitch), f.y + 2.1 - Math.sin(pitch) * back, f.z - fwd.z * back * Math.cos(pitch))
       camera.position.lerp(cp, Math.min(1, k * 12))
       if (controls) controls.target.set(f.x + fwd.x * 20, f.y, f.z + fwd.z * 20)
       camera.lookAt(f.x + fwd.x * 2, f.y + 1.5 + Math.sin(pitch) * 2, f.z + fwd.z * 2)
       return
     }
+    cutawayUniform.value.w = 0
     camera.position.set(f.x, f.y + EYE, f.z)
     const p = camera.position
     // La sombra del sol sigue a quien camina

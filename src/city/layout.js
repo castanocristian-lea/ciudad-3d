@@ -2109,7 +2109,115 @@ export function buildLayout(doc) {
   // Al final de todo (2/1/2027, "casi todos los carteles siguen tapados por los palos"): cualquier cartel de cualquier
   // parte (también subte, estacionamientos, estaciones de servicio) con un poste o caja asomando delante se adelanta
   unhideSigns(L)
+  supportSigns(L, doc)
   return L
+}
+
+// Ningún cartel en el aire (2/1/2027, captura x27 "otra vez carteles en el aire", regla para siempre): cada cartel
+// (no señales europeas) que no toca nada —pared detrás, poste, marquesina abajo, viga o techo arriba— se cuelga del
+// techo con 2 varillas si hay uno a ≤ 3,5 m arriba; si no, lleva poste(s) hasta el piso de abajo (caja o terreno).
+function supportSigns(L, doc) {
+  const t0 = Date.now()
+  const G = 16
+  const grid = new Map()
+  const want = new Set()
+  const ok = (sg) => !sg.euro && sg.w > 0 && sg.h > 0 && !sg.free
+  for (const sg of L.signs) {
+    if (!ok(sg)) continue
+    const r = sg.w / 2 + 1
+    for (let i = Math.floor((sg.x - r) / G); i <= Math.floor((sg.x + r) / G); i++) for (let j = Math.floor((sg.z - r) / G); j <= Math.floor((sg.z + r) / G); j++) want.add(i * 100003 + j)
+  }
+  if (!want.size) return
+  const cylBox = (L.cyls || []).map((c) => ({ x: c.x, y: c.y, z: c.z, w: c.r * 2, d: c.r * 2, h: c.h, ry: 0 }))
+  for (const list of [L.boxes, L.subBoxes, L.towers, L.shops, L.houses, L.glass, L.paved, L.lightBoxes, cylBox])
+    for (const b of list || []) {
+      if (!b || !(b.w > 0) || !(b.d > 0) || !(b.h > 0)) continue
+      const r = Math.hypot(b.w, b.d) / 2
+      if (r > 300) continue
+      for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++)
+        for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
+          const k = i * 100003 + j
+          if (!want.has(k)) continue
+          let c = grid.get(k)
+          if (!c) grid.set(k, (c = []))
+          c.push(b)
+        }
+    }
+  const near = (x, z) => grid.get(Math.floor(x / G) * 100003 + Math.floor(z / G)) || []
+  const inside = (b, x, y, z, m = 0.06) => {
+    if (y < b.y - m || y > b.y + b.h + m) return false
+    const dx = x - b.x
+    const dz = z - b.z
+    const c = Math.cos(b.ry || 0)
+    const sn = Math.sin(b.ry || 0)
+    return Math.abs(dx * c - dz * sn) <= b.w / 2 + m && Math.abs(dx * sn + dz * c) <= b.d / 2 + m
+  }
+  const inXZ = (b, x, z) => inside(b, x, b.y + b.h / 2, z, 0)
+  const added = []
+  let rods = 0
+  let poles = 0
+  for (const sg of L.signs) {
+    if (!ok(sg)) continue
+    const nx = Math.sin(sg.ry || 0)
+    const nz = Math.cos(sg.ry || 0)
+    const tx = nz
+    const tz = -nx
+    const hw = sg.w / 2
+    const hh = sg.h / 2
+    const P = (u, v, o) => [sg.x + tx * u + nx * o, sg.y + v, sg.z + tz * u + nz * o]
+    const pts = []
+    for (const u of [-hw, 0, hw]) for (const v of [-hh, 0, hh]) for (const o of [-0.16, 0.16]) pts.push(P(u, v, o))
+    for (const u of [-hw * 0.6, 0, hw * 0.6]) for (const v of [hh + 0.16, -hh - 0.16]) pts.push(P(u, v, 0))
+    for (const u of [-hw - 0.16, hw + 0.16]) pts.push(P(u, 0, 0))
+    const cand = near(sg.x, sg.z)
+    if (pts.some(([x, y, z]) => cand.some((b) => inside(b, x, y, z)) || added.some((b) => inside(b, x, y, z)))) continue
+    // Pared detrás a ≤ 0,7 m (cartel de fachada despegado): se corre hasta apoyarse
+    let back = 0
+    for (let o = -0.25; o >= -0.75 && !back; o -= 0.1) {
+      const [x, y, z] = P(0, 0, o)
+      if (cand.some((b) => inside(b, x, y, z, 0))) back = o
+    }
+    if (back) {
+      const d = -back - 0.12
+      sg.x -= nx * d
+      sg.z -= nz * d
+      sg.sup = 'wall'
+      continue
+    }
+    const top = sg.y + hh
+    const bot = sg.y - hh
+    // Techo arriba (≤ 3,5 m): varillas
+    let ceil = Infinity
+    for (const b of cand) if (b.y >= top - 0.05 && b.y <= top + 3.5 && inXZ(b, sg.x, sg.z)) ceil = Math.min(ceil, b.y)
+    const xs = sg.w > 1.2 ? [-hw * 0.7, hw * 0.7] : [0]
+    if (ceil < Infinity) {
+      for (const u of xs) {
+        const [x, , z] = P(u, 0, -0.02)
+        const bx = { x, y: top - 0.02, z, w: 0.035, d: 0.035, h: ceil - top + 0.06, ry: sg.ry || 0, color: '#2b2f33' }
+        L.boxes.push(bx)
+        added.push(bx)
+      }
+      rods++
+      sg.sup = 'rod'
+      continue
+    }
+    // Piso abajo: la caja más alta debajo o el terreno
+    const polesX = sg.w > 1.8 ? [-hw * 0.6, hw * 0.6] : [0]
+    for (const u of polesX) {
+      const [x, , z] = P(u, 0, -0.07)
+      let fl = -Infinity
+      for (const b of near(x, z)) if (b.y + b.h <= bot + 0.05 && b.y + b.h > bot - 15 && inXZ(b, x, z)) fl = Math.max(fl, b.y + b.h)
+      const g = doc?.terrain ? heightAt(doc.terrain, x, z) : 0
+      if (g <= bot && g > fl) fl = g
+      if (fl === -Infinity || bot - fl > 15) continue
+      const bx = { x, y: fl, z, w: 0.09, d: 0.09, h: bot - fl + Math.min(sg.h, 0.4), ry: sg.ry || 0, color: '#5f6368' }
+      L.boxes.push(bx)
+      added.push(bx)
+    }
+    poles++
+    sg.sup = 'pole'
+  }
+  L.__signFix = { rods, poles, ms: Date.now() - t0 }
 }
 
 // Ningún árbol ni farol adentro de un edificio (los generadores a veces se pisan)
@@ -9735,8 +9843,7 @@ function joinEndsToAreas(L, doc) {
 // oculta), vereda con cordón del lado de la gente, refugio con banco, 2 carteles TAXI con su poste (antes colgaba en el
 // aire) y taxis de verdad (kind taxi, parked, taxi: true) dejando un lugar libre. L.taxiRanks = dónde tomar uno.
 // P(lx, lz) = marco local; la dársena corre a lo largo de local x, centrada en (cx, cz); walk = lado de la vereda (±1 en z)
-function taxiRank(L, P, ry, cx, cz, len, y, walk = -1) {
-  const D = 6.5
+function taxiRank(L, P, ry, cx, cz, len, y, walk = -1, D = 6.5) {
   const box = (lx, lz, w, d, by, h, color, extra) => L.boxes.push({ ...P(lx, lz), y: by, w, d, h, ry, color, keep: true, ...extra })
   box(cx, cz, len, D, y - 0.3, 0.38, '#3a3c40', { drive: true })
   // Borde amarillo y rayas en las puntas
@@ -9762,7 +9869,7 @@ function taxiRank(L, P, ry, cx, cz, len, y, walk = -1) {
   }
   // Taxis esperando (uno menos que los lugares: siempre hay uno libre para el que llega)
   const slots = Math.max(1, Math.floor((len - 3) / 6))
-  for (let k = 0; k < slots - 1; k++) L.cars.push({ ...P(cx - len / 2 + 4 + k * 6, cz - walk * 0.3), y: y + 0.08, ry: ry + Math.PI / 2, kind: 'taxi', color: '#f2c400', parked: true, taxi: true })
+  for (let k = 0; k < slots - 1; k++) L.cars.push({ ...P(cx - len / 2 + 4 + k * 6, cz - walk * (D > 5 ? 0.3 : 0)), y: y + 0.08, ry: ry + Math.PI / 2, kind: 'taxi', color: '#f2c400', parked: true, taxi: true })
   ;(L.driveAreas ||= []).push({ ...P(cx, cz), ry, w: len, d: D, y: y + 0.08, taxi: true })
   ;(L.taxiRanks ||= []).push({ ...P(cx, cz), y, ry, len, stand: P(sx, wz), zone: { ...P(cx, cz + walk * 1.5), ry, w: len + 3, d: D + 4 } })
   ;(L.walkLinks ||= []).push([{ ...P(cx - len / 2, wz), y: y + 0.15 }, { ...P(cx + len / 2, wz), y: y + 0.15 }])
@@ -9783,30 +9890,93 @@ function addTaxiRanks(L, doc) {
     const h = (L.hits || []).find((q) => q.id === id)
     if (!h) continue
     const y = p.y ?? h.y ?? 0
-    const len = 28
-    // Marcos: el frente (local +z) y si no entra, los dos costados (marco girado ±90°: su +z mira a ese costado)
+    const len = 30
+    // Dársena pegada al cordón de la calle visible más cercana al edificio (2/1/2027, captura x32 "ordená ese lío de
+    // los taxis: que quede todo bien unido, calles, paso peatonal"): los taxis se arriman desde el carril, detrás
+    // vereda con refugio y camino de baldosas hasta el frente
+    const c0 = Math.cos(h.ry || 0)
+    const s0 = Math.sin(h.ry || 0)
+    const PL = (lx, lz) => ({ x: h.x + c0 * lx + s0 * lz, z: h.z - s0 * lx + c0 * lz })
+    let best = null
+    for (const [lx, lz] of [[0, h.d / 2 + 2], [h.w / 2 + 2, 0], [-h.w / 2 - 2, 0], [0, -h.d / 2 - 2]]) {
+      const Q = PL(lx, lz)
+      const rn = roadNear(L, Q.x, Q.z, true, 70)
+      if (!rn || rn.lane === 'tren' || /autopista|autovia/.test(rn.kind || '')) continue
+      // calle a la altura de la estación (no una en trinchera o elevada al lado)
+      if (Math.abs(rn.yAt(rn.closest.x, rn.closest.z) - y) > 1.5) continue
+      if (!best || rn.dist < best.rn.dist) best = { rn, Q, front: lz > 0 && !lx }
+    }
     let done = false
-    for (const [A, half, side] of [[0, h.d / 2, h.w], [Math.PI / 2, h.w / 2, h.d], [-Math.PI / 2, h.w / 2, h.d]]) {
-      const ang = (h.ry || 0) + A
-      const c = Math.cos(ang)
-      const sn = Math.sin(ang)
-      const P = (lx, lz) => ({ x: h.x + c * lx + sn * lz, z: h.z - sn * lx + c * lz })
-      const cands = []
-      for (const dz of A ? [6.5, 9.5, 13] : [14.5, 11.5, 18]) for (const fx of [0.3, -0.3, 0]) cands.push([fx * Math.max(0, side - len), half + dz])
-      for (const [cx, cz] of cands) {
+    if (best) {
+      const { rn } = best
+      const pts = rn.pts
+      // tramo más cercano y su rumbo
+      let si = 0
+      let bd = Infinity
+      for (let i = 0; i < pts.length - 1; i++) {
+        const A = pts[i]
+        const B2 = pts[i + 1]
+        const dx = B2.x - A.x
+        const dz = B2.z - A.z
+        const t = Math.max(0, Math.min(1, ((rn.closest.x - A.x) * dx + (rn.closest.z - A.z) * dz) / (dx * dx + dz * dz || 1)))
+        const dd = Math.hypot(A.x + dx * t - rn.closest.x, A.z + dz * t - rn.closest.z)
+        if (dd < bd) (bd = dd), (si = i)
+      }
+      const A = pts[si]
+      const B2 = pts[si + 1]
+      const lA = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
+      let t = { x: (B2.x - A.x) / lA, z: (B2.z - A.z) / lA }
+      let n = { x: -t.z, z: t.x }
+      if ((h.x - rn.closest.x) * n.x + (h.z - rn.closest.z) * n.z < 0) n = { x: -n.x, z: -n.z }
+      t = { x: n.z, z: -n.x }
+      const ry = Math.atan2(n.x, n.z)
+      const half = rn.half
+      const D = 3.4
+      for (const sh of [0, 8, -8, 16, -16, 24, -24, 32, -32]) {
+        const O = { x: rn.closest.x + t.x * sh, z: rn.closest.z + t.z * sh }
+        const P = (lx, lz) => ({ x: O.x + t.x * lx + n.x * lz, z: O.z + t.z * lx + n.z * lz })
+        const yR = rn.yAt(O.x, O.z)
         let bad = false
-        for (let u = -len / 2; u <= len / 2 && !bad; u += 3) for (const v of [-3.2, 0, 3.2, -5.5]) { const q = P(cx + u, cz + v); if (inRoad(q.x, q.z, y, null, 3)) bad = true }
-        // (que no pise otro edificio suelto)
-        for (let u = -len / 2; u <= len / 2 && !bad; u += 4) for (const v of [-3.2, 3.2]) { const q = P(cx + u, cz + v); if ((L.hits || []).some((o) => o.id !== id && (o.h || 0) > 1 && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z))) bad = true }
+        for (let u = -len / 2 - 2; u <= len / 2 + 2 && !bad; u += 2)
+          for (const v of [half + 0.6, half + D / 2, half + D + 0.5, half + D + 1.3]) {
+            const q = P(u, v)
+            const k = inRoad(q.x, q.z, yR, rn.key, 0.2)
+            if (k) bad = 'calle ' + k
+            else if ((L.hits || []).some((o) => (o.h || 0) > 1.5 && !(o.id === id && v > half + D) && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z))) bad = 'hit ' + (L.hits.find((o) => (o.h || 0) > 1.5 && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z)).id)
+            if (bad && import.meta.env.DEV) (L.__taxiWhy ||= []).push(id + ' sh' + sh + ' u' + u + ' v' + v.toFixed(1) + ' ' + bad)
+            if (bad) break
+          }
         if (bad) continue
-        // Tiene que haber calle cerca para unirla (hasta 30 m de la dársena)
-        const Q = P(cx, cz + 3.25)
-        if (!roadNear(L, Q.x, Q.z, true, 34)) continue
-        taxiRank(L, P, ang, cx, cz, len, y, -1)
+        // Altura de la dársena: arriba de lo bajo que ya hay ahí (vereda, explanada), mínimo vereda
+        const zone = { ...P(0, half + (D + 3) / 2), ry, w: len + 4, d: D + 3 }
+        let top = yR + SIDEWALK_H + 0.01
+        for (const b of L.boxes) if (b.h < 0.8 && b.y + b.h > yR - 0.2 && b.y + b.h < yR + 0.6 && inRect(zone, b.x, b.z, Math.max(b.w, b.d) / 2)) top = Math.max(top, b.y + b.h + 0.01)
+        // Lo chico que quede encima (bolardos, bancos, bicicleteros, faroles, árboles) se saca
+        const zone2 = { ...zone, w: len + 4, d: D + 3.4 }
+        L.boxes = L.boxes.filter((b) => !(inRect(zone2, b.x, b.z) && b.h < 3.2 && Math.max(b.w, b.d) < 2.6 && !b.grd))
+        L.lamps = L.lamps.filter((l) => l.bare || !inRect(zone2, l.x, l.z))
+        L.trees = L.trees.filter((q) => !inRect(zone2, q.x, q.z, 1))
+        taxiRank(L, P, ry, 0, half + D / 2, len, top - 0.08, 1, D)
+        // Rampita del cordón (de la calzada a la dársena) a lo largo
+        const dh = top - yR
+        L.boxes.push({ ...P(0, half + 0.35), y: yR + dh / 2 - 0.05, w: len - 1, d: 0.9, h: 0.1, ry, rx: -Math.atan(dh / 0.9), color: '#3a3c40', keep: true })
+        // Camino de baldosas de la vereda de la parada al frente del edificio (si no está pegado)
+        const st = P(len / 2 - 5, half + D + 1.5)
+        const Fr = PL(0, h.d / 2 + 0.5)
+        const lw = Math.hypot(Fr.x - st.x, Fr.z - st.z)
+        if (lw > 3) {
+          let cross = false
+          for (let k = 1; k < lw; k += 2) if (inRoad(st.x + ((Fr.x - st.x) * k) / lw, st.z + ((Fr.z - st.z) * k) / lw, yR, null, 0.2)) cross = true
+          if (!cross) {
+            L.boxes.push({ x: (st.x + Fr.x) / 2, z: (st.z + Fr.z) / 2, y: top - 0.3, w: 2.4, d: lw, h: 0.3 + 0.14, ry: Math.atan2(Fr.x - st.x, Fr.z - st.z), color: '#c9c3b8', keep: true })
+            ;(L.walkLinks ||= []).push([{ ...st, y: top + 0.15 }, { ...Fr, y: y + 0.15 }])
+          }
+        }
+        const last = L.driveAreas[L.driveAreas.length - 1]
+        if (last?.taxi) last.noAuto = true
         done = true
         break
       }
-      if (done) break
     }
     if (!done) L.__taxiMiss = (L.__taxiMiss || 0) + 1
   }

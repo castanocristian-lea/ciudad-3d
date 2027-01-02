@@ -42,11 +42,15 @@ export const lampUniforms = {
   uLampBox: { value: new THREE.Vector4(0, 0, LAMP_CELL, 0) },
   uLampRows: { value: 0 },
 }
+// Techo transparente (2/1/2027): caminando con la cámara cerca, lo que está arriba del techo que tapa a la persona
+// (x, y = altura del corte, z, w = radio; w 0 = apagado) no se dibuja en ningún material con luz/básico
+export const cutawayUniform = { value: new THREE.Vector4(0, 0, 0, 0) }
 const LAMP_GLSL = `
 uniform sampler2D uLampTex;
 uniform vec4 uLampBox;
 uniform float uLampRows;
 uniform float uLampOn;
+uniform vec4 uCutaway;
 varying vec3 vCityW;
 vec3 cityLamps(vec3 p, vec3 n) {
   vec3 acc = vec3(0.0);
@@ -85,6 +89,11 @@ if (!THREE.ShaderChunk.common.includes('cityLamps')) {
   #endif
   #endif
   `
+  THREE.ShaderChunk.clipping_planes_fragment =
+    `#ifndef CITY_NO_LAMPS
+    if (uCutaway.w > 0.0 && vCityW.y > uCutaway.y && distance(vCityW.xz, uCutaway.xz) < uCutaway.w) discard;
+    #endif
+    ` + THREE.ShaderChunk.clipping_planes_fragment
   THREE.ShaderChunk.opaque_fragment =
     `#if !defined(CITY_NO_LAMPS) && (defined(STANDARD) || defined(LAMBERT) || defined(PHONG))
     if (uLampOn > 0.01) {
@@ -99,6 +108,7 @@ const lampInject = (sh) => {
   sh.uniforms.uLampBox = lampUniforms.uLampBox
   sh.uniforms.uLampRows = lampUniforms.uLampRows
   sh.uniforms.uLampOn = cityUniforms.uNight
+  sh.uniforms.uCutaway = cutawayUniform
 }
 if (!Object.getOwnPropertyDescriptor(THREE.Material.prototype, 'onBeforeCompile')?.get) {
   const base = (sh) => lampInject(sh)

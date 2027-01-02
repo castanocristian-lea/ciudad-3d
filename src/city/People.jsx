@@ -473,6 +473,11 @@ function recycleNear(sim, cam) {
     sim.rcNear = near
   }
   if (!sim.rcNear.length || cam.y > 900) return
+  // (2/1/2027, captura x33 "casi no hay personas en la ciudad y en la cárcel miles"): sin tope, quedándose un rato en
+  // un lugar se mudaba TODA la ciudad ahí. Ahora solo se traen mientras cerca (< 480 m) haya menos de 110 caminando.
+  let near = 0
+  for (const q of people) if (q.mode === 'line' && q.x !== undefined && Math.abs(q.x - cam.x) < 480 && Math.abs(q.z - cam.z) < 480) near++
+  if (near >= 110) return
   let moved = 0
   for (let n = 0; n < 60 && moved < 6; n++) {
     const p = people[(sim.rcI = (sim.rcI + 1) % people.length)]

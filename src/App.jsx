@@ -288,6 +288,7 @@ export default function App() {
     setWalkStart({ x: p.x, z: p.z, ry: p.ry, n: Date.now() })
     setWalking(true)
   }, [])
+  if (import.meta.env.DEV) window.__pickPerson = pickPerson
   const releasePerson = useCallback(() => {
     const m = crowd.me
     if (m && crowd.release) crowd.release(m.x, m.z)

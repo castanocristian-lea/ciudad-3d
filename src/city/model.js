@@ -3898,7 +3898,7 @@ export function upgradeDoc(d) {
     if (doc.waterKind && doc.waterKind.length === (OS + 1) * (OS + 1)) doc.waterKind = grow(doc.waterKind, Uint8Array)
     else if (doc.waterKind) delete doc.waterKind
   }
-  const up = linkTrainTransfers(assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(fixOldRings(liftLooseLowEnds({ ...doc, v: 2 }))))))))))))))))))))))))))))))))))))), null, true))
+  const up = linkTrainTransfers(assignTramLines(joinTrackEnds(dedupeTramLanes(connectStations(extendTerminalTracks(mergeFacingStops(fitTramStops(fitTrainStops(spaceLampRows(ledDoble28(nameTrainStations27(nameStations(snapSignals(rampOneways(sizeRingLanes(fixRingCycles(roundTramCorners(roundTrainCorners(repairTramNet(joinTrackEnds(tramThroughRings(railsToStreets(passUnderCrossings(joinLowTracks(joinNearEnds(joinEndsOnRoads(joinLooseEnds(mergeJunctionClusters(splitRailsOnStreets(absorbOverlaps(shortenBridges(fixRailsUnderViaducts(attachToRings(joinCloseRingNodes(enlargeCrowdedRings(reviveRings(uturnUnderRails(fixOldRings(liftLooseLowEnds({ ...doc, v: 2 })))))))))))))))))))))))))))))))))))))), null, true))
   let fin = up
   // Arreglo único (27/12): líneas ordenadas = 2 de tren (aeropuerto ↔ estación central de la ciudad + la que sale para
   // el otro lado) y hasta 10 de tranvía; de ahí en adelante las líneas las arma el usuario
@@ -6140,5 +6140,61 @@ export function addUTurn(doc, x, z) {
   link(U1, U2)
   link(U2, nF, [-40, -(G + 40)])
   link(nF, Mg, [-150, -hw * 0.6])
-  return { doc: next, ok: true }
+  return { doc: uturnUnderRails(next), ok: true }
+}
+
+// Retorno que cruza vías (2/1/2027, captura x34 "uno de los retornos no detectó el paso del tren y no hizo el túnel"):
+// tramo del retorno (a nivel en las dos puntas, sin hump) que corta una vía de tren/tranvía a nivel (vía suelta o carril,
+// sin puente ni nivel) → pasa por abajo en bajo nivel (hump −6,5, rampas en las dos puntas). Si la vía está elevada el
+// layout ya deja el paso abierto (gálibo). También en upgradeDoc (retornos ya hechos).
+export function uturnUnderRails(doc) {
+  const U = Object.entries(doc.streets || {}).filter(([, s]) => s.uturn && !s.lv && !s.bridge)
+  if (!U.length) return doc
+  const N = doc.nodes
+  const pts = (k, s) => {
+    const a = N[s.a]
+    const b = N[s.b]
+    const c = doc.curves?.[k]
+    const o = []
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16
+      o.push(c ? { x: (1 - t) ** 2 * a.x + 2 * t * (1 - t) * c.x + t * t * b.x, z: (1 - t) ** 2 * a.z + 2 * t * (1 - t) * c.z + t * t * b.z } : { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t })
+    }
+    return o
+  }
+  const cross = (a, b, c, d) => {
+    const rx = b.x - a.x, rz = b.z - a.z, sx = d.x - c.x, sz = d.z - c.z
+    const den = rx * sz - rz * sx
+    if (Math.abs(den) < 1e-9) return false
+    const t = ((c.x - a.x) * sz - (c.z - a.z) * sx) / den
+    const u = ((c.x - a.x) * rz - (c.z - a.z) * rx) / den
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1
+  }
+  const rails = []
+  for (const [k, s] of Object.entries(doc.streets)) {
+    const kind = s.rail || doc.lanes?.[k]
+    if (kind !== 'tren' && kind !== 'tranvia') continue
+    if (s.bridge || s.lv || s.uturn || N[s.a]?.lv || N[s.b]?.lv) continue
+    const P = pts(k, s)
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (const q of P) (x0 = Math.min(x0, q.x)), (x1 = Math.max(x1, q.x)), (z0 = Math.min(z0, q.z)), (z1 = Math.max(z1, q.z))
+    rails.push({ P, box: [x0, z0, x1, z1] })
+  }
+  let streets = null
+  for (const [k, s] of U) {
+    if (N[s.a]?.lv || N[s.b]?.lv) continue
+    const P = pts(k, s)
+    const hit = rails.some((r) => {
+      // (las puntas del tramo no: ahí puede empalmar con otra cosa)
+      for (let i = 1; i < P.length - 2; i++) {
+        if (Math.max(P[i].x, P[i + 1].x) < r.box[0] || Math.min(P[i].x, P[i + 1].x) > r.box[2] || Math.max(P[i].z, P[i + 1].z) < r.box[1] || Math.min(P[i].z, P[i + 1].z) > r.box[3]) continue
+        for (let j = 0; j < r.P.length - 1; j++) if (cross(P[i], P[i + 1], r.P[j], r.P[j + 1])) return true
+      }
+      return false
+    })
+    if (!hit) continue
+    streets ||= { ...doc.streets }
+    streets[k] = { ...s, lv: -6.5 }
+  }
+  return streets ? { ...doc, streets } : doc
 }
