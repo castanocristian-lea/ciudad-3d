@@ -97,6 +97,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   L.subteRoutes = []
   L.subteStops = []
   const sign0 = (L.signs ||= []).length
+  const sub0 = (L.subBoxes ||= []).length
   const board0 = (L.boards ||= []).length
   const g0 = (x, z) => heightAt(doc.terrain, x, z)
   // cid = boca que se está dibujando (descanso y pasillos): al final, las paredes de una que caen dentro del piso de
@@ -479,6 +480,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   cid = null
   carveJoined(L)
+  trimBands(L, sub0)
   hangSigns(L, sign0, board0)
   baStyle(L, signs0)
 
@@ -1097,10 +1099,29 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     for (const eS of [-sg, ...(q.open && q.open.has(sg) ? [sg] : [])]) {
     const vt = eS * (mL / 2 - 2)
     // Paso de 1,4 m: entra una persona entre molinete y molinete (con 1,15 no se podía pasar caminando)
-    for (let u = -WALL + 0.5; u <= WALL - 0.4; u += 1.4) {
-      box(F, u, vt, 0.32, 1.1, yM, 1.0, '#b9bec4')
-      box(F, u + 0.3, vt + 0.1, 0.5, 0.05, yM + 0.85, 0.05, '#2b2f33')
+    // (2/1/2027 "molinetes más reales, con lugar para pagar con tarjeta o apoyar la tarjeta de transporte", por ahora
+    // solo visual): gabinete de acero con tapa negra, validador en la punta de entrada (poste con pantalla azul, lector
+    // con luz arriba, flecha verde al frente) y puertas de vidrio (L.glass: no frenan al caminar) entre gabinete y gabinete
+    const fIn = eS > 0 ? 't' : '-t'
+    const chip = (u, v, y, w, h, bg, text = '', fg = '#ffffff') => {
+      const q = F.W(u, v)
+      L.signs.push({ x: q.x, z: q.z, y, ry: fIn === 't' ? F.ry : F.ry + Math.PI, w, h, text, bg, fg, ba: true, free: true })
     }
+    const us = []
+    for (let u = -WALL + 0.5; u <= WALL - 0.4; u += 1.4) us.push(u)
+    us.forEach((u, i) => {
+      box(F, u, vt, 0.3, 1.25, yM, 0.95, '#c3c8cd')
+      box(F, u, vt, 0.32, 1.27, yM + 0.95, 0.035, '#22262a')
+      box(F, u, vt + eS * 0.64, 0.3, 0.03, yM + 0.08, 0.8, '#9aa1a8')
+      // validador: poste con pantalla mirando a quien entra y lector arriba
+      box(F, u, vt + eS * 0.42, 0.16, 0.12, yM + 0.985, 0.3, '#22262a')
+      chip(u, vt + eS * 0.485, yM + 1.16, 0.13, 0.09, '#0f4c8a', 'TARJETA', '#bfe6ff')
+      box(F, u, vt + eS * 0.36, 0.2, 0.16, yM + 1.285, 0.03, '#1a2230')
+      L.lightBoxes.push({ ...F.W(u, vt + eS * 0.36), y: yM + 1.315, w: 0.11, d: 0.11, h: 0.006, ry: F.ry })
+      chip(u, vt + eS * 0.66, yM + 0.78, 0.11, 0.11, '#19a051', '↑')
+      // puertas de vidrio hacia el paso de al lado
+      if (i < us.length - 1) for (const [u0, sd] of [[u + 0.15, 1], [us[i + 1] - 0.15, -1]]) (L.glass ||= []).push({ ...F.W(u0 + sd * 0.27, vt), y: yM + 0.2, w: 0.52, d: 0.025, h: 0.75, ry: F.ry, color: '#ffffff' })
+    })
     for (const sd of [-1, 1]) {
       box(F, sd * (WALL - 0.4), vt + eS * 1.2, 0.6, 0.9, yM, 1.7, '#0b5aa8')
       L.lightBoxes.push({ ...F.W(sd * (WALL - 0.71), vt + eS * 1.2), y: yM + 1.1, w: 0.02, d: 0.5, h: 0.35, ry: F.ry })
@@ -1158,6 +1179,77 @@ function baStyle(L, from) {
     sg.bg = '#161718'
     sg.fg = '#ffffff'
   }
+}
+
+// Franja azul de los pasillos (2/1/2027, captura x30 "esas líneas azules siguen más allá de la pared"): cada franja
+// (caja fina #0b5aa8 de 25 cm a 1 m del piso) se recorta a los tramos que tienen pared de azulejo detrás (a ≤ 0,35 m);
+// lo que queda en el aire (bocas de pasillo, esquinas, paredes cortadas por carveJoined) se saca.
+function trimBands(L, from) {
+  const C = 8
+  const G = new Map()
+  const walls = []
+  for (let i = from; i < L.subBoxes.length; i++) {
+    const b = L.subBoxes[i]
+    if (!b || b.color !== TILE || b.h < 2.5 || Math.min(b.w, b.d) > 0.5) continue
+    walls.push(b)
+    const r = Math.hypot(b.w, b.d) / 2
+    for (let cx = Math.floor((b.x - r) / C); cx <= Math.floor((b.x + r) / C); cx++)
+      for (let cz = Math.floor((b.z - r) / C); cz <= Math.floor((b.z + r) / C); cz++) {
+        const k = cx * 100003 + cz
+        if (!G.has(k)) G.set(k, [])
+        G.get(k).push(b)
+      }
+  }
+  const backed = (x, y, z) => {
+    for (const b of G.get(Math.floor(x / C) * 100003 + Math.floor(z / C)) || []) {
+      if (y < b.y || y > b.y + b.h) continue
+      const c = Math.cos(b.ry || 0)
+      const s = Math.sin(b.ry || 0)
+      const dx = x - b.x
+      const dz = z - b.z
+      const lx = dx * c - dz * s
+      const lz = dx * s + dz * c
+      // a lo largo de la pared sin margen (si no, la franja asomaba en la punta); de espesor hasta 0,35 m
+      const mw = b.w >= b.d ? 0.02 : 0.35
+      const md = b.w >= b.d ? 0.35 : 0.02
+      if (Math.abs(lx) <= b.w / 2 + mw && Math.abs(lz) <= b.d / 2 + md) return true
+    }
+    return false
+  }
+  const out = []
+  for (let i = from; i < L.subBoxes.length; i++) {
+    const b = L.subBoxes[i]
+    if (!b || b.color !== '#0b5aa8' || Math.abs(b.h - 0.25) > 0.01 || Math.min(b.w, b.d) > 0.05) {
+      out.push(b)
+      continue
+    }
+    const alongW = b.w >= b.d
+    const len = alongW ? b.w : b.d
+    const c = Math.cos(b.ry || 0)
+    const s = Math.sin(b.ry || 0)
+    // eje local de la franja en el mundo (x local = (c, −s), z local = (s, c))
+    const ax = alongW ? c : s
+    const az = alongW ? -s : c
+    const n = Math.max(2, Math.ceil(len / 0.25))
+    let run = null
+    const runs = []
+    for (let k = 0; k <= n; k++) {
+      const t = -len / 2 + (len * k) / n
+      const ok = backed(b.x + ax * t, b.y + 0.12, b.z + az * t)
+      if (ok && !run) run = [t, t]
+      else if (ok) run[1] = t
+      if ((!ok || k === n) && run) (runs.push(run), (run = null))
+    }
+    for (const [t0, t1] of runs) {
+      const l = t1 - t0
+      if (l < 0.3) continue
+      const m = (t0 + t1) / 2
+      out.push({ ...b, x: b.x + ax * m, z: b.z + az * m, ...(alongW ? { w: l } : { d: l }) })
+    }
+  }
+  L.subBoxes.length = from
+  for (const b of out) L.subBoxes.push(b)
+  void walls
 }
 
 function hangSigns(L, sign0, board0) {

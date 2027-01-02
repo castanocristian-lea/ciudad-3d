@@ -285,7 +285,7 @@ export default function App() {
     crowd.me = { x: p.x, y: p.y, z: p.z, ry: p.ry, look: p, show: true }
     setAvatar({ coat: p.coat, pants: p.pants, skin: p.skin, h: p.h })
     setDriving(null)
-    setWalkStart({ x: p.x, z: p.z, ry: p.ry, n: Date.now() })
+    setWalkStart({ x: p.x, y: p.y, z: p.z, ry: p.ry, n: Date.now() })
     setWalking(true)
   }, [])
   if (import.meta.env.DEV) window.__pickPerson = pickPerson

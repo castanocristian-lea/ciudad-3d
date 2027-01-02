@@ -101,7 +101,8 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard,
       // Arranca donde está la persona (o donde se bajó del auto), mirando hacia donde iba
       feet.current = { x: start.x, y: start.y ?? 0, z: start.z }
       if (start.ry != null) look.current.yaw = start.ry + Math.PI
-      const y = walkAt(netRef.current, start.x, start.z)
+      // Con altura conocida (persona elegida, p. ej. bajo tierra en el subte): el piso más alto que no pase de ahí
+      const y = start.y != null ? standOn(netRef.current, start.x, start.z, start.y + 0.3, 0.6, true) ?? walkAt(netRef.current, start.x, start.z, start.y + 0.6) : walkAt(netRef.current, start.x, start.z)
       if (y != null) feet.current.y = y
     } else {
       const n = nearestOnRoads(segs.current, t.x, t.z)
