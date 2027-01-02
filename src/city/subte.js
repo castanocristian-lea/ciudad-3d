@@ -462,7 +462,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   }
   for (const { sA, M } of accDraw) stationDraw({ ...sA, lines: M.lines, yM: M.yMv, name: M.p.name, access: true })
   // Paredes de cada descanso (3 lados cerrados), con los huecos de los pasillos
-  for (const { Ls, exits, T, lx1, yM, cid: c0 } of lands) {
+  for (const { Ls, exits, T, lx1, yM, HD, LH, cid: c0 } of lands) {
     cid = c0
     const sideIds = [0, 1, 3]
     ;[[Ls[0], Ls[1]], [Ls[1], Ls[2]], [Ls[3], Ls[0]]].forEach(([A, B], si) => {
@@ -470,7 +470,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       wallLine(A, B, yM - 0.4, 3.8, gaps, 4.0)
     })
     // Costado de la escalera: tramos a los lados del hueco (|z| de 1,15 a 2,1)
-    for (const sd of [-1, 1]) wallLine(T.W(lx1, sd * 1.15), T.W(lx1, sd * 2.1), yM - 0.4, 3.8, [], 0)
+    for (const sd of [-1, 1]) wallLine(T.W(lx1, sd * HD), T.W(lx1, sd * LH), yM - 0.4, 3.8, [], 0)
   }
   cid = null
   carveJoined(L)
@@ -490,26 +490,63 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     const run1 = w - 0.6
     const tr = run1 / N1
     const r1 = rise / N1
+    // Central (2/1/2027, "baja justo donde está el ascensor… tiene que tener escaleras mecánicas, comunes, ascensor"):
+    // hueco de 4,6 m con escalera fija (1,6 m) + 2 mecánicas (sube / baja); el ascensor va en un nicho al costado del
+    // descanso, fuera de la línea de la escalera. Boca común: hueco de 2,3 m y el ascensor al fondo del descanso, 4 m
+    // después del pie de la escalera (antes estaba justo al pie).
+    const cen = (p.variant || '') === 'central'
+    const HD = cen ? 2.3 : 1.15
+    const LH = cen ? 4.3 : 2.1
+    const zS = cen ? 1.3 : 0
+    const wS = cen ? 1.6 : 2.0
     for (let i = 0; i < N1; i++) {
       const top = p.y - (i + 1) * r1
       const lx = w / 2 - 0.3 - tr * (i + 0.5)
-      L.subBoxes.push(T.box(lx, 0, tr + 0.02, 2.0, top - r1 - 0.25, r1 + 0.25, '#9e9a92'))
-      L.subBoxes.push(T.box(lx + tr / 2 - 0.05, 0, 0.08, 2.0, top, 0.012, '#e0b630'))
-      L.walkFloors.push({ ...T.W(lx, 0), w: tr, d: 2.0, ry: p.ry || 0, y: top })
+      L.subBoxes.push(T.box(lx, zS, tr + 0.02, wS, top - r1 - 0.25, r1 + 0.25, '#9e9a92'))
+      L.subBoxes.push(T.box(lx + tr / 2 - 0.05, zS, 0.08, wS, top, 0.012, '#e0b630'))
+      L.walkFloors.push({ ...T.W(lx, zS), w: tr, d: wS, ry: p.ry || 0, y: top })
+    }
+    if (cen) {
+      // Marco a lo largo del hueco (v = x local): slope() corre por v
+      const o = T.W(0, 0)
+      const ex = T.W(1, 0)
+      const ez = T.W(0, 1)
+      const ryx = Math.atan2(ex.x - o.x, ex.z - o.z)
+      const sgz = Math.sign(Math.cos(ryx) * (ez.x - o.x) - Math.sin(ryx) * (ez.z - o.z)) || 1
+      const FX = { ry: ryx, W: (u, v) => T.W(v, u * sgz) }
+      for (const [z, dir] of [[-0.2, 1], [-1.45, -1]]) {
+        const ww = 1.0
+        const B0 = T.W(-run1 / 2, z)
+        const B1 = T.W(run1 / 2, z)
+        ;(L.escalators ||= []).push({ x0: B0.x, z0: B0.z, y0: yM + 0.06, x1: B1.x, z1: B1.z, y1: p.y + 0.06, w: ww, dir })
+        const u = z * sgz
+        box(FX, u, -run1 / 2 - 0.6, ww, 1.2, yM, 0.08, '#8d9196')
+        box(FX, u, run1 / 2 + 0.6, ww, 1.2, p.y, 0.08, '#8d9196')
+        slope(FX, u, -run1 / 2, yM - 0.75, run1 / 2, p.y - 0.75, ww + 0.3, 0.75, '#5b6168')
+        slope(FX, u, -run1 / 2, yM, run1 / 2, p.y, ww, 0.06, '#9aa0a6')
+        for (const e of [-1, 1]) {
+          slope(FX, u + e * (ww / 2 + 0.05), -run1 / 2 - 0.6, yM + 0.08, run1 / 2 + 0.6, p.y + 0.08, 0.05, 0.9, '#ffffff', L.glass)
+          slope(FX, u + e * (ww / 2 + 0.05), -run1 / 2 - 0.6, yM + 0.98, run1 / 2 + 0.6, p.y + 0.98, 0.08, 0.07, '#1b1d20')
+        }
+        // Flechas de sentido arriba y abajo
+        for (const [x, y, f] of [[run1 / 2 + 1.0, p.y, 1], [-run1 / 2 - 1.0, yM, -1]]) L.signs.push({ ...T.W(x, z), y: y + 2.3, ry: (p.ry || 0) + (f > 0 ? -Math.PI / 2 : Math.PI / 2), w: 0.9, h: 0.3, text: dir > 0 ? '▲ SUBE' : '▼ BAJA', bg: dir > 0 ? '#2e7d32' : '#0b5aa8', fg: '#ffffff' })
+      }
+      // Baranda de vidrio entre la escalera fija y las mecánicas
+      slope(FX, (zS - wS / 2 - 0.05) * sgz, -run1 / 2, yM + 0.9, run1 / 2, p.y + 0.9, 0.06, 0.06, '#c0c4c8')
     }
     // Paredes del hueco, tapa de granito y baranda (abierta del lado de arriba de la escalera)
     for (const sd of [-1, 1]) {
-      L.subBoxes.push(T.box(0, sd * 1.14, run1, 0.28, yM - 0.4, rise + 0.38, TILE))
-      L.subBoxes.push(T.box(0, sd * 1.18, run1 + 0.4, 0.4, p.y - 0.02, 0.14, '#8d8a84'))
-      for (let x = -run1 / 2; x <= run1 / 2 + 0.01; x += run1 / Math.round(run1 / 1.6)) L.subBoxes.push(T.box(x, sd * 1.2, 0.06, 0.06, p.y + 0.12, 0.95, '#23362c'))
-      L.subBoxes.push(T.box(0, sd * 1.2, run1 + 0.06, 0.07, p.y + 1.05, 0.06, '#23362c'))
-      L.subBoxes.push(T.box(0, sd * 1.2, run1, 0.03, p.y + 0.35, 0.03, '#23362c'))
-      for (let x = -run1 / 2 + 1.5; x < run1 / 2; x += 3) L.lightBoxes.push({ ...T.W(x, sd * 0.99), y: p.y - rise * ((run1 / 2 - x) / run1) + 1.6 - 0.2, w: 0.8, d: 0.06, h: 0.12, ry: p.ry || 0 })
+      L.subBoxes.push(T.box(0, sd * (HD - 0.01), run1, 0.28, yM - 0.4, rise + 0.38, TILE))
+      L.subBoxes.push(T.box(0, sd * (HD + 0.03), run1 + 0.4, 0.4, p.y - 0.02, 0.14, '#8d8a84'))
+      for (let x = -run1 / 2; x <= run1 / 2 + 0.01; x += run1 / Math.round(run1 / 1.6)) L.subBoxes.push(T.box(x, sd * (HD + 0.05), 0.06, 0.06, p.y + 0.12, 0.95, '#23362c'))
+      L.subBoxes.push(T.box(0, sd * (HD + 0.05), run1 + 0.06, 0.07, p.y + 1.05, 0.06, '#23362c'))
+      L.subBoxes.push(T.box(0, sd * (HD + 0.05), run1, 0.03, p.y + 0.35, 0.03, '#23362c'))
+      for (let x = -run1 / 2 + 1.5; x < run1 / 2; x += 3) L.lightBoxes.push({ ...T.W(x, sd * (HD - 0.16)), y: p.y - rise * ((run1 / 2 - x) / run1) + 1.6 - 0.2, w: 0.8, d: 0.06, h: 0.12, ry: p.ry || 0 })
     }
-    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.28, 2.3, yM + 3.4, rise - 3.4 - 0.02, TILE))
-    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.4, 2.6, p.y - 0.02, 0.14, '#8d8a84'))
-    for (const z of [-0.6, 0, 0.6]) L.subBoxes.push(T.box(-run1 / 2 - 0.05, z, 0.06, 0.06, p.y + 0.12, 0.95, '#23362c'))
-    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.07, 2.46, p.y + 1.05, 0.06, '#23362c'))
+    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.28, 2 * HD, yM + 3.4, rise - 3.4 - 0.02, TILE))
+    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.4, 2 * HD + 0.3, p.y - 0.02, 0.14, '#8d8a84'))
+    for (let z = -HD + 0.55; z <= HD - 0.5; z += (2 * HD - 1.1) / Math.max(1, Math.round((2 * HD - 1.1) / 0.6))) L.subBoxes.push(T.box(-run1 / 2 - 0.05, z, 0.06, 0.06, p.y + 0.12, 0.95, '#23362c'))
+    L.subBoxes.push(T.box(-run1 / 2 - 0.05, 0, 0.07, 2 * HD + 0.16, p.y + 1.05, 0.06, '#23362c'))
     // Tótem con el logo, las letras de las líneas y el nombre
     const tx = w / 2 + 0.55
     L.subBoxes.push(T.box(tx, -1.0, 0.12, 0.12, p.y, 3.4, '#2b2f33'))
@@ -519,32 +556,35 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       if (q.bare) return
       for (const f of [1, -1]) L.signs.push({ ...T.W(tx + f * 0.07, -1.0), y: p.y + 2.35 - i * 0.62, ry: (p.ry || 0) + (f * Math.PI) / 2, w: 0.55, h: 0.55, text: lineLetter(q.num), bg: q.color, fg: '#ffffff' })
     })
-    L.signs.push({ ...T.W(0, 1.24), y: p.y + 0.72, ry: p.ry || 0, w: Math.min(run1 - 1, 2 + name.length * 0.3), h: 0.42, text: name, bg: '#0b5aa8', fg: '#ffffff' })
-    L.signs.push({ ...T.W(0, -1.24), y: p.y + 0.72, ry: (p.ry || 0) + Math.PI, w: Math.min(run1 - 1, 2 + name.length * 0.3), h: 0.42, text: name, bg: '#0b5aa8', fg: '#ffffff' })
+    L.signs.push({ ...T.W(0, HD + 0.09), y: p.y + 0.72, ry: p.ry || 0, w: Math.min(run1 - 1, 2 + name.length * 0.3), h: 0.42, text: name, bg: '#0b5aa8', fg: '#ffffff' })
+    L.signs.push({ ...T.W(0, -HD - 0.09), y: p.y + 0.72, ry: (p.ry || 0) + Math.PI, w: Math.min(run1 - 1, 2 + name.length * 0.3), h: 0.42, text: name, bg: '#0b5aa8', fg: '#ffffff' })
     L.lamps.push({ ...T.W(tx, -1.0), y: p.y + 3.7 - 5.85, bare: true })
     // Hueco en el terreno y en la vereda; por acá no se pisa la vereda de arriba
-    L.cuts.push({ ...T.W(0, 0), w: run1, d: 2.3, ry: p.ry || 0 })
-    L.subteZones.push({ ...T.W(0, 0), c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: run1 / 2, hd: 1.15, y0: yM - 1, y1: p.y + 0.4 })
-    L.walkHoles.push({ ...T.W(0, 0), w: run1, d: 2.3, ry: p.ry || 0, y1: p.y + 0.3 })
-    // Ascensor de la calle: cabina vidriada al pie de la escalera, baja al descanso
-    const ax = -w / 2 - 1.7
-    L.glass.push(T.box(ax, 0, 1.8, 1.8, p.y, 2.6, '#ffffff'))
-    L.subBoxes.push(T.box(ax, 0, 2.0, 2.0, p.y + 2.6, 0.18, '#2b2f33'))
-    ;(L.elevators ||= []).push({ ...T.W(ax, 0), ry: (p.ry || 0) + Math.PI, w: 1.6, y0: yM, y1: p.y })
-    L.signs.push({ ...T.W(ax, 1.02), y: p.y + 2.35, ry: p.ry || 0, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
-    L.glass.push(T.box(ax, 0, 1.8, 1.8, yM, p.y - yM, '#ffffff'))
+    L.cuts.push({ ...T.W(0, 0), w: run1, d: 2 * HD, ry: p.ry || 0 })
+    L.subteZones.push({ ...T.W(0, 0), c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: run1 / 2, hd: HD, y0: yM - 1, y1: p.y + 0.4 })
+    L.walkHoles.push({ ...T.W(0, 0), w: run1, d: 2 * HD, ry: p.ry || 0, y1: p.y + 0.3 })
     // --- Descanso de abajo (bajo la vereda) y pasillos a cada vestíbulo
-    const lx0 = -w / 2 - 3.6
+    const lx0 = -w / 2 - (cen ? 3.6 : 5.6)
+    // Ascensor de la calle: cabina vidriada que baja al descanso, fuera de la línea de la escalera (central: nicho al
+    // costado, puerta hacia el medio; común: al fondo del descanso, puerta hacia la escalera)
+    const ax = cen ? lx0 + 1.5 : lx0 + 1.1
+    const az = cen ? LH - 1.05 : 0
+    const ary = cen ? p.ry || 0 : (p.ry || 0) + Math.PI
+    // (el hueco —columnas, vidrio entintado, puertas de piso— lo dibuja city/lifts.jsx)
+    ;(L.elevators ||= []).push({ ...T.W(ax, az), ry: ary, w: 1.6, y0: yM, y1: p.y })
+    L.signs.push({ ...(cen ? T.W(ax, az - 1.02) : T.W(ax, 1.02)), y: p.y + 2.35, ry: cen ? (p.ry || 0) + Math.PI : p.ry || 0, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
+    L.signs.push({ ...(cen ? T.W(ax, az - 1.02) : T.W(ax + 1.02, 0)), y: yM + 2.35, ry: cen ? (p.ry || 0) + Math.PI : (p.ry || 0) + Math.PI / 2, w: 1.2, h: 0.3, text: 'ASCENSOR', bg: '#0b5aa8', fg: '#ffffff' })
+
     const lx1 = -run1 / 2
     const lc = (lx0 + lx1) / 2
-    L.subBoxes.push(T.box(lc, 0, lx1 - lx0, 4.2, yM - 0.4, 0.4, '#d9d3c7'))
-    L.subBoxes.push(T.box(lc, 0, lx1 - lx0 + 0.3, 4.5, yM + 3.0, 0.4, '#eeebe4'))
+    L.subBoxes.push(T.box(lc, 0, lx1 - lx0, 2 * LH, yM - 0.4, 0.4, '#d9d3c7'))
+    L.subBoxes.push(T.box(lc, 0, lx1 - lx0 + 0.3, 2 * LH + 0.3, yM + 3.0, 0.4, '#eeebe4'))
     cid = 'b:' + s.id
-    L.walkFloors.push({ ...T.W(lc, 0), w: lx1 - lx0, d: 4.2, ry: p.ry || 0, y: yM, cid })
-    L.lightBoxes.push({ ...T.W(lc, 0), y: yM + 2.92, w: 2.4, d: 0.3, h: 0.07, ry: p.ry || 0 })
-    L.subteZones.push({ ...T.W(lc, 0), c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: (lx1 - lx0) / 2 + 0.3, hd: 2.4, y0: yM - 1, y1: yM + 3.8 })
+    L.walkFloors.push({ ...T.W(lc, 0), w: lx1 - lx0, d: 2 * LH, ry: p.ry || 0, y: yM, cid })
+    for (const z of cen ? [-2, 0, 2] : [0]) L.lightBoxes.push({ ...T.W(lc, z), y: yM + 2.92, w: 2.4, d: 0.3, h: 0.07, ry: p.ry || 0 })
+    L.subteZones.push({ ...T.W(lc, 0), c: Math.cos(p.ry || 0), s: Math.sin(p.ry || 0), hw: (lx1 - lx0) / 2 + 0.3, hd: LH + 0.3, y0: yM - 1, y1: yM + 3.8 })
     // Rectángulo del descanso en el mundo: paredes con un hueco por cada pasillo
-    const Ls = [T.W(lx0, -2.1), T.W(lx0, 2.1), T.W(lx1, 2.1), T.W(lx1, -2.1)]
+    const Ls = [T.W(lx0, -LH), T.W(lx0, LH), T.W(lx1, LH), T.W(lx1, -LH)]
     const exits = []
     for (const q of s.lines) {
       const F = q.F
@@ -652,7 +692,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
     }
     // Paredes del descanso: se dibujan al final (un acceso puede abrirle una puerta)
     cid = null
-    lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -1.45), T.W(-run1 / 2 - 0.3, 1.45), T.W(run1 / 2 + 0.3, 1.45), T.W(run1 / 2 + 0.3, -1.45)] })
+    lands.push({ cid: 'b:' + s.id, Ls, exits, T, lx1, yM, HD, LH, c: T.W(lc, 0), pit: [T.W(-run1 / 2 - 0.3, -HD - 0.3), T.W(-run1 / 2 - 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, HD + 0.3), T.W(run1 / 2 + 0.3, -HD - 0.3)] })
     // Cada línea: vestíbulo y andenes
     if (!s.access) for (const q of s.lines) platformLevel(q, yM, name, s.lines.filter((o) => o !== q && !o.bare && o.num !== q.num))
   }
@@ -939,10 +979,8 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
         }
       }
       // Ascensor del andén al vestíbulo
-      L.glass.push({ ...F.W(sd * 8.8, vA + 1.2), y: yP, w: 1.9, d: 1.9, h: yM + 2.6 - yP, ry: F.ry, color: '#ffffff' })
       // Cabina que anda (city/lifts.js): se llama, sube y baja; puerta del lado −v (al vestíbulo)
       ;(L.elevators ||= []).push({ ...F.W(sd * 8.8, vA + 1.2), ry: F.ry, w: 1.7, y0: yP, y1: yM })
-      box(F, sd * 8.8, vA + 1.2, 2.0, 2.0, yM + 2.6, 0.15, '#2b2f33')
       sign(F, sd * 8.8, vA + 0.2, yM + 2.25, '-t', 1.2, 0.28, 'ASCENSOR', '#0b5aa8')
       // Cartel sobre las escaleras
       const dir = sd < 0 ? q.dirs[1] : q.dirs[0]

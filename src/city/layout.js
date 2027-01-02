@@ -11788,14 +11788,29 @@ function station(rnd, p, L, id) {
     const TH = 0.3
     for (const sd of [-1, 1]) B((sd * (w - TH)) / 2, 0, TH, hd, y, h, '#9fc5d8')
     B(0, -hd / 2 + TH / 2, w, TH, y, h, '#9fc5d8')
-    for (const sd of [-1, 1]) B(sd * (w / 4 + 1.5), hd / 2 - TH / 2, w / 2 - 3, TH, y, h, '#9fc5d8')
-    B(0, hd / 2 - TH / 2, 6, TH, y + 3.4, h - 3.4, '#9fc5d8')
-    for (const sd of [-1, 1]) B(sd * 1.6, hd / 2 - 0.2, 2.6, 0.08, y, 3.4, '#9fc4d6')
+    // Frente (2/1/2027, "puertas raras, fijas y poco espacio"): hasta 3 vanos de 3,2 m con marco oscuro y puertas
+    // automáticas de vidrio (L.autoDoors → lifts.jsx: se abren cuando alguien se acerca); antes dos hojas opacas fijas
+    const W0 = Math.max(3.2, Math.min(w - 4, 9.6))
+    const nb = Math.max(1, Math.round(W0 / 3.2))
+    const bw = W0 / nb
+    const DH = 3.0
+    for (const sd of [-1, 1]) B(sd * (W0 / 2 + (w - W0) / 4), hd / 2 - TH / 2, (w - W0) / 2, TH, y, h, '#9fc5d8')
+    B(0, hd / 2 - TH / 2, W0, TH, y + DH + 0.2, h - DH - 0.2, '#9fc5d8')
+    B(0, hd / 2 - 0.15, W0 + 0.2, 0.3, y + DH, 0.22, '#37474f')
+    for (let k = 0; k <= nb; k++) B(-W0 / 2 + k * bw, hd / 2 - 0.15, 0.16, 0.3, y, DH, '#37474f')
+    for (let k = 0; k < nb; k++) {
+      const cx = -W0 / 2 + (k + 0.5) * bw
+      ;(L.autoDoors ||= []).push({ ...T.W(cx, hd / 2 - 0.15), y: y + 0.02, ry: p.ry || 0, w: bw - 0.16, h: DH - 0.04 })
+      // Felpudo y riel en el piso
+      B(cx, hd / 2 + 0.9, bw - 0.4, 1.4, y, 0.02, '#3b3b3b')
+    }
+    // Alero sobre la entrada
+    B(0, hd / 2 + 1.2, W0 + 2, 2.4, y + DH + 0.5, 0.18, '#37474f')
     B(0, 0, w + 0.4, hd + 0.4, y + h, 0.6, '#455a64')
-    // Piso del hall alrededor del hueco de la escalera (13 × 2,3 m en el centro)
-    B(0, (hd / 2 + 1.25) / 2, w - 0.6, hd / 2 - 1.25, y, 0.06, '#d9d3c7')
-    B(0, -(hd / 2 + 1.25) / 2, w - 0.6, hd / 2 - 1.25, y, 0.06, '#d9d3c7')
-    for (const sd of [-1, 1]) B(sd * (w / 2 + 6.7) / 2, 0, w / 2 - 6.9, 2.5, y, 0.06, '#d9d3c7')
+    // Piso del hall alrededor del hueco de las escaleras (13 × 4,6 m en el centro: fija + 2 mecánicas, subte.js)
+    B(0, (hd / 2 + 2.4) / 2, w - 0.6, hd / 2 - 2.4, y, 0.06, '#d9d3c7')
+    B(0, -(hd / 2 + 2.4) / 2, w - 0.6, hd / 2 - 2.4, y, 0.06, '#d9d3c7')
+    for (const sd of [-1, 1]) B(sd * (w / 2 + 6.7) / 2, 0, w / 2 - 6.9, 4.8, y, 0.06, '#d9d3c7')
     sign(L, T, p, hd / 2 + 0.1, y + h - 1.6, Math.min(w * 0.6, 12), 1.6, 'METRO', '#c62828')
     for (const lx of [-w / 3, 0, w / 3]) glow(lx, hd / 4, h - 1, h)
     glow(0, hd / 2 + 1, 3.6)

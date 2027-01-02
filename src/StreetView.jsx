@@ -221,7 +221,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     const ground = (x, z) => {
       if (solidAt(x, z)) return null
       // Ascensor: adentro se pisa la cabina; el hueco sin cabina no se pasa
-      const lf = liftFloor(x, z, f.y)
+      const lf = liftFloor(x, z, f.y, f)
       if (lf === false) return null
       if (lf !== null) return lf
       // Escalera mecánica: la altura de la rampa (pareja, sin escalones en el aire); la baranda no se cruza
@@ -254,7 +254,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
         if (e2 && !e2.side) f.y = e2.y
       }
       // Ascensor: la cabina te lleva
-      const lf = liftFloor(f.x, f.z, f.y)
+      const lf = liftFloor(f.x, f.z, f.y, f)
       if (typeof lf === 'number') f.y = lf
     }
     // Vertical: en el aire cae con gravedad y aterriza en lo más alto que tenga debajo (vereda, banco, muro, techo…);
