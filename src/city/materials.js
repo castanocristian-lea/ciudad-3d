@@ -972,6 +972,8 @@ export const CAR_KINDS = {
   policia: { L: 4.6, W: 1.84, wy: 0.33, wx: 1.4, pts: [[-2.3, 0.3], [2.3, 0.3], [2.3, 0.74], [1.28, 0.95], [0.56, 1.42], [-0.88, 1.42], [-1.58, 1.0], [-2.3, 0.92]], A: 3, B: 4, C: 5, D: 6, extra: 'policia' },
   ambulancia: { L: 5.6, W: 2.1, wy: 0.4, wx: 1.85, pts: [[-2.8, 0.4], [2.8, 0.4], [2.8, 1.0], [2.45, 1.3], [1.8, 2.25], [-2.75, 2.45], [-2.8, 2.25], [-2.8, 1.0]], A: 3, B: 4, C: 5, D: 6, extra: 'ambulancia' },
   moto: { L: 2.1, W: 0.8, moto: true },
+  // Taxi (2/1/2027): sedán con el cartel TAXI en el techo y franja a cuadros
+  taxi: { L: 4.5, W: 1.82, wy: 0.33, wx: 1.38, pts: [[-2.25, 0.3], [2.25, 0.3], [2.25, 0.74], [1.25, 0.95], [0.55, 1.42], [-0.85, 1.42], [-1.55, 1.0], [-2.25, 0.92]], A: 3, B: 4, C: 5, D: 6, extra: 'taxi' },
   // Moto estacionada (sin conductor): Cars la usa para toda moto parada (concesionarias, estacionamientos)
   motoP: { L: 2.1, W: 0.8, moto: true, noRider: true },
   // Autobomba: cabina roja y caja con escalera
@@ -1181,6 +1183,13 @@ function carGeometries(kind, lit, lo = false) {
     parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.04, -0.33), RED))
     parts.push(painted(new THREE.BoxGeometry(0.34, 0.14, 0.62).translate(roofX, roofY + 0.04, 0.33), BLUE))
     for (const sz of [-1, 1]) parts.push(painted(new THREE.BoxGeometry(K.L * 0.72, 0.16, 0.02).translate(-0.05, 0.72, side(sz, 0.0)), '#1f3f8f'))
+  }
+  if (K.extra === 'taxi') {
+    parts.push(painted(new THREE.BoxGeometry(0.3, 0.05, 0.86).translate(roofX, roofY + 0.025, 0), '#1a1a1a'))
+    parts.push(painted(new THREE.BoxGeometry(0.26, 0.2, 0.8).translate(roofX, roofY + 0.15, 0), '#fff4b0'))
+    for (const sz of [-1, 1])
+      for (let i = 0; i < (lo ? 0 : 14); i++)
+        for (let r = 0; r < 2; r++) parts.push(painted(new THREE.BoxGeometry(0.2, 0.07, 0.012).translate(-1.4 + i * 0.2, 0.62 + r * 0.07, side(sz, 0.0)), (i + r) % 2 ? '#f4f4f2' : '#141414'))
   }
   if (K.extra === 'ambulancia') {
     parts.push(painted(new THREE.BoxGeometry(0.3, 0.16, 0.5).translate(P[K.B][0] - 0.2, P[K.B][1] + 0.12, -0.45), RED))

@@ -92,7 +92,7 @@ import { CameraFly, SearchBox, SearchPins, searchIndex } from './Search'
 import { Compass, Help, NAV, Navigation, SPEEDS } from './Navigation'
 import { StreetView, WalkButton } from './StreetView'
 import { NetButton, NetOverlay } from './city/NetFilter'
-import { Drive, DriveHud } from './Drive'
+import { Drive, DriveHud, TaxiHud } from './Drive'
 import { live } from './city/Traffic'
 import DriveThru from './DriveThru'
 import TicketMachines from './TicketMachines'
@@ -187,6 +187,12 @@ export default function App() {
   const avatarRef = useRef(avatar)
   avatarRef.current = avatar
   const [route, setRoute] = useState(null)
+  const [taxiToast, setTaxiToast] = useState(null)
+  useEffect(() => {
+    if (!taxiToast) return
+    const t = setTimeout(() => setTaxiToast(null), 5000)
+    return () => clearTimeout(t)
+  }, [taxiToast])
   const [noRoute, setNoRoute] = useState(false)
   // Cómo llegar: desde el auto (si se maneja), la persona o el centro de la pantalla
   const goTo = (r) => {
@@ -200,11 +206,18 @@ export default function App() {
     setRoute({ ...R, to: r.title, dest: { x: r.x, z: r.z, title: r.title } })
     if (!driving && !walking) setFly({ points: [from, r] })
   }
+  if (import.meta.env.DEV) window.__goTo = goTo
   const drivingRef = useRef(null)
   const docNowRef = useRef(null)
   drivingRef.current = driving
   // Caminando con una persona: subirse de pasajero al tranvía/tren detenido al lado
   const boardVehicle = useCallback((c) => {
+    // Taxi: de pasajero atrás; el destino se elige en el buscador
+    if (c.taxi) {
+      setWalking(false)
+      setRoute(null)
+      return setDriving({ ...c.taxi, ride: true, boarded: true })
+    }
     if (c.tram) tramLive.ctl.mode = 'pasajero'
     if (c.train) trainLive.ctl.mode = 'pasajero'
     setWalking(false)
@@ -231,6 +244,8 @@ export default function App() {
       return
     }
     if (avatarRef.current && pl) {
+      // Del taxi se baja a la vereda (a la derecha)
+      if (dv?.ride) return void (setWalkStart({ x: pl.x - Math.cos(pl.ry || 0) * 2.8, z: pl.z + Math.sin(pl.ry || 0) * 2.8, ry: pl.ry, n: Date.now() }), setWalking(true))
       setWalkStart({ x: pl.x, z: pl.z, n: Date.now() })
       setWalking(true)
     }
@@ -398,6 +413,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doc?.nodes, doc?.blocks, doc?.curves, doc?.road, doc?.streets, doc?.places, doc?.lanes, doc?.streetNames, doc?.pave, doc?.myCars, doc?.oneway, doc?.rampOneway, doc?.roundabouts],
   )
+  const taxiCars = useMemo(() => (layout?.cars || []).filter((c) => c.taxi), [layout])
+  if (import.meta.env.DEV) window.__taxiCars = taxiCars
 
   // Estaciones chicas donde no entra el andén del tren: layout pide correrlas por la vía (una sola vez, p.platMoved)
   useEffect(() => {
@@ -467,8 +484,8 @@ export default function App() {
         <CameraFly target={fly} />
         <RouteLine route={route} />
         <Navigation terrain={doc?.terrain} walking={walking || !!driving} onWalk={startWalk} />
-        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} onBoard={avatar ? boardVehicle : null} />
-        {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving?.train ? <TrainDrive train={driving.train} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} />}
+        <StreetView active={walking && !driving} roads={layout?.roads} onExit={stopWalk} net={walkNet} avatar={avatar} start={walkStart} onBoard={avatar ? boardVehicle : null} taxis={taxiCars} />
+        {driving?.tram ? <TramDrive tram={driving.tram} onExit={stopDrive} /> : driving?.train ? <TrainDrive train={driving.train} onExit={stopDrive} /> : driving && <Drive car={driving} roads={layout?.roads} layout={layout} onExit={stopDrive} ride={driving.ride ? route : null} />}
         <SearchPins results={found} onGo={(r) => setFly({ points: [r] })} />
         {doc && layout && (
           <Editor
@@ -567,8 +584,29 @@ export default function App() {
         <TramHud onExit={stopDrive} />
       ) : driving.train ? (
         <TrainHud onExit={stopDrive} />
+      ) : driving.ride ? (
+        <TaxiHud
+          onPay={(fare) => {
+            // Pago simbólico (plata de mentira, como el boleto) → doc.purchases
+            const d0 = docNowRef.current
+            if (d0 && fare > 0) setDoc({ ...d0, purchases: [...(d0.purchases || []), { t: Date.now(), kind: 'taxi', what: 'Viaje en taxi' + (route?.to ? ' a ' + route.to : ''), price: fare }] })
+            setTaxiToast(`🚕 Pagaste ${fare} Kč · ¡gracias por viajar!`)
+            setRoute(null)
+            stopDrive()
+          }}
+          onDrive={() => {
+            const pl = live.player
+            setRoute(null)
+            setDriving({ ...driving, ride: false, ...(pl ? { x: pl.x, y: pl.y, z: pl.z, ry: pl.ry } : {}) })
+          }}
+        />
       ) : (
         <DriveHud
+          onRide={() => {
+            const pl = live.player
+            setRoute(null)
+            setDriving({ ...driving, ride: true, ...(pl ? { x: pl.x, y: pl.y, z: pl.z, ry: pl.ry } : {}) })
+          }}
           onExit={stopDrive}
           car={driving}
           onBuy={() => {
@@ -583,6 +621,7 @@ export default function App() {
           }}
         />
       ))}
+      {taxiToast && <div className="pointer-events-none absolute left-1/2 top-28 z-30 -translate-x-1/2 rounded-full bg-black/75 px-4 py-1.5 text-sm text-white shadow-xl">{taxiToast}</div>}
       <TicketMachines layout={layout} walking={walking} getDoc={() => docNowRef.current} setDoc={setDoc} />
       {driving && !driving.tram && !driving.train && <DriveThru layout={layout} getDoc={() => docNowRef.current} setDoc={setDoc} />}
       {!driving && doc?.myCars?.length > 0 && layout && (
@@ -602,7 +641,7 @@ export default function App() {
           🔑
         </button>
       )}
-      {driving && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
+      {driving && !driving.ride && route && <DriveDirections route={route} onClose={() => setRoute(null)} onReroute={() => goTo({ ...route.dest })} />}
       {doc && (
         <SearchBox
           index={searchIdx}

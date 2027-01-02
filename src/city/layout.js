@@ -114,8 +114,8 @@ const OFFICE_COLORS = ['#8e9aa6', '#6e7c8a', '#a7b1ba', '#55606b', '#9aa7a3']
 const RED_ROOFS = ['#a0482e', '#8c3b2e', '#b5553a', '#94442f']
 // Variedad: autos de todos los tamaños, camiones, motos y algún patrullero o ambulancia
 function carKind(k, parked) {
-  const kind = k < 0.26 ? 'sedan' : k < 0.44 ? 'hatch' : k < 0.57 ? 'suv' : k < 0.66 ? 'mini' : k < 0.74 ? 'van' : k < 0.81 ? 'camion' : k < 0.92 ? (parked ? 'hatch' : 'moto') : k < 0.95 ? 'policia' : k < 0.975 ? 'ambulancia' : parked ? 'policia' : 'bomberos'
-  const fixed = { policia: '#f2f4f7', ambulancia: '#f4f4f2', bomberos: '#c4161c', camion: ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e'][Math.floor(k * 1000) % 4] }[kind]
+  const kind = k < 0.02 && !parked ? 'taxi' : k < 0.26 ? 'sedan' : k < 0.44 ? 'hatch' : k < 0.57 ? 'suv' : k < 0.66 ? 'mini' : k < 0.74 ? 'van' : k < 0.81 ? 'camion' : k < 0.92 ? (parked ? 'hatch' : 'moto') : k < 0.95 ? 'policia' : k < 0.975 ? 'ambulancia' : parked ? 'policia' : 'bomberos'
+  const fixed = { taxi: '#f2c400', policia: '#f2f4f7', ambulancia: '#f4f4f2', bomberos: '#c4161c', camion: ['#e9ecef', '#d4d8dc', '#1d5c96', '#b3261e'][Math.floor(k * 1000) % 4] }[kind]
   return fixed ? { kind, color: fixed } : { kind }
 }
 // Colores de autos como en la calle: casi todos blanco, negro, gris y plata; pocos de color
@@ -1564,6 +1564,7 @@ export function buildLayout(doc) {
   joinFootBridges(L, doc)
   joinAirports(L, doc)
   joinParkings(L, doc)
+  addTaxiRanks(L, doc)
   connectDriveAreas(L, doc)
   joinEndsToAreas(L, doc)
   // Faroles junto a avenidas, bulevares (no empedrados), autopistas y autovías → columnas modernas con brazo hacia la
@@ -9728,6 +9729,90 @@ function joinEndsToAreas(L, doc) {
   L.lamps = L.lamps.filter((l) => l.bare || !onCut(l.x, l.z, 0.6))
 }
 
+// Paradas de taxis (2/1/2027, captura x26 "que al poner una estación central de tren, aeropuertos, puertos y cosas así
+// importantes se creen paradas de taxi conectadas con la calle, y que el taxi se pueda tomar, ir atrás o manejar"):
+// dársena de asfalto con borde amarillo (driveArea: connectDriveAreas la une a la calle más cercana con bajada y calle
+// oculta), vereda con cordón del lado de la gente, refugio con banco, 2 carteles TAXI con su poste (antes colgaba en el
+// aire) y taxis de verdad (kind taxi, parked, taxi: true) dejando un lugar libre. L.taxiRanks = dónde tomar uno.
+// P(lx, lz) = marco local; la dársena corre a lo largo de local x, centrada en (cx, cz); walk = lado de la vereda (±1 en z)
+function taxiRank(L, P, ry, cx, cz, len, y, walk = -1) {
+  const D = 6.5
+  const box = (lx, lz, w, d, by, h, color, extra) => L.boxes.push({ ...P(lx, lz), y: by, w, d, h, ry, color, keep: true, ...extra })
+  box(cx, cz, len, D, y - 0.3, 0.38, '#3a3c40', { drive: true })
+  // Borde amarillo y rayas en las puntas
+  for (const s of [-1, 1]) box(cx, cz + s * (D / 2 - 0.15), len - 0.4, 0.15, y + 0.08, 0.012, '#f2c400')
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) box(cx + s * (len / 2 - 0.9 - k * 0.9), cz, 0.18, D - 0.6, y + 0.08, 0.012, '#f2c400')
+  // Vereda de la gente con cordón
+  const wz = cz + walk * (D / 2 + 1.5)
+  box(cx, wz, len + 2, 3, y - 0.3, 0.45, '#c9c3b8')
+  box(cx, cz + walk * (D / 2 + 0.08), len + 2, 0.16, y - 0.3, 0.5, '#9a958c')
+  for (let x = cx - len / 2; x <= cx + len / 2; x += 1.5) box(x, wz, 0.03, 3, y + 0.15, 0.006, '#a9a398')
+  // Refugio (techo en 2 postes) con banco y luz
+  const sx = cx + len / 2 - 5
+  for (const o of [-2, 2]) box(sx + o, wz + walk * 1.1, 0.12, 0.12, y + 0.15, 2.6, '#2f3a45')
+  box(sx, wz + walk * 0.4, 5.2, 2.2, y + 2.75, 0.1, '#8fa9b8', { glass: true })
+  box(sx, wz + walk * 1.2, 2.2, 0.5, y + 0.55, 0.08, '#7a5a3a')
+  for (const o of [-0.9, 0.9]) box(sx + o, wz + walk * 1.2, 0.08, 0.4, y + 0.15, 0.4, '#3a3d42')
+  L.lamps.push({ ...P(sx, wz + walk * 0.4), y: y + 2.7 - 5.85, bare: true })
+  // Carteles TAXI con poste (mirando a los que llegan por la dársena y del otro lado)
+  for (const [lx, f] of [[cx - len / 2 + 1, 0], [sx + 3.2, Math.PI]]) {
+    const q = P(lx, wz - walk * 0.9)
+    L.boxes.push({ ...q, y: y + 0.15, w: 0.1, d: 0.1, h: 2.75, ry, color: '#5f6368', keep: true })
+    for (const g of [0, Math.PI]) L.signs.push({ ...P(lx + Math.cos(g) * 0.06, wz - walk * 0.9), y: y + 2.55, ry: ry + Math.PI / 2 + g + f * 0, w: 1.3, h: 0.5, text: 'TAXI', bg: '#f2c400', fg: '#111111' })
+  }
+  // Taxis esperando (uno menos que los lugares: siempre hay uno libre para el que llega)
+  const slots = Math.max(1, Math.floor((len - 3) / 6))
+  for (let k = 0; k < slots - 1; k++) L.cars.push({ ...P(cx - len / 2 + 4 + k * 6, cz - walk * 0.3), y: y + 0.08, ry: ry + Math.PI / 2, kind: 'taxi', color: '#f2c400', parked: true, taxi: true })
+  ;(L.driveAreas ||= []).push({ ...P(cx, cz), ry, w: len, d: D, y: y + 0.08, taxi: true })
+  ;(L.taxiRanks ||= []).push({ ...P(cx, cz), y, ry, len, stand: P(sx, wz), zone: { ...P(cx, cz + walk * 1.5), ry, w: len + 3, d: D + 4 } })
+  ;(L.walkLinks ||= []).push([{ ...P(cx - len / 2, wz), y: y + 0.15 }, { ...P(cx + len / 2, wz), y: y + 0.15 }])
+  return { wz, stand: P(sx, wz) }
+}
+// Lugares importantes sin parada propia: estación central de tren y puerto de cruceros → dársena delante del frente
+// (si no entra ahí porque la calle está encima, a un costado); el aeropuerto la pone solo (airport())
+function addTaxiRanks(L, doc) {
+  const inRoad = L.__inRoad || (L.__inRoad = makeInRoad(L))
+  // (al final: árboles encima de cualquier parada, también la del aeropuerto, se sacan)
+  const clearTrees = () => {
+    const Z = (L.taxiRanks || []).map((t) => t.zone)
+    if (Z.length) L.trees = L.trees.filter((t) => !Z.some((z) => inRect(z, t.x, t.z, 1.5)))
+  }
+  for (const [id, p] of Object.entries(doc.places || {})) {
+    const ok = (p.type === 'tren' && (p.variant || 'central') === 'central') || (p.type === 'puerto' && (p.variant || 'cruceros') === 'cruceros')
+    if (!ok) continue
+    const h = (L.hits || []).find((q) => q.id === id)
+    if (!h) continue
+    const y = p.y ?? h.y ?? 0
+    const len = 28
+    // Marcos: el frente (local +z) y si no entra, los dos costados (marco girado ±90°: su +z mira a ese costado)
+    let done = false
+    for (const [A, half, side] of [[0, h.d / 2, h.w], [Math.PI / 2, h.w / 2, h.d], [-Math.PI / 2, h.w / 2, h.d]]) {
+      const ang = (h.ry || 0) + A
+      const c = Math.cos(ang)
+      const sn = Math.sin(ang)
+      const P = (lx, lz) => ({ x: h.x + c * lx + sn * lz, z: h.z - sn * lx + c * lz })
+      const cands = []
+      for (const dz of A ? [6.5, 9.5, 13] : [14.5, 11.5, 18]) for (const fx of [0.3, -0.3, 0]) cands.push([fx * Math.max(0, side - len), half + dz])
+      for (const [cx, cz] of cands) {
+        let bad = false
+        for (let u = -len / 2; u <= len / 2 && !bad; u += 3) for (const v of [-3.2, 0, 3.2, -5.5]) { const q = P(cx + u, cz + v); if (inRoad(q.x, q.z, y, null, 3)) bad = true }
+        // (que no pise otro edificio suelto)
+        for (let u = -len / 2; u <= len / 2 && !bad; u += 4) for (const v of [-3.2, 3.2]) { const q = P(cx + u, cz + v); if ((L.hits || []).some((o) => o.id !== id && (o.h || 0) > 1 && inRect({ ...o, ry: o.ry || 0 }, q.x, q.z))) bad = true }
+        if (bad) continue
+        // Tiene que haber calle cerca para unirla (hasta 30 m de la dársena)
+        const Q = P(cx, cz + 3.25)
+        if (!roadNear(L, Q.x, Q.z, true, 34)) continue
+        taxiRank(L, P, ang, cx, cz, len, y, -1)
+        done = true
+        break
+      }
+      if (done) break
+    }
+    if (!done) L.__taxiMiss = (L.__taxiMiss || 0) + 1
+  }
+  clearTrees()
+}
+
 function connectDriveAreas(L, doc) {
   const areas = L.driveAreas || []
   if (!areas.length) return
@@ -11680,8 +11765,7 @@ function station(rnd, p, L, id) {
         L.lamps.push({ ...T.W(s2 * (w / 2 - 2), lz), y: y + 5.6 - 5.85, bare: true })
       }
     }
-    L.signs.push({ ...T.W(w / 2 - 4, d / 2 + 10.5), y: y + 2.4, ry: p.ry, w: 1.6, h: 0.7, text: 'TAXI', bg: '#f2c400', fg: '#111111' })
-    for (let k = 0; k < 2; k++) L.cars.push({ ...T.W(w / 2 - 6 - k * 5.5, d / 2 + 12), y: y + 0.2, ry: p.ry + Math.PI / 2, color: '#f2c400', kind: 'sedan' })
+    // (la parada de taxis la pone addTaxiRanks, conectada con la calle)
     // La gente entra: por cada puerta, de la vereda al hall; el hall de punta a punta; del hall a cada andén y a lo
     // largo del andén (con escalón para subir)
     {
@@ -14736,6 +14820,8 @@ function airport(rnd, p, L, id) {
     const Nr = node('r', tw / 2 + 20, roadZ)
     for (const [A, Bn, half] of [[Ng, Nc, 7], [Nl, Nc, 7], [Nc, Nr, 7]])
       L.roads.push({ key: A.k + '|' + Bn.k, pts: [{ x: A.x, y: yy, z: A.z }, { x: Bn.x, y: yy, z: Bn.z }], half, hidden: true, a: A.k, b: Bn.k, air: true })
+    // Parada de taxis (2/1/2027) a continuación de la calle de ascenso, del lado de la terminal
+    taxiRank(L, P, p.ry, tw / 2 + 20 + (big ? 20 : 15), roadZ - 0.5, big ? 36 : 26, y + 0.12, -1)
     // Luces y carteles (pedido 27/12: la calle y la playa estaban a oscuras y sin indicaciones)
     const lamp = (lx, lz) => L.lamps.push({ ...P(lx, lz), y: y + 0.1 })
     // Cartel con 2 postes detrás; mira a local +z (hacia quien llega desde el portón) salvo face = −1

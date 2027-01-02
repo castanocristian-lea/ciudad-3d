@@ -35,8 +35,14 @@ function nearestOnRoads(segs, x, z) {
 
 // Con persona elegida (avatar): cámara en tercera persona detrás de ella, camina por veredas, plazas, puentes y senderos.
 // Tranvía o tren detenido a ≤ 8 m de (x,z): para subirse de pasajero
-function vehicleNear(x, y, z) {
+function vehicleNear(x, y, z, taxis) {
   let best = null
+  // Taxis (2/1/2027): los que esperan en una parada y los de la calle que pasan al lado
+  const tx = [...(taxis || []), ...(live.cars || []).filter((l) => l.c?.kind === 'taxi').map((l) => ({ ...l.c, x: l.x, y: l.y, z: l.z, ry: l.ry, src: l.c }))]
+  for (const c of tx) {
+    const d = Math.hypot(c.x - x, c.z - z)
+    if (d < 4.5 && Math.abs((c.y ?? y) - y) < 2.5 && (!best || d < best.d)) best = { d, v: c, kind: 'taxi', x: c.x, y: c.y ?? y, z: c.z }
+  }
   for (const [list, kind] of [[tramLive.trams || [], 'tram'], [trainLive.trains || [], 'train']])
     for (const v of list) {
       if (!v.secs?.length || Math.abs(v.v || 0) > 0.3) continue
@@ -48,7 +54,9 @@ function vehicleNear(x, y, z) {
   return best
 }
 
-export function StreetView({ active, roads, onExit, net, avatar, start, onBoard }) {
+export function StreetView({ active, roads, onExit, net, avatar, start, onBoard, taxis }) {
+  const taxisRef = useRef(taxis)
+  taxisRef.current = taxis
   const [hint, setHint] = useState(null)
   const hintRef = useRef(null)
   const [liftHint, setLiftHint] = useState(null)
@@ -137,7 +145,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
       // Enter = subirse al tranvía/tren detenido al lado (de pasajero)
       if (e.key === 'Enter' && hintRef.current && onBoard) {
         const h = hintRef.current
-        return onBoard(h.kind === 'tram' ? { tram: h.v } : { train: h.v })
+        return onBoard(h.kind === 'taxi' ? { taxi: h.v } : h.kind === 'tram' ? { tram: h.v } : { train: h.v })
       }
       // Espacio = saltar (solo desde el piso)
       if (e.code === 'Space') {
@@ -186,7 +194,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
     hintT.current += k
     if (hintT.current > 0.25) {
       hintT.current = 0
-      const h = vehicleNear(f.x, f.y, f.z)
+      const h = vehicleNear(f.x, f.y, f.z, taxisRef.current)
       if ((h?.v || null) !== (hintRef.current?.v || null)) setHint(h)
       hintRef.current = h
     }
@@ -316,7 +324,7 @@ export function StreetView({ active, roads, onExit, net, avatar, start, onBoard 
   return (
     <Html position={[hint.x, hint.y + 4.2, hint.z]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
       <div className="whitespace-nowrap rounded-full bg-black/75 px-3 py-1 text-[13px] font-semibold text-white shadow-lg">
-        ⏎ Enter: subir al {hint.kind === 'tram' ? 'tranvía' : 'tren'}
+        ⏎ Enter: {hint.kind === 'taxi' ? 'tomar el taxi 🚕' : 'subir al ' + (hint.kind === 'tram' ? 'tranvía' : 'tren')}
       </div>
     </Html>
   )

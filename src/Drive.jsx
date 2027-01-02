@@ -11,10 +11,10 @@ import { cityUniforms } from './city/materials'
 // W/↑ acelera · S/↓ frena y da marcha atrás · A/D o ←/→ dobla · Espacio freno de mano · C cambia la cámara · Esc sale.
 // Solo por calles: si se sale del asfalto, choca y frena.
 // Velocidad máxima (m/s) y aceleración en primera (m/s²) por vehículo; marchas: hasta qué velocidad llega cada una
-const TOP = { sedan: 52, hatch: 47, suv: 48, van: 40, mini: 42, policia: 58, ambulancia: 44, camion: 31, bomberos: 33, moto: 62 }
-const ACC = { sedan: 4.6, hatch: 4.2, suv: 4.2, van: 3.2, mini: 3.8, policia: 5.4, ambulancia: 3.4, camion: 2.1, bomberos: 2.3, moto: 6.5 }
+const TOP = { taxi: 50, sedan: 52, hatch: 47, suv: 48, van: 40, mini: 42, policia: 58, ambulancia: 44, camion: 31, bomberos: 33, moto: 62 }
+const ACC = { taxi: 4.4, sedan: 4.6, hatch: 4.2, suv: 4.2, van: 3.2, mini: 3.8, policia: 5.4, ambulancia: 3.4, camion: 2.1, bomberos: 2.3, moto: 6.5 }
 const GEARS = [0.17, 0.32, 0.5, 0.68, 0.85, 1.01]
-const SEAT = { bomberos: [0.6, 2.4, 3.3], sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
+const SEAT = { taxi: [0.38, 1.12, -0.25], bomberos: [0.6, 2.4, 3.3], sedan: [0.38, 1.12, -0.25], hatch: [0.36, 1.12, -0.2], suv: [0.4, 1.45, -0.2], van: [0.42, 1.7, 0.9], mini: [0.32, 1.08, -0.15], policia: [0.38, 1.12, -0.25], ambulancia: [0.44, 1.75, 1.2], camion: [0.55, 2.35, 2.9], moto: [0, 1.95, -0.25] }
 
 // Bocina: dos tonos mientras se mantiene la tecla
 let audio = null
@@ -192,7 +192,60 @@ function nearestRoad1(segs, x, z, y) {
   return best
 }
 
-export function Drive({ car, roads, layout, onExit }) {
+// Taxi (2/1/2027, captura x26): de pasajero (car.ride) el taxi se maneja solo por el recorrido de "cómo llegar" (el
+// destino se elige en el buscador), por la mano derecha, frena en curvas, ante autos adelante y al llegar. Taxímetro
+// de mentira en Kč (como los boletos): bajada de bandera + km + minutos de espera → doc.purchases al pagar.
+export const TAXI_FARE = { base: 60, km: 36, min: 7 }
+export const taxiLive = { fare: 0, km: 0, waitS: 0, state: null, dest: null }
+const REAR = [-0.4, 1.05, -1.0]
+function rideTrack(s, pts) {
+  const raw = [{ x: s.x, z: s.z }, ...pts.map((q) => ({ x: q.x, z: q.z }))]
+  // Mano derecha: 1,8 m a la derecha del eje (derecha de u = (−uz, ux)); el primer punto es donde está el taxi
+  const off = raw.map((q, i) => {
+    if (!i) return q
+    const a = raw[Math.max(1, i - 1)]
+    const b = raw[Math.min(raw.length - 1, i + 1)]
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    const ux = (b.x - a.x) / l
+    const uz = (b.z - a.z) / l
+    return { x: q.x - uz * 1.8, z: q.z + ux * 1.8 }
+  })
+  // Cada 1,5 m y suavizado (esquinas redondas)
+  const rs = [off[0]]
+  for (let i = 1; i < off.length; i++) {
+    const a = off[i - 1]
+    const b = off[i]
+    const l = Math.hypot(b.x - a.x, b.z - a.z)
+    const n = Math.max(1, Math.ceil(l / 1.5))
+    for (let j = 1; j <= n; j++) rs.push({ x: a.x + ((b.x - a.x) * j) / n, z: a.z + ((b.z - a.z) * j) / n })
+  }
+  const sm = rs.map((q, i) => {
+    if (i < 2 || i > rs.length - 3) return q
+    let x = 0
+    let z = 0
+    for (let j = -3; j <= 3; j++) {
+      const r = rs[Math.max(0, Math.min(rs.length - 1, i + j))]
+      x += r.x
+      z += r.z
+    }
+    return { x: x / 7, z: z / 7 }
+  })
+  const acc = [0]
+  for (let i = 1; i < sm.length; i++) acc.push(acc[i - 1] + Math.hypot(sm[i].x - sm[i - 1].x, sm[i].z - sm[i - 1].z))
+  return { pts: sm, acc, total: acc[acc.length - 1], s: 0, v: 0, i: 0 }
+}
+function trackAt(R, d) {
+  const { pts, acc } = R
+  d = Math.max(0, Math.min(R.total, d))
+  let i = Math.max(0, Math.min(R.i, pts.length - 2))
+  while (i > 0 && acc[i] > d) i--
+  while (i < pts.length - 2 && acc[i + 1] < d) i++
+  const l = acc[i + 1] - acc[i] || 1
+  const t = (d - acc[i]) / l
+  return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, z: pts[i].z + (pts[i + 1].z - pts[i].z) * t, i }
+}
+
+export function Drive({ car, roads, layout, onExit, ride }) {
   const { camera, controls, gl } = useThree()
   const body = useRef()
   const cabin = useRef()
@@ -241,6 +294,19 @@ export function Drive({ car, roads, layout, onExit }) {
     return m
   }, [car])
 
+  const rideRef = useRef(null)
+  useEffect(() => {
+    if (!car?.ride) return
+    Object.assign(taxiLive, { fare: TAXI_FARE.base, km: 0, waitS: 0, state: 'esperando', dest: null })
+    return () => Object.assign(taxiLive, { state: null })
+  }, [car])
+  useEffect(() => {
+    const s = st.current
+    if (!car?.ride || !ride?.pts?.length || !s) return void (rideRef.current = null)
+    rideRef.current = rideTrack(s, ride.pts)
+    taxiLive.state = 'viajando'
+    taxiLive.dest = ride.to || ride.dest?.title || 'destino'
+  }, [ride, car])
   useEffect(() => {
     if (!car || !controls) return
     st.current = { x: car.x, z: car.z, y: car.y, yaw: car.ry || 0, v: 0, pitch: 0 }
@@ -343,10 +409,12 @@ export function Drive({ car, roads, layout, onExit }) {
     if (!car || !s) return
     const k = Math.min(dt, 0.05)
     const K = keys.current
-    const gas = K.has('KeyW') || K.has('ArrowUp')
-    const brake = K.has('KeyS') || K.has('ArrowDown')
-    const left = K.has('KeyA') || K.has('ArrowLeft')
-    const right = K.has('KeyD') || K.has('ArrowRight')
+    const auto = !!car.ride
+    if (auto) s.v = 0
+    const gas = !auto && (K.has('KeyW') || K.has('ArrowUp'))
+    const brake = !auto && (K.has('KeyS') || K.has('ArrowDown'))
+    const left = !auto && (K.has('KeyA') || K.has('ArrowLeft'))
+    const right = !auto && (K.has('KeyD') || K.has('ArrowRight'))
     const vmax = (TOP[car.kind] || 50) * Math.max(0.6, NAV.speed)
     // Aceleración real: fuerte al arrancar, cada vez menos cerca de la máxima (resistencia del aire); frenos ~1 g
     const r = Math.max(0, s.v) / vmax
@@ -404,6 +472,46 @@ export function Drive({ car, roads, layout, onExit }) {
       }
     }
     if (!stuck && s.hitDir && Math.abs(s.v) > 0.5) s.hitDir = 0
+    if (auto) {
+      // Taxi con pasajero: sigue el recorrido solo
+      const R = rideRef.current
+      const T = taxiLive
+      if (R && !R.done) {
+        const p0 = trackAt(R, R.s)
+        R.i = p0.i
+        const p1 = trackAt(R, R.s + 6)
+        const p2 = trackAt(R, R.s + 22)
+        const h1 = Math.atan2(p1.x - p0.x, p1.z - p0.z)
+        const h2 = Math.atan2(p2.x - p1.x, p2.z - p1.z)
+        const dA = Math.abs(Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1)))
+        let vt = dA > 0.9 ? 5 : dA > 0.45 ? 8 : dA > 0.2 ? 11 : 14
+        vt = Math.min(vt, Math.sqrt(2 * 2.5 * Math.max(0, R.total - R.s - 0.4)))
+        const fx0 = Math.sin(s.yaw)
+        const fz0 = Math.cos(s.yaw)
+        for (const c of live.cars || []) {
+          const dx = c.x - s.x
+          const dz = c.z - s.z
+          const fw = dx * fx0 + dz * fz0
+          if (fw <= 0 || fw > 22 || Math.abs((c.y ?? s.y) - s.y) > 3) continue
+          if (Math.abs(dx * fz0 - dz * fx0) < 1.8) vt = Math.min(vt, Math.max(0, (fw - 6.5) * 0.7))
+        }
+        R.v += Math.max(-6 * k, Math.min(2.5 * k, vt - R.v))
+        R.s = Math.min(R.total, R.s + R.v * k)
+        const q = trackAt(R, R.s)
+        const qa = trackAt(R, R.s + 4)
+        s.x = q.x
+        s.z = q.z
+        if (Math.hypot(qa.x - q.x, qa.z - q.z) > 0.5) {
+          const hy = Math.atan2(qa.x - q.x, qa.z - q.z)
+          s.yaw += Math.atan2(Math.sin(hy - s.yaw), Math.cos(hy - s.yaw)) * Math.min(1, k * 6)
+        }
+        T.km += (R.v * k) / 1000
+        if (R.v < 1) T.waitS += k
+        if (R.total - R.s < 0.6 && R.v < 0.3) (R.done = true), (T.state = 'llegó')
+      } else if (!R) T.waitS += 0
+      T.fare = Math.round(TAXI_FARE.base + T.km * TAXI_FARE.km + (T.waitS / 60) * TAXI_FARE.min)
+      s.vShow = R?.done ? 0 : R?.v || 0
+    }
     live.player = { x: s.x, y: s.y, z: s.z, ry: s.yaw }
     // Luz de freno y faros (de noche alumbran la calle)
     const braking = brake && s.v > 0.3
@@ -434,7 +542,7 @@ export function Drive({ car, roads, layout, onExit }) {
     if (shell.current) shell.current.visible = view.current !== 'adentro' || (!!CAR_KINDS[car.kind]?.moto && !lookBack.current)
     if (cabin.current) cabin.current.visible = view.current === 'adentro' && !CAR_KINDS[car.kind]?.moto
     if (view.current === 'adentro') {
-      const seat = new THREE.Vector3(...(SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
+      const seat = new THREE.Vector3(...(car.ride ? REAR : SEAT[car.kind] || SEAT.sedan)).applyMatrix4(b.matrixWorld)
       camera.position.copy(seat)
       camera.rotation.order = 'YXZ'
       // Vibración leve a mucha velocidad
@@ -494,6 +602,28 @@ export function Drive({ car, roads, layout, onExit }) {
   const moto = !!KD.moto
   return (
     <group ref={body}>
+      {car.ride && (
+        <group position={[sx, sy, sz]}>
+          <mesh position={[0, -0.42, 0.05]}>
+            <boxGeometry args={[0.44, 0.56, 0.26]} />
+            <meshStandardMaterial color="#2d3e55" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.0, 0.03]}>
+            <sphereGeometry args={[0.115, 14, 10]} />
+            <meshStandardMaterial color="#c99a78" roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 0.07, -0.01]}>
+            <sphereGeometry args={[0.12, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+            <meshStandardMaterial color="#2a1e16" roughness={0.9} />
+          </mesh>
+          {[-1, 1].map((k) => (
+            <mesh key={k} position={[k * 0.2, -0.35, 0.28]} rotation={[-1.1, 0, 0]}>
+              <boxGeometry args={[0.09, 0.42, 0.09]} />
+              <meshStandardMaterial color="#2d3e55" roughness={0.9} />
+            </mesh>
+          ))}
+        </group>
+      )}
       <group ref={shell}>
         <mesh geometry={g.body} material={paint} castShadow />
         <mesh geometry={g.detail} material={materials.carDetail} />
@@ -611,7 +741,61 @@ function Cockpit({ K, sx, sy, sz, paint, dash, refs, green }) {
 }
 
 // Tablero en pantalla mientras se maneja
-export function DriveHud({ onExit, car, onBuy }) {
+// Taxímetro (pasajero): estado, destino, km, espera y la plata corriendo; al llegar "Pagar y bajar"
+export function TaxiHud({ onPay, onDrive }) {
+  const [t, setT] = useState({ ...taxiLive })
+  useEffect(() => {
+    const iv = setInterval(() => setT({ ...taxiLive }), 250)
+    return () => clearInterval(iv)
+  }, [])
+  const mins = Math.floor(t.waitS / 60)
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
+      <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-black/70 px-5 py-3 text-white shadow-2xl backdrop-blur">
+        <div className="rounded-lg border-2 border-[#3a3a3a] bg-[#0b0f0b] px-4 py-1.5 font-mono shadow-inner">
+          <div className="text-[10px] tracking-widest text-[#f2c400]">TAXÍMETRO</div>
+          <div className="text-3xl font-bold tabular-nums text-[#ff3b2f]" style={{ textShadow: '0 0 8px rgba(255,59,47,0.6)' }}>
+            {t.fare} <span className="text-base">Kč</span>
+          </div>
+          <div className="text-[10px] tabular-nums text-[#7dff9a]">
+            {t.km.toFixed(2)} km · espera {mins}:{String(Math.floor(t.waitS % 60)).padStart(2, '0')}
+          </div>
+        </div>
+        <div className="max-w-xs text-sm leading-5">
+          {t.state === 'esperando' && (
+            <>
+              <b>🚕 ¿A dónde vamos?</b>
+              <br />
+              <span className="text-white/70">Escribí el destino en el buscador de arriba (/ o ⌘K) y tocá el resultado.</span>
+            </>
+          )}
+          {t.state === 'viajando' && (
+            <>
+              <b>🚕 Viajando a {t.dest}</b>
+              <br />
+              <span className="text-white/70">Bajada {TAXI_FARE.base} Kč · {TAXI_FARE.km} Kč/km · {TAXI_FARE.min} Kč/min de espera · arrastrá para mirar · C cámara</span>
+            </>
+          )}
+          {t.state === 'llegó' && (
+            <>
+              <b>📍 Llegaste a {t.dest}</b>
+              <br />
+              <span className="text-white/70">Son {t.fare} Kč.</span>
+            </>
+          )}
+        </div>
+        <button onClick={() => onPay(t.fare)} className="rounded-full bg-[#f2c400] px-3 py-1 text-sm font-semibold text-black hover:bg-[#ffd633]">
+          💳 Pagar y bajar · {t.fare} Kč
+        </button>
+        <button onClick={onDrive} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25" title="Pasar adelante y manejar el taxi vos">
+          🕹 Manejar
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function DriveHud({ onExit, car, onBuy, onRide }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
       <div className="pointer-events-auto flex items-center gap-4 rounded-2xl bg-black/65 px-5 py-2.5 text-white shadow-2xl backdrop-blur">
@@ -634,6 +818,11 @@ export function DriveHud({ onExit, car, onBuy }) {
               💳 Comprar · {(car.price || 0).toLocaleString('es-AR')} Kč
             </button>
           )
+        )}
+        {car?.kind === 'taxi' && onRide && (
+          <button onClick={onRide} className="rounded-full bg-[#f2c400] px-3 py-1 text-sm font-semibold text-black hover:bg-[#ffd633]" title="Ir sentado atrás: el taxi te lleva solo (destino en el buscador)">
+            🪑 Ir atrás
+          </button>
         )}
         <button onClick={onExit} className="rounded-full bg-white/15 px-3 py-1 text-sm hover:bg-white/25">Bajarse</button>
       </div>
