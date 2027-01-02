@@ -259,9 +259,15 @@ export function buildWalkNet(doc, layout) {
   for (const f of layout.walkFloors || []) floors.push({ ...f, ry: f.ry || 0 })
   // Lo que no se puede atravesar (paredes, edificios, fuentes…), en grilla de 16 m
   const block = new Map()
-  const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || []), ...(layout.subBoxes || [])]
+  // (2/1) También lo bajo que se pisa (andenes, cordones anchos, escalones, zócalos, canteros: ≥ 8 cm de alto y ≥ 40 cm
+  // de ancho, sin inclinar): si el borde está a ≤ un paso es piso y se sube; si es más alto, frena. Antes solo contaba
+  // lo de más de 0,6 m → los pies quedaban debajo del andén y lo de 0,45–0,6 m se atravesaba. Columnas y bolardos
+  // redondos (cyls) como su cuadrado.
+  const cyl = (layout.cyls || []).filter((c) => c.r >= 0.1 && c.h > 0.3 && !c.rx).map((c) => ({ x: c.x, y: c.y, z: c.z, w: c.r * 1.8, d: c.r * 1.8, h: c.h, ry: 0 }))
+  const solid = [...(layout.towers || []), ...(layout.shops || []), ...(layout.houses || []), ...(layout.boxes || []), ...(layout.subBoxes || []), ...cyl]
   for (const b of solid) {
-    if (!b || !(b.h > 0.6) || !(b.w > 0) || !(b.d > 0)) continue
+    if (!b || !(b.w > 0) || !(b.d > 0)) continue
+    if (!(b.h > 0.6) && !(b.h >= 0.08 && Math.min(b.w, b.d) >= 0.4 && !b.rx)) continue
     const r = Math.hypot(b.w, b.d) / 2
     if (r > 400) continue
     for (let i = Math.floor((b.x - r) / 16); i <= Math.floor((b.x + r) / 16); i++)
