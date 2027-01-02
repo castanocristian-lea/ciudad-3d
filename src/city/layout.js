@@ -571,6 +571,44 @@ export function buildLayout(doc) {
   const GC = 32
   // Bajo nivel (trinchera): grilla aparte; encima de una, las elevadas/rampas van con tablero abierto (no relleno)
   const lowGrid = new Map()
+  // Rampas/elevadas de calles (no vías) con la altura sobre el suelo en cada punto: una vía elevada que las cruza pasa
+  // 5,6 m por ENCIMA de la calle en ese punto, no del suelo (2/1/2027, captura x34: el retorno subía al puente y cruzaba
+  // la rampa del viaducto del tren a la misma altura)
+  const rampGrid = new Map()
+  for (const e of deriveEdges(doc).values()) {
+    const la = doc.nodes[e.a].lv || 0
+    const lb = doc.nodes[e.b].lv || 0
+    const hp = doc.streets?.[e.key]?.lv || 0
+    if (e.bridge || e.rail || e.lane === 'tren' || e.lane === 'tranvia' || !(la > 0 || lb > 0 || hp > 0)) continue
+    const P = sampleEdge(doc, e.a, e.b)
+    const w = hwOf(e)
+    const n = P.length - 1
+    const off = (t) => la + (lb - la) * t + (hp > 0 ? hp * Math.min(1, 6 * t * (1 - t)) : 0)
+    for (let i = 0; i < n; i++) {
+      const sg = { ax: P[i].x, az: P[i].z, bx: P[i + 1].x, bz: P[i + 1].z, w, a: e.a, b: e.b, oa: off(i / n), ob: off((i + 1) / n) }
+      const x0 = Math.floor((Math.min(sg.ax, sg.bx) - w - 4) / GC)
+      const x1 = Math.floor((Math.max(sg.ax, sg.bx) + w + 4) / GC)
+      const z0 = Math.floor((Math.min(sg.az, sg.bz) - w - 4) / GC)
+      const z1 = Math.floor((Math.max(sg.az, sg.bz) + w + 4) / GC)
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const k = gx * 100003 + gz
+        if (!rampGrid.has(k)) rampGrid.set(k, [])
+        rampGrid.get(k).push(sg)
+      }
+    }
+  }
+  // Altura (sobre el suelo) de la rampa de calle que pasa por (x, z), o null
+  const rampAt = (x, z, e, margin = 1.5) => {
+    let best = null
+    for (const sg of rampGrid.get(Math.floor(x / GC) * 100003 + Math.floor(z / GC)) || []) {
+      if (sg.a === e.a || sg.a === e.b || sg.b === e.a || sg.b === e.b) continue
+      const dx = sg.bx - sg.ax
+      const dz = sg.bz - sg.az
+      const t = Math.max(0, Math.min(1, ((x - sg.ax) * dx + (z - sg.az) * dz) / (dx * dx + dz * dz || 1)))
+      if (Math.hypot(sg.ax + dx * t - x, sg.az + dz * t - z) < sg.w + margin) best = Math.max(best ?? -Infinity, sg.oa + (sg.ob - sg.oa) * t)
+    }
+    return best
+  }
   for (const e of deriveEdges(doc).values()) {
     const low = !e.bridge && ((doc.nodes[e.a].lv || 0) < 0 || (doc.nodes[e.b].lv || 0) < 0 || (doc.streets?.[e.key]?.lv || 0) < 0)
     if (!low && (e.bridge || doc.nodes[e.a].lv || doc.nodes[e.b].lv || doc.streets?.[e.key]?.lv)) continue
@@ -727,20 +765,42 @@ export function buildLayout(doc) {
     const leveledE = !e.inBlock && !e.bridge && (lvA > 0 || lvB > 0 || (doc.streets?.[e.key]?.lv || 0) > 0)
     if (leveledE && doc.terrain) {
       const gs = pts.map((p) => Math.max(WATER_Y, heightAt(doc.terrain, p.x, p.z)))
-      const need = pts.map((p, i) => (underAt(p.x, p.z, e) ? gs[i] + 5.6 : -Infinity))
+      const railE = e.rail || e.lane === 'tren' || e.lane === 'tranvia'
+      const need = pts.map((p, i) => {
+        let v = underAt(p.x, p.z, e) ? gs[i] + 5.6 : -Infinity
+        const ro = railE ? rampAt(p.x, p.z, e) : null
+        if (ro != null) v = Math.max(v, gs[i] + ro + 5.6)
+        return v
+      })
       if (need.some((v) => v > -Infinity)) {
         const S = [0]
         for (let i = 1; i < pts.length; i++) S.push(S[i - 1] + len(pts[i - 1], pts[i]))
         pts = pts.map((p, i) => {
           if ((i === 0 && !lvA) || (i === pts.length - 1 && !lvB)) return p
           let req = -Infinity
-          for (let j = 0; j < pts.length; j++) if (need[j] > -Infinity) req = Math.max(req, need[j] - 0.14 * Math.abs(S[i] - S[j]))
+          // vías: pendiente suave (3 %, tope 6 % desde la punta a nivel); calles 14 % (tope 22 %)
+          const kS = railE ? 0.03 : 0.14
+          for (let j = 0; j < pts.length; j++) if (need[j] > -Infinity) req = Math.max(req, need[j] - kS * Math.abs(S[i] - S[j]))
           // Nunca más empinada que 22 % desde una punta a nivel (si no, saltaba de 0 a 4 m en el primer tramo)
           const tot = S[S.length - 1]
-          if (!lvA) req = Math.min(req, pts[0].y + 0.22 * S[i])
-          if (!lvB) req = Math.min(req, pts[pts.length - 1].y + 0.22 * (tot - S[i]))
+          const kC = railE ? 0.06 : 0.22
+          if (!lvA) req = Math.min(req, pts[0].y + kC * S[i])
+          if (!lvB) req = Math.min(req, pts[pts.length - 1].y + kC * (tot - S[i]))
           return req > p.y ? { ...p, y: req } : p
         })
+        // Vías: sin pozos entre dos cruces (un tren no sube y baja): cada punto al menos el menor de los máximos a
+        // cada lado (relleno de valles)
+        if (railE && pts.length > 2) {
+          const n = pts.length
+          const L1 = new Array(n)
+          const R1 = new Array(n)
+          for (let i = 0; i < n; i++) L1[i] = Math.max(i ? L1[i - 1] : -Infinity, pts[i].y)
+          for (let i = n - 1; i >= 0; i--) R1[i] = Math.max(i < n - 1 ? R1[i + 1] : -Infinity, pts[i].y)
+          pts = pts.map((p, i) => {
+            const f = Math.min(L1[i], R1[i])
+            return f > p.y ? { ...p, y: f } : p
+          })
+        }
       }
     }
     if (e.bridge) {
@@ -934,7 +994,7 @@ export function buildLayout(doc) {
     const flatRing = !e.rail && !e.bridge && sameRing && carRingNode.has(e.a) && carRingNode.has(e.b)
     // Vía que cruza una rotonda por el medio: apenas encima de la corona de asfalto
     if (throughKey.has(e.key)) for (const p of pts) p.y += 0.12
-    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m) || lowAt(x, z, e, m + hw + 1))
+    const elevated = !e.bridge && levelWork(L, pts, hw, doc.terrain, inOther, !!(lvA || lvB || doc.streets?.[e.key]?.lv), (x, z, m) => underAt(x, z, e, m) || lowAt(x, z, e, m + hw + 1) || ((e.rail || e.lane === 'tren' || e.lane === 'tranvia') && rampAt(x, z, e, m) != null))
     L.roads.push({ key: e.key, pts, bridge: (!!e.bridge && !groundPed) || elevated, rail: e.rail, kind: e.kind, half: hw, pave: e.pave, lane: e.lane, oneway: e.oneway, foot: e.foot, ring: sameRing, hidden: flatRing || !!e.hidden || !!groundPed, a: e.a, b: e.b, off: e.off, station: e.station })
     if (!e.rail && !e.pave) for (const n of [e.a, e.b]) plainNodes.add(n)
     for (const n of [e.a, e.b]) nodeR[n] = Math.max(nodeR[n] || 0, hw)
