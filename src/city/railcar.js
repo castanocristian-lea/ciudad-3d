@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { cityUniforms } from './materials'
 
 // Piezas de trenes y tranvías (28/12, tanda de realismo): geometrías compartidas + listas de piezas.
 // Pieza = { m: material, x, y, z, w, h, l, geo?, rx?, per }
@@ -286,4 +287,97 @@ export function partMatrix(o, s, p, SEC, mirror, door = 0, warn = false, side = 
   o.scale.set(p.w, p.h, l)
   o.updateMatrix()
   return o.matrix
+}
+
+// Ventanas con interior de verdad (2/1/2027, captura x36 "se ve un tren abierto, hacele mejor profundidad"):
+// interior mapping como las ventanas de los edificios. El rayo de la cámara entra por la cara lateral (x) de la pieza y
+// choca con el salón del coche: pared de enfrente (depth m adentro) con ventanas y asientos, piso con asientos al
+// costado y techo con la tira de luz; de lejos y al ras se mezcla el reflejo del cielo. Vale para la banda de ventanas,
+// las ventanas de las puertas y el vano de la puerta abierta. o = { floor, ceil, win0, win1 } relativos al centro de la
+// pieza, depth = ancho del coche
+export function interiorGlass({ floor, ceil, win0, win1, depth, seat = '#2f4f8f', warm = '#fff2d2' }) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uFloor: { value: floor },
+      uCeil: { value: ceil },
+      uWin: { value: new THREE.Vector2(win0, win1) },
+      uDepth: { value: depth },
+      uSeat: { value: new THREE.Color(seat) },
+      uWarm: { value: new THREE.Color(warm) },
+      uNight: cityUniforms.uNight,
+      uSkyTop: cityUniforms.uSkyTop,
+      uSkyHor: cityUniforms.uSkyHor,
+    },
+    vertexShader: `
+      varying vec3 vP;
+      varying vec3 vC;
+      varying vec3 vN;
+      varying vec3 vS;
+      void main() {
+        mat4 M = modelMatrix;
+        #ifdef USE_INSTANCING
+          M = modelMatrix * instanceMatrix;
+        #endif
+        vec3 S = vec3(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz));
+        vS = S;
+        vP = position * S;
+        vC = (inverse(M) * vec4(cameraPosition, 1.0)).xyz * S;
+        vN = normal;
+        gl_Position = projectionMatrix * viewMatrix * M * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float uFloor, uCeil, uDepth, uNight;
+      uniform vec2 uWin;
+      uniform vec3 uSeat, uWarm, uSkyTop, uSkyHor;
+      varying vec3 vP;
+      varying vec3 vC;
+      varying vec3 vN;
+      varying vec3 vS;
+      vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
+      void main() {
+        vec3 d = normalize(vP - vC);
+        vec3 glassC = lin(vec3(0.2, 0.26, 0.31));
+        vec3 col;
+        float fres = pow(1.0 - abs(dot(-d, normalize(vN))), 3.0);
+        if (abs(vN.x) < 0.5 || abs(d.x) < 1e-3) {
+          col = glassC;
+        } else {
+          float sx = sign(vC.x);
+          float xf = sx * vS.x * 0.5;
+          float xb = xf - sx * uDepth;
+          float tx = (xb - vP.x) / d.x;
+          float ty = d.y < 0.0 ? (uFloor - vP.y) / d.y : (uCeil - vP.y) / d.y;
+          float t = max(0.0, min(tx, ty));
+          vec3 H = vP + d * t;
+          float lights = 0.0;
+          if (tx <= ty) {
+            // Pared de enfrente: ventanas (afuera), asientos abajo, pared clara
+            col = lin(vec3(0.85, 0.84, 0.81));
+            float fz = fract(H.z / 2.3);
+            if (H.y > uWin.x && H.y < uWin.y && fz > 0.08 && fz < 0.92) col = mix(lin(uSkyHor), lin(uSkyTop), 0.35) * (1.0 - 0.6 * uNight);
+            else if (H.y < uFloor + 1.1 && H.y > uFloor + 0.45 && fract(H.z / 1.9) < 0.86) col = lin(uSeat);
+            else if (H.y < uFloor + 0.45) col = lin(vec3(0.24, 0.26, 0.28));
+          } else if (d.y < 0.0) {
+            // Piso de goma; junto a la pared de enfrente, los asientos
+            col = lin(vec3(0.36, 0.37, 0.39)) * (0.9 + 0.1 * step(0.5, fract(H.z * 2.0)));
+            if (abs(H.x - xb) < 0.85 && fract(H.z / 1.9) < 0.86) col = lin(uSeat) * 0.85;
+          } else {
+            // Techo con la tira de luz al medio
+            col = lin(vec3(0.93, 0.92, 0.89));
+            if (abs(H.x - (xf + xb) * 0.5) < 0.22) lights = 1.0;
+          }
+          // Caño amarillo vertical cada 2,3 m cerca del medio del salón
+          float zp = fract(H.z / 2.3 + 0.5);
+          if (tx > ty && abs(zp - 0.5) * 2.3 < 0.03) col = lin(vec3(0.91, 0.72, 0.14));
+          float fade = 1.0 - 0.35 * smoothstep(3.0, 30.0, length(vP - vC));
+          vec3 lit = col * (0.78 + 0.55 * uNight) * lin(uWarm) + lights * lin(uWarm) * 2.2;
+          col = mix(lit * fade, glassC, 0.18);
+        }
+        vec3 refl = mix(lin(uSkyHor), lin(uSkyTop), 0.5) * (1.0 - 0.75 * uNight);
+        col = mix(col, refl, 0.08 + 0.55 * fres);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  })
 }

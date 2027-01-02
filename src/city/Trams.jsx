@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { GEO, EXTRA_MATS, tramParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
+import { GEO, EXTRA_MATS, interiorGlass, tramParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 import { xing, xingsOn } from './railXing.js'
 import { RailRoom, tramInteriorParts, tramCabParts, TRAM_EYE, TRAM_CAB_EYE, TRAM_FLOOR, riderStart, riderStep } from './cabin.js'
 import { LineMap } from './lineMap'
@@ -379,7 +379,9 @@ const M = {
   livery: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0.15 }),
   cream: new THREE.MeshStandardMaterial({ color: '#efe5cc', roughness: 0.5 }),
   // De noche: interior prendido (luz cálida que se ve por las ventanas)
-  glass: new THREE.MeshStandardMaterial({ color: '#33434e', roughness: 0.06, metalness: 0.35, envMapIntensity: 2.2, emissive: '#ffd9a0', emissiveIntensity: 0 }),
+  // Ventanas y vano de la puerta con el salón adentro (centro de la banda 2,03, piso 0,42, techo 2,85)
+  glass: interiorGlass({ floor: -1.61, ceil: 0.82, win0: -0.66, win1: 0.66, depth: 2.46, seat: '#8e2b2b' }),
+  gap: interiorGlass({ floor: -1.22, ceil: 1.21, win0: -0.27, win1: 1.05, depth: 2.46, seat: '#8e2b2b' }),
   // Cartel de destino arriba del parabrisas (naranja, prendido de noche)
   sign: new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.4, emissive: '#ff9a1f', emissiveIntensity: 0.15 }),
   roof: new THREE.MeshStandardMaterial({ color: '#b9bcbf', roughness: 0.6, metalness: 0.3 }),

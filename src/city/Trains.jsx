@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { GEO, EXTRA_MATS, trainParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
+import { GEO, EXTRA_MATS, interiorGlass, trainParts, partOn, partMatrix, perCount, doorStep } from './railcar.js'
 const box = GEO.box
 import { xing, xingsOn } from './railXing.js'
 import { LineMap } from './lineMap'
@@ -134,7 +134,9 @@ const tmp = new THREE.Color()
 const M = {
   livery: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4, metalness: 0.25 }),
   silver: new THREE.MeshStandardMaterial({ color: '#d5d8dc', roughness: 0.35, metalness: 0.5 }),
-  glass: new THREE.MeshStandardMaterial({ color: '#33434e', roughness: 0.06, metalness: 0.35, envMapIntensity: 2.2, emissive: '#ffe2b0', emissiveIntensity: 0 }),
+  // Ventanas y vano de la puerta con el salón adentro (interior mapping; centro de la banda 3,12, piso 1,6, techo 4,0)
+  glass: interiorGlass({ floor: -1.52, ceil: 0.88, win0: -0.39, win1: 0.39, depth: 2.86 }),
+  gap: interiorGlass({ floor: -0.78, ceil: 1.62, win0: 0.35, win1: 1.13, depth: 2.86 }),
   dark: new THREE.MeshStandardMaterial({ color: '#1d1f22', roughness: 0.8 }),
   roof: new THREE.MeshStandardMaterial({ color: '#8f959b', roughness: 0.6, metalness: 0.3 }),
   head: new THREE.MeshBasicMaterial({ color: '#fff6dc', toneMapped: false }),
