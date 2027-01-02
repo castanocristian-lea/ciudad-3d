@@ -1045,6 +1045,22 @@ export function buildLayout(doc) {
           const hc = o.hw || half
           side[sd] = Math.max(side[sd], Math.min(70, (c > 0 ? (hw * c) / sn : 0) + hc / sn + 2))
           acc[sd] = true
+          // Boca del acceso (2/1/2027, captura x24 "el carril adicional no se termina de unir con la calle que sale"):
+          // asfalto que une el borde de la autopista en la esquina, el principio del carril auxiliar (hw + AUX_W, donde
+          // se abre el borde) y la boca de la calle (sus dos bordes hasta que se separa del carril) → sin cuña de pasto
+          if (tl >= 90) {
+            const P0 = n === e.a ? pts[0] : pts[pts.length - 1]
+            const R = { x: t.z, z: -t.x }
+            // (a lo largo desde la esquina hacia adentro del tramo = me.d; el costado sd es respecto de t = de a hacia b)
+            const H = (d, lat) => [P0.x + me.d.x * d + R.x * sd * lat, P0.z + me.d.z * d + R.z * sd * lat]
+            const q = { x: o.d.z, z: -o.d.x }
+            const s1 = Math.min(60, (hc + AUX_W) / sn + 2)
+            const S = (s, l) => [P0.x + o.d.x * s + q.x * l, P0.z + o.d.z * s + q.z * l]
+            // (solo el borde de la calle que da al carril: la esquina de afuera queda de pasto)
+            const lE = q.x * me.d.x + q.z * me.d.z > 0 ? hc : -hc
+            const hull = convexHull2([[P0.x, P0.z], H(0, hw - 0.3), H(side[sd], hw - 0.3), H(side[sd], hw + AUX_W), S(0, lE), S(s1, lE)])
+            if (hull.length >= 3) (L.joinPolys ||= []).push({ pts: hull, y: P0.y })
+          }
           // Señales del acceso (una vez por calle): giro obligatorio a la derecha en la boca y "→ AUTOPISTA" antes
           const sk = n + '>' + o.key
           if (!(L.__accSigns ||= new Set()).has(sk)) {
