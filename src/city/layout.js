@@ -5480,6 +5480,80 @@ function malaShop(rnd, p, L, id) {
 
 // Máquina de boletos de Transportes Nacionales Govinda (29/12): mueble amarillo con pantalla, teclado, ranura y
 // cartel; mira a local +z (+ ry0). L.ticketMachines = dónde están (caminando, tecla T compra: TicketMachines.jsx)
+// Baños públicos (2/1/2027, "en las estaciones centrales poné asientos y baños públicos… que se pueda entrar"; también
+// en estaciones de tren): bloque de U (frente) × D (fondo) con DAMAS y CABALLEROS lado a lado; cada uno con puerta
+// abierta de 0,95 m (se entra caminando: las paredes bloquean, el hueco no), 2 cubículos con inodoro y puerta
+// entornada, mesada con 2 bachas, espejo, luz y techo; cartel arriba de cada puerta. ax 'z' = el frente mira a local
+// ±z (s), 'x' = a local ±x. ba = carteles estilo subte porteño.
+function publicToilets(L, T, p, cx, cz, U, D, y, ax, s, ba) {
+  const H = 2.7
+  const ry0 = p.ry || 0
+  const P = (u, v) => (ax === 'z' ? [cx + u, cz + s * (D / 2 - v)] : [cx + s * (D / 2 - v), cz + u])
+  const X = (u, v, wu, dv, yy, hh, c, list = L.boxes) => {
+    const [x, z] = P(u, v)
+    list.push(T.box(x, z, ax === 'z' ? wu : dv, ax === 'z' ? dv : wu, yy, hh, c))
+  }
+  const face = ax === 'z' ? (s > 0 ? ry0 : ry0 + Math.PI) : ry0 + (s > 0 ? Math.PI / 2 : -Math.PI / 2)
+  const TH = 0.12
+  const WALL = '#e8e4dc'
+  // Piso de cerámica, techo, fondo y costados
+  X(0, D / 2, U, D, y, 0.03, '#cfd6d8')
+  X(0, D / 2, U + TH, D + TH, y + H, 0.12, '#dcd8cf')
+  X(0, D - TH / 2, U, TH, y, H, WALL)
+  for (const e of [-1, 1]) X((e * (U - TH)) / 2, D / 2, TH, D, y, H, WALL)
+  X(0, D / 2, TH, D, y, H, WALL)
+  const rooms = [[-U / 4, 'DAMAS', '#c2185b'], [U / 4, 'CABALLEROS', '#1565c0']]
+  for (const [uc, txt, col] of rooms) {
+    const rw = U / 2 - TH
+    // Frente con la puerta (hueco de 0,95 m corrido hacia la pared de afuera)
+    const du = uc + Math.sign(uc) * (rw / 2 - 0.75)
+    const a0 = uc - rw / 2
+    const a1 = uc + rw / 2
+    const g0 = du - 0.475
+    const g1 = du + 0.475
+    if (g0 - a0 > 0.05) X((a0 + g0) / 2, TH / 2, g0 - a0, TH, y, H, WALL)
+    if (a1 - g1 > 0.05) X((g1 + a1) / 2, TH / 2, a1 - g1, TH, y, H, WALL)
+    X(du, TH / 2, 0.95, TH, y + 2.15, H - 2.15, WALL)
+    X(du, TH / 2 + 0.01, 1.05, TH + 0.02, y + 2.1, 0.06, '#8d9196')
+    // Cartel con el color del baño (o estilo subte)
+    const [sx, sz] = P(du, -0.03)
+    L.signs.push({ ...T.W(sx, sz), y: y + 2.42, ry: face, w: 1.5, h: 0.32, text: txt, bg: ba ? '#161718' : col, fg: '#ffffff', ...(ba ? { ba: true } : {}) })
+    // 2 cubículos contra el fondo (puertas entornadas) con inodoro y depósito
+    const sw = Math.min(1.1, (rw - 0.2) / 2)
+    for (let k = 0; k < 2; k++) {
+      const su = uc + Math.sign(-uc) * (rw / 2 - sw * (k + 0.5)) 
+      const v0 = D - 1.5
+      X(su - Math.sign(-uc) * (sw / 2), D - 0.75, 0.04, 1.5, y + 0.12, 1.9, '#9fa8ad')
+      X(su + sw * 0.18, v0, sw * 0.6, 0.04, y + 0.12, 1.9, '#9fa8ad')
+      L.cyls.push({ ...T.W(...P(su, D - 0.5)), y, r: 0.2, h: 0.42, color: '#f4f4f2' })
+      X(su, D - 0.2, 0.45, 0.18, y + 0.42, 0.4, '#f4f4f2')
+    }
+    // Mesada con 2 bachas y espejo contra la pared del medio (lado de adentro del bloque)
+    // (contra la pared de afuera, al fondo: los cubículos van del lado del medio y la puerta adelante)
+    const mu = uc + Math.sign(uc) * (rw / 2 - 0.27)
+    const mv = D - 0.8
+    X(mu, mv, 0.46, 1.2, y + 0.82, 0.08, '#d8d2c6')
+    for (const q of [-0.3, 0.3]) L.cyls.push({ ...T.W(...P(mu, mv + q)), y: y + 0.78, r: 0.15, h: 0.1, color: '#ffffff' })
+    X(mu + Math.sign(uc) * 0.21, mv, 0.02, 1.2, y + 1.15, 0.9, '#cfe3ee')
+    const [lx, lz] = P(uc, D / 2)
+    ;(L.lightBoxes ||= []).push({ ...T.W(lx, lz), y: y + H - 0.08, w: 0.6, d: 0.6, h: 0.05, ry: ry0 })
+  }
+  // Cartel general arriba del bloque
+  const [bx, bz] = P(0, -0.04)
+  L.signs.push({ ...T.W(bx, bz), y: y + H - 0.02 + 0.3, ry: face, w: 2.4, h: 0.4, text: '🚻 BAÑOS', bg: ba ? '#161718' : '#1f3a5f', fg: '#ffffff', ...(ba ? { ba: true } : {}) })
+}
+
+// Banco con respaldo (asiento bajo = se pisa; respaldo); ax/s como publicToilets: el que se sienta mira a local ±z / ±x
+function benchSeat(L, T, lx, lz, len, y, ax, s) {
+  const bw = ax === 'z' ? len : 0.5
+  const bd = ax === 'z' ? 0.5 : len
+  L.boxes.push(T.box(lx, lz, bw, bd, y + 0.42, 0.06, '#7a5a3a'))
+  for (const e of [-1, 1]) L.boxes.push(T.box(ax === 'z' ? lx + e * (len / 2 - 0.2) : lx, ax === 'z' ? lz : lz + e * (len / 2 - 0.2), 0.08, 0.08, y, 0.42, '#3a3d42'))
+  const bx = ax === 'x' ? lx - s * 0.22 : lx
+  const bz = ax === 'z' ? lz - s * 0.22 : lz
+  L.boxes.push(T.box(bx, bz, ax === 'z' ? len : 0.05, ax === 'z' ? 0.05 : len, y + 0.55, 0.45, '#7a5a3a'))
+}
+
 function ticketMachine(L, T, lx, lz, y, ry0 = 0) {
   const R = T.ry + ry0
   const c = Math.cos(ry0)
@@ -11619,9 +11693,15 @@ function station(rnd, p, L, id) {
     const SHOPS = [['CAFÉ', '#6b4f3a'], ['KIOSCO', '#ff9800'], ['FARMACIA', '#2e7d32'], ['PANADERÍA', '#b5651d'], ['LIBROS', '#1565c0'], ['FLORES', '#c2185b'], ['SÁNDWICHES', '#8e1c1c'], ['VIAJES', '#00838f']]
     let si = Math.floor(rnd() * SHOPS.length)
     for (const s2 of [-1, 1]) {
+      let slot = 0
       for (let lz = z0 + 2; lz + 5 < d / 2 - 1.5; lz += 6) {
-        const [txt, col] = SHOPS[si++ % SHOPS.length]
         const sx = s2 * (w / 2 - 2.1)
+        // Baños públicos (2/1/2027) en el 1.er lugar de cada costado (cerca de los andenes), puerta mirando al hall
+        if (slot++ === 0) {
+          publicToilets(L, T, p, sx, lz + 2.5, 5.6, 3, y + 0.15, 'x', -s2, false)
+          continue
+        }
+        const [txt, col] = SHOPS[si++ % SHOPS.length]
         B(sx, lz + 2.5, 3, 5.6, y + 0.15, 3.6, '#efe9df')
         B(sx - s2 * 1.52, lz + 2.5, 0.06, 4.4, y + 0.4, 2.6, '#9fc4d6')
         B(sx - s2 * 1.55, lz + 2.5, 0.12, 5.6, y + 3.0, 0.75, col)
@@ -11815,6 +11895,16 @@ function station(rnd, p, L, id) {
     B(0, -(hd / 2 + 2.4) / 2, w - 0.6, hd / 2 - 2.4, y, 0.06, '#d9d3c7')
     for (const sd of [-1, 1]) B(sd * (w / 2 + 6.7) / 2, 0, w / 2 - 6.9, 4.8, y, 0.06, '#d9d3c7')
     sign(L, T, p, hd / 2 + 0.1, y + h - 1.6, Math.min(w * 0.6, 12), 1.6, 'METRO', '#c62828')
+    // Baños públicos contra la pared del fondo (en el medio: el ascensor está en un nicho a x ≈ ±8,6) y bancos en los
+    // costados y a los lados de los baños
+    {
+      const zb = -hd / 2 + TH + 1.3
+      publicToilets(L, T, p, 0, zb, Math.min(8, w - 12), 2.6, y, 'z', 1, true)
+      for (const sd of [-1, 1]) {
+        for (const lz of [-1.6, 1.6]) benchSeat(L, T, sd * (w / 2 - TH - 0.45), lz, 2.4, y, 'x', -sd)
+        benchSeat(L, T, sd * (w / 2 - 3.4), -hd / 2 + TH + 0.45, 2.4, y, 'z', 1)
+      }
+    }
     for (const lx of [-w / 3, 0, w / 3]) glow(lx, hd / 4, h - 1, h)
     glow(0, hd / 2 + 1, 3.6)
     ;(L.walkLinks ||= []).push([{ ...T.W(0, hd / 2 + 3), y: y + 0.2 }, { ...T.W(0, hd / 2 - 2), y: y + 0.2 }])
