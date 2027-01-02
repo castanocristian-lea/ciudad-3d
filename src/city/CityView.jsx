@@ -1136,8 +1136,8 @@ function JoinPolys({ polys }) {
 
 // ---------- Carteles con texto ----------
 const signCache = new Map()
-function signTexture({ text, bg, fg, sun, w, h }) {
-  const key = `${text}|${bg}|${fg}|${sun}|${(w / h).toFixed(1)}`
+function signTexture({ text, bg, fg, sun, w, h, ba, badges }) {
+  const key = `${text}|${bg}|${fg}|${sun}|${(w / h).toFixed(1)}|${ba ? 1 : 0}|${(badges || []).map((b) => b.l + b.c).join()}`
   if (signCache.has(key)) return signCache.get(key)
   const H = 128
   const W = Math.round((H * w) / h)
@@ -1148,6 +1148,55 @@ function signTexture({ text, bg, fg, sun, w, h }) {
   g.fillStyle = bg
   g.fillRect(0, 0, W, H)
   let x0 = 0
+  // Estilo subte porteño (2/1/2027): panel negro con filete gris, letra blanca y cada línea = círculo de su color con la
+  // letra en blanco (una sola letra sin texto = el círculo centrado)
+  if (ba) {
+    g.fillStyle = '#161718'
+    g.fillRect(0, 0, W, H)
+    g.fillStyle = '#3a3c3f'
+    g.fillRect(0, H * 0.9, W, H * 0.1)
+    const circ = (cx, l, c) => {
+      g.fillStyle = c
+      g.beginPath()
+      g.arc(cx, H * 0.45, H * 0.33, 0, Math.PI * 2)
+      g.fill()
+      g.fillStyle = '#ffffff'
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.font = `700 ${H * 0.42}px Helvetica, Arial, sans-serif`
+      g.fillText(l, cx, H * 0.47)
+    }
+    if (!text && badges?.length === 1) {
+      circ(W / 2, badges[0].l, badges[0].c)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = 4
+      signCache.set(key, tex)
+      return tex
+    }
+    for (const b of badges || []) {
+      circ(x0 + H * 0.5, b.l, b.c)
+      x0 += H * 0.78
+    }
+    if (badges?.length) x0 += H * 0.15
+    g.fillStyle = '#ffffff'
+    g.textAlign = 'left'
+    g.textBaseline = 'middle'
+    let size = H * 0.5
+    g.font = `700 ${size}px Helvetica, Arial, sans-serif`
+    const room = W - x0 - H * 0.3
+    const tw = g.measureText(text).width
+    if (tw > room) {
+      size *= room / tw
+      g.font = `700 ${size}px Helvetica, Arial, sans-serif`
+    }
+    g.fillText(text, badges?.length ? x0 : Math.max(H * 0.15, (W - Math.min(tw, room)) / 2), H * 0.45)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    signCache.set(key, tex)
+    return tex
+  }
   if (sun) {
     // Sol de Mayo
     const cx = H * 0.6

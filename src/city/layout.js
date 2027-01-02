@@ -2054,7 +2054,6 @@ export function buildLayout(doc) {
     }
     L.lamps = L.lamps.filter((l) => l.placed || l.bare || l.plaza || !under(l.x, l.z, l.y))
   }
-  unhideSigns(L)
   lampsUnderRoofs(L)
   L.trainNet = buildTrainNet(L)
   clearTreesOnRails(L, doc)
@@ -2090,6 +2089,9 @@ export function buildLayout(doc) {
   ;(doc.myCars || []).forEach((c, k) => {
     if (c.x != null) L.cars.push({ x: c.x, y: c.y ?? 0, z: c.z, ry: c.ry || 0, kind: c.kind || 'sedan', color: c.color, parked: true, mine: true, mineIdx: k })
   })
+  // Al final de todo (2/1/2027, "casi todos los carteles siguen tapados por los palos"): cualquier cartel de cualquier
+  // parte (también subte, estacionamientos, estaciones de servicio) con un poste o caja asomando delante se adelanta
+  unhideSigns(L)
   return L
 }
 
@@ -4385,7 +4387,7 @@ function unhideSigns(L) {
     for (let i = Math.floor((sg.x - r) / G); i <= Math.floor((sg.x + r) / G); i++) for (let j = Math.floor((sg.z - r) / G); j <= Math.floor((sg.z + r) / G); j++) want.add(i * 100003 + j)
   }
   if (!want.size) return
-  for (const b of L.boxes) {
+  for (const b of [...L.boxes, ...(L.subBoxes || [])]) {
     const r = Math.max(b.w, b.d) / 2
     for (let i = Math.floor((b.x - r) / G); i <= Math.floor((b.x + r) / G); i++)
       for (let j = Math.floor((b.z - r) / G); j <= Math.floor((b.z + r) / G); j++) {
@@ -4412,7 +4414,8 @@ function unhideSigns(L) {
         for (const b of grid.get(i * 100003 + j) || []) {
           if (seen.has(b)) continue
           seen.add(b)
-          if (b.y > y1 || b.y + b.h < y0 || (b.w < 0.2 && b.d < 0.2)) continue
+          // (los postes finos también: un caño que atraviesa el plano del cartel lo parte al medio)
+          if (b.y > y1 || b.y + b.h < y0) continue
           // Esquinas de la caja en el marco del cartel (u = adelante, t = a lo ancho)
           const bx = Math.sin(b.ry || 0)
           const bz = Math.cos(b.ry || 0)

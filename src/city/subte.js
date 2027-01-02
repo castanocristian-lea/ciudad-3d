@@ -84,6 +84,7 @@ export function subteAccesses(doc) {
 }
 
 export function buildSubte(doc, L, { roadNear, placeFrame }) {
+  const signs0 = L.signs.length
   const P = doc.places || {}
   L.lightBoxes ||= []
   L.subBoxes ||= []
@@ -475,6 +476,7 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
   cid = null
   carveJoined(L)
   hangSigns(L, sign0, board0)
+  baStyle(L, signs0)
 
   function stationDraw(s) {
     // (lands: descansos de todas las bocas, ver abajo)
@@ -1021,6 +1023,49 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
 // Carteles colgados (30/12 "en el subte hay mucho cartel flotante"): todo cartel o tablero del subte con techo encima
 // (losa de L.subBoxes a menos de 6 m) y que no está pegado a una pared lleva dos varillas hasta el techo y un caño
 // arriba del cartel. Las caras dobles (dos carteles casi en el mismo lugar) comparten las varillas.
+// Cartelería estilo subte de Buenos Aires (2/1/2027): todo cartel del subte con texto pasa a panel negro con letras
+// blancas; las letras de línea sueltas (fondo del color de la línea) = círculo de color; "ANDÉN X → …" y
+// "COMBINACIÓN LÍNEA X" llevan el círculo de la línea adelante. Los carteles de otras cosas no se tocan.
+const LETTER_RE = /^[A-Z]$/
+function baStyle(L, from) {
+  // Color de cada letra de línea (de las letras sueltas y los "ANDÉN X" que traen el color de fondo)
+  const col = {}
+  for (let i = from; i < L.signs.length; i++) {
+    const sg = L.signs[i]
+    if (!sg || sg.euro || sg.text == null) continue
+    const t = String(sg.text)
+    if (LETTER_RE.test(t) && sg.bg) col[t] ||= sg.bg
+    const m = t.match(/^(?:ANDÉN|[⇄↔] COMBINACIÓN LÍNEA) ([A-Z])\b/)
+    if (m && sg.bg !== '#0b5aa8' && sg.bg !== '#14213d') col[m[1]] ||= sg.bg
+  }
+  for (let i = from; i < L.signs.length; i++) {
+    const sg = L.signs[i]
+    if (!sg || sg.euro || sg.text == null || sg.ba) continue
+    const t = String(sg.text)
+    if (LETTER_RE.test(t)) {
+      sg.badges = [{ l: t, c: sg.bg }]
+      sg.text = ''
+    } else {
+      const m = t.match(/^(ANDÉN|[⇄↔] COMBINACIÓN LÍNEA) ([A-Z])\b ?(.*)$/)
+      if (m && sg.bg !== '#0b5aa8' && sg.bg !== '#14213d') {
+        sg.badges = [{ l: m[2], c: sg.bg }]
+        sg.text = m[1] === 'ANDÉN' ? ('ANDÉN ' + m[3]).trim() : 'COMBINACIÓN'
+      } else {
+        // "↑ LÍNEA A", "COMBINACIÓN ↑ LÍNEA B" → círculo + el resto; "A → DESTINO" → círculo + "→ DESTINO"
+        const l = t.match(/^(.*?)\s*LÍNEA ([A-Z])\b\s*(.*)$/) || t.match(/^()([A-Z]) (→.*)$/)
+        if (l && col[l[2]]) {
+          sg.badges = [{ l: l[2], c: col[l[2]] }]
+          const rest = (l[1] + ' ' + l[3]).trim()
+          sg.text = /[A-ZÁÉÍÓÚ]/.test(rest) ? rest : (rest + ' LÍNEA ' + l[2]).trim()
+        }
+      }
+    }
+    sg.ba = true
+    sg.bg = '#161718'
+    sg.fg = '#ffffff'
+  }
+}
+
 function hangSigns(L, sign0, board0) {
   const C = 8
   const G = new Map()
