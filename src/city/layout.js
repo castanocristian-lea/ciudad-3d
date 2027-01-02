@@ -11955,7 +11955,35 @@ function longPlatform(B, glow, L, T, p, w, d, y, id, yg = y) {
       lats.push(projectOn(ch.pts, tw.x, tw.z).lat)
     }
     let loose = false
+    // Rendimiento (2/1/2027: era el paso más pesado de buildLayout, ~1 s): segmentos de las otras vías en grilla de
+    // 16 m (antes segDist contra TODAS las vías por cada metro probado) y cada sv probado se recuerda
+    const OG = 16
+    const og = new Map()
+    for (const r of others)
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const a = r.pts[i]
+        const b = r.pts[i + 1]
+        for (let gx = Math.floor((Math.min(a.x, b.x) - 4.5) / OG); gx <= Math.floor((Math.max(a.x, b.x) + 4.5) / OG); gx++)
+          for (let gz = Math.floor((Math.min(a.z, b.z) - 4.5) / OG); gz <= Math.floor((Math.max(a.z, b.z) + 4.5) / OG); gz++) {
+            const k = gx * 100003 + gz
+            if (!og.has(k)) og.set(k, [])
+            og.get(k).push(a, b)
+          }
+      }
+    const nearRail = (x, z) => {
+      const c = og.get(Math.floor(x / OG) * 100003 + Math.floor(z / OG))
+      if (c) for (let i = 0; i < c.length; i += 2) if (segDist(x, z, [c[i], c[i + 1]]) < 4.5) return true
+      return false
+    }
+    const memo = new Map()
     const free = (sv) => {
+      const mk = (loose ? 1e7 : 0) + sv
+      if (memo.has(mk)) return memo.get(mk)
+      const v = free0(sv)
+      memo.set(mk, v)
+      return v
+    }
+    const free0 = (sv) => {
       if (sv < 2 || sv > total - 2) return false
       const q = pointOn(ch.pts, sv)
       // La vía sube a un puente o baja: el andén termina ahí
@@ -11967,7 +11995,7 @@ function longPlatform(B, glow, L, T, p, w, d, y, id, yg = y) {
         // Algo por arriba: no; si con eso no entra el tren, se acepta pasar bajo un puente (29/12: con 4,5 m libres
         // alcanza, como bajo un puente de calle; Estación Hospitales quedaba de 56 m entre la rampa y el puente)
         if (over(x, z, y + 1.2, loose ? y + 4.5 : y + 14, 0.5)) return false
-        for (const r of others) if (Math.abs(r.pts[0].x - x) < 3000 && segDist(x, z, r.pts) < 4.5) return false
+        if (nearRail(x, z)) return false
       }
       return true
     }
@@ -11979,7 +12007,6 @@ function longPlatform(B, glow, L, T, p, w, d, y, id, yg = y) {
       room[sd] = ext
     }
     }
-    measure()
     measure()
     if (room[-1] + room[1] < want - 14) {
       loose = true
@@ -13854,7 +13881,9 @@ function industryFront(rnd, F, L, mark) {
   for (const k of IND_LISTS) {
     const arr = L[k]
     if (!arr) continue
-    const keep = arr.slice(0, mark[k] || 0)
+    // Se filtra en el lugar desde mark (2/1/2027: antes copiaba la lista entera de la ciudad por cada fábrica)
+    let wi = mark[k] || 0
+    const keep = { push: (v) => (arr[wi++] = v) }
     for (let i = mark[k] || 0; i < arr.length; i++) {
       const it = arr[i]
       const q = local(it.x, it.z)
@@ -13905,7 +13934,7 @@ function industryFront(rnd, F, L, mark) {
       if (!inZone && !oldFence) keep.push(it)
       else if ((it.w || 0) * (it.d || 0) >= 100 && it.h >= 3) gone.push(it)
     }
-    L[k] = keep
+    arr.length = wi
   }
   // Lo pegado a un galpón que se sacó (portones, nervios, techos, chimeneas) también se va: antes quedaban paneles y
   // postes sueltos parados en el patio
@@ -13921,7 +13950,10 @@ function industryFront(rnd, F, L, mark) {
     for (const k of IND_LISTS) {
       const arr = L[k]
       if (!arr) continue
-      L[k] = arr.filter((it, i) => i < (mark[k] || 0) || it.keep || !near(it))
+      // En el lugar desde mark (antes filter de la lista entera de la ciudad por cada fábrica)
+      let wi = mark[k] || 0
+      for (let i = wi; i < arr.length; i++) if (arr[i].keep || !near(arr[i])) arr[wi++] = arr[i]
+      arr.length = wi
     }
   }
   // Cerco del frente en paños de 6 m con huecos en los portones
