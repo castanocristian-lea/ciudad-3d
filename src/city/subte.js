@@ -13,7 +13,10 @@ import { lineColor, lineLetter } from './transit'
 // prendidas). L.subteZones = volúmenes subterráneos poco profundos: ahí los faldones de calles y veredas (que bajan
 // hasta BASE_Y) no se dibujan (materials SUB_TEST). L.walkFloors / L.walkHoles = por dónde se camina.
 
-export const SUBTE = { HALF: 56, TAIL: 75, OFF: 2.0, COVER: 9.4, GRADE: 0.035, STEP: 4 }
+// TAIL (2/1/2027, "en la terminal el subte vuelve a salir y no entra en la estación"): la cola de maniobra tiene que
+// tener el tren entero (5 coches ≈ 104 m) pasando el cambio en X (v 10–44) → 160 m; antes 75 y el tren pegaba la vuelta
+// con medio cuerpo en el andén
+export const SUBTE = { HALF: 56, TAIL: 160, OFF: 2.0, COVER: 9.4, GRADE: 0.035, STEP: 4 }
 export { lineLetter }
 const PLAT_IN = 3.55 // borde del andén (desde el eje del túnel)
 const WALL = 9.95 // pared del andén
