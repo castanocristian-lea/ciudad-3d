@@ -10203,7 +10203,7 @@ function taxiRank(L, P, ry, cx, cz, len, y, walk = -1, D = 6.5) {
   }
   // Taxis esperando (uno menos que los lugares: siempre hay uno libre para el que llega)
   const slots = Math.max(1, Math.floor((len - 3) / 6))
-  for (let k = 0; k < slots - 1; k++) L.cars.push({ ...P(cx - len / 2 + 4 + k * 6, cz - walk * (D > 5 ? 0.3 : 0)), y: y + 0.08, ry: ry + Math.PI / 2, kind: 'taxi', color: '#f2c400', parked: true, taxi: true })
+  for (let k = 0; k < Math.max(1, slots - 1); k++) L.cars.push({ ...P(cx - len / 2 + 4 + k * 6, cz - walk * (D > 5 ? 0.3 : 0)), y: y + 0.08, ry: ry + Math.PI / 2, kind: 'taxi', color: '#f2c400', parked: true, taxi: true })
   ;(L.driveAreas ||= []).push({ ...P(cx, cz), ry, w: len, d: D, y: y + 0.08, taxi: true })
   ;(L.taxiRanks ||= []).push({ ...P(cx, cz), y, ry, len, stand: P(sx, wz), zone: { ...P(cx, cz + walk * 1.5), ry, w: len + 3, d: D + 4 } })
   ;(L.walkLinks ||= []).push([{ ...P(cx - len / 2, wz), y: y + 0.15 }, { ...P(cx + len / 2, wz), y: y + 0.15 }])
@@ -10215,7 +10215,7 @@ function taxiRank(L, P, ry, cx, cz, len, y, walk = -1, D = 6.5) {
 // pegada al cordón de la calle visible más cercana al clic (≤ 30 m), del lado del clic, del largo de la variante
 // (corta 18 m / mediana 30 / larga 42). Sin calle cerca: queda suelta donde se hizo el clic, con su giro
 function taxiStand(L, id, p) {
-  const len = { corta: 18, mediana: 30, larga: 42 }[p.variant] || 30
+  let len = { corta: 18, mediana: 30, larga: 42 }[p.variant] || 30
   const D = 3.4
   const y = p.y ?? 0
   const rn = roadNear(L, p.x, p.z, true, 30)
@@ -10223,6 +10223,10 @@ function taxiStand(L, id, p) {
     L.boxes = L.boxes.filter((b) => !(inRect(zone, b.x, b.z) && b.h < 3.2 && Math.max(b.w, b.d) < 2.6 && !b.grd && !b.keep))
     L.lamps = L.lamps.filter((l) => l.bare || !inRect(zone, l.x, l.z))
     L.trees = L.trees.filter((q) => !inRect(zone, q.x, q.z, 1))
+    // Carteles que se quedaban sin poste (2/1/2027 x40 "le quedan señales anteriores flotantes"): peatón de la senda y
+    // carteles bajos de la zona se van con su poste
+    if (L.pedSigns) L.pedSigns = L.pedSigns.filter((q) => !inRect(zone, q.x, q.z))
+    L.signs = L.signs.filter((q) => q.y - y > 5 || !inRect(zone, q.x, q.z))
   }
   if (!rn || rn.lane === 'tren') {
     const c = Math.cos(p.ry || 0)
@@ -10245,6 +10249,24 @@ function taxiStand(L, id, p) {
     const dd = Math.hypot(A.x + dx * t - rn.closest.x, A.z + dz * t - rn.closest.z)
     if (dd < bd) (bd = dd), (si = i)
   }
+  const half = rn.half
+  // Lejos de las esquinas (x40: la dársena se metía en la senda peatonal): el centro se corre por la calle hasta dejar
+  // el radio de la esquina + la senda (half + 7 m) libre en cada punta
+  let sAt = 0
+  for (let i = 0; i < si; i++) sAt += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
+  sAt += Math.hypot(rn.closest.x - pts[si].x, rn.closest.z - pts[si].z)
+  const total = pathLen(pts)
+  // Cuadra corta: la dársena se acorta (mín. 12 m) para no pisar las sendas de las esquinas
+  len = Math.min(len, Math.max(12, total - 2 * (half + 7)))
+  const edge = half + 7 + len / 2
+  const sC = total > edge * 2 ? Math.max(edge, Math.min(total - edge, sAt)) : total / 2
+  const O = pointOn(pts, sC) || rn.closest
+  si = 0
+  for (let i = 0, acc = 0; i < pts.length - 1; i++) {
+    const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z)
+    if (acc + l >= sC) { si = i; break }
+    acc += l
+  }
   const A = pts[si]
   const B2 = pts[si + 1]
   const lA = Math.hypot(B2.x - A.x, B2.z - A.z) || 1
@@ -10252,18 +10274,22 @@ function taxiStand(L, id, p) {
   if ((p.x - rn.closest.x) * n.x + (p.z - rn.closest.z) * n.z < 0) n = { x: -n.x, z: -n.z }
   const t = { x: n.z, z: -n.x }
   const ry = Math.atan2(n.x, n.z)
-  const half = rn.half
-  const O = rn.closest
   const P = (lx, lz) => ({ x: O.x + t.x * lx + n.x * lz, z: O.z + t.z * lx + n.z * lz })
   const yR = rn.yAt(O.x, O.z)
-  const zone = { ...P(0, half + (D + 3) / 2), ry, w: len + 4, d: D + 3 }
+  const zone = { ...P(0, half + 1.1 + (D + 3) / 2), ry, w: len + 4, d: D + 3 }
   let top = yR + SIDEWALK_H + 0.01
   for (const b of L.boxes) if (b.h < 0.8 && b.y + b.h > yR - 0.2 && b.y + b.h < yR + 0.6 && inRect(zone, b.x, b.z, Math.max(b.w, b.d) / 2)) top = Math.max(top, b.y + b.h + 0.01)
-  zoneClear({ ...zone, d: D + 3.4 })
-  taxiRank(L, P, ry, 0, half + D / 2, len, top - 0.08, 1, D)
-  L.hits.push({ id, ...P(0, half + D / 2 + 1.5), y: top, w: len, d: D + 3, h: 3, ry })
+  zoneClear({ ...zone, w: len + 6, d: D + 4.4 })
+  // Dársena a la altura de la vereda con cordón rebajado (rampa) a lo largo de toda la calle: el auto sube de costado
+  // en cualquier punto y las puntas quedan a ras de la vereda (antes la rampa era una franja angosta dentro de la
+  // dársena y se veía el canto negro del bloque sobre la calzada)
+  const RW = 1.1
+  taxiRank(L, P, ry, 0, half + RW + D / 2, len, top - 0.08, 1, D)
+  L.hits.push({ id, ...P(0, half + RW + D / 2 + 1.5), y: top, w: len, d: D + 3, h: 3, ry })
   const dh = top - yR
-  L.boxes.push({ ...P(0, half + 0.35), y: yR + dh / 2 - 0.05, w: len - 1, d: 0.9, h: 0.1, ry, rx: -Math.atan(dh / 0.9), color: '#3a3c40', keep: true })
+  const sl = Math.hypot(RW, dh)
+  L.boxes.push({ ...P(0, half + RW / 2), y: yR + dh / 2 - 0.05, w: len, d: sl, h: 0.1, ry, rx: -Math.atan2(dh, RW), color: '#3a3c40', keep: true })
+  L.boxes.push({ ...P(0, half + RW / 2), y: yR - 0.2, w: len, d: RW, h: dh / 2 + 0.15, ry, color: '#3a3c40', keep: true })
   const last = L.driveAreas[L.driveAreas.length - 1]
   if (last?.taxi) last.noAuto = true
 }

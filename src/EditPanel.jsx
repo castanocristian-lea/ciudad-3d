@@ -386,6 +386,12 @@ export default function EditPanel({ doc, sel, multi, apply, onExtend, onRepick, 
             ))}
           </div>
           <p className="mt-1 text-xs text-white/50">Destildar saca los rieles de esta cuadra (la calle queda).</p>
+          <div className={label}>Carril exclusivo</div>
+          <Chips
+            items={VARIANTS.carril.filter((v) => v.id !== 'tranvia')}
+            value={doc.lanes?.[sel.id] && doc.lanes[sel.id] !== 'tranvia' && doc.lanes[sel.id] !== 'tren' ? doc.lanes[sel.id] : 'quitar'}
+            onPick={(v) => apply((d) => setLane(d, sel.id, v))}
+          />
         </>
       )}
       {st?.bridge && (

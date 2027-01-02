@@ -5356,7 +5356,15 @@ export function updatePlace(doc, id, patch) {
     const nq = { ...q, ...patch, rect: { x0: r.x0 + dx, x1: r.x1 + dx, z0: r.z0 + dz, z1: r.z1 + dz } }
     return layoutDistricts({ ...doc, places: { ...doc.places, [id]: nq } })
   }
-  return { ...doc, places: { ...doc.places, [id]: { ...q, ...patch } } }
+  return { ...doc, places: { ...doc.places, [id]: withTwin(q, patch) } }
+}
+// Parada con andén doble (tranvía/colectivo: twin = el andén de enfrente): si se corre la parada, el otro andén se
+// corre lo mismo (2/1/2027 "sigo sin poder mover la estación Alsina": se movía uno solo y el otro quedaba fijo)
+export function withTwin(q, patch) {
+  if (!q.twin || patch.twin || (patch.x == null && patch.z == null)) return { ...q, ...patch }
+  const dx = (patch.x ?? q.x) - q.x
+  const dz = (patch.z ?? q.z) - q.z
+  return { ...q, ...patch, twin: { ...q.twin, x: q.twin.x + dx, z: q.twin.z + dz } }
 }
 
 // ---------- Lugares sueltos (locales, plazas) ----------

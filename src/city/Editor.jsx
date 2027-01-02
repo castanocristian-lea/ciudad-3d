@@ -11,6 +11,7 @@ import { draftKeys, insertStop, lineDraft, useLineDraft } from './lineDraft'
 import { lineColor } from './transit'
 import { geometries, materials } from './materials'
 import { setStreetProp,
+  withTwin,
   addLot,
   lotCell,
   mergeNodes,
@@ -470,7 +471,7 @@ function Measure({ pts, hover }) {
 
 const applyPatches = (doc, patches) => {
   const places = { ...doc.places }
-  for (const [id, patch] of patches) if (places[id]) places[id] = { ...places[id], ...patch }
+  for (const [id, patch] of patches) if (places[id]) places[id] = withTwin(places[id], patch)
   return { ...doc, places }
 }
 
