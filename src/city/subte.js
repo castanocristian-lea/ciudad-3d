@@ -608,6 +608,21 @@ export function buildSubte(doc, L, { roadNear, placeFrame }) {
       L.subBoxes.push(T.box(lx + tr / 2 - 0.05, zS, 0.08, wS, top, 0.012, '#e0b630'))
       L.walkFloors.push({ ...T.W(lx, zS), w: tr, d: wS, ry: p.ry || 0, y: top })
     }
+    // (2/1/2027, captura x27 "que las escaleras tengan una terminación y no terminen así en la nada"): debajo de los
+    // escalones (bloques sueltos que desde el descanso se veían como losas colgando) va una losa inclinada continua,
+    // como una escalera de hormigón: tapa el serrucho de abajo de punta a punta
+    {
+      const o = T.W(0, 0)
+      const ex = T.W(1, 0)
+      const ez = T.W(0, 1)
+      const ryx = Math.atan2(ex.x - o.x, ex.z - o.z)
+      const sgz = Math.sign(Math.cos(ryx) * (ez.x - o.x) - Math.sin(ryx) * (ez.z - o.z)) || 1
+      const FS = { ry: ryx, W: (u, v) => T.W(v, u * sgz) }
+      const xT = w / 2 - 0.3
+      const xB = xT - run1
+      const yb = (x) => p.y - ((xT - x) / tr + 1.5) * r1 - 0.25 - 0.12
+      slope(FS, zS * sgz, xB, yb(xB), xT, yb(xT), wS, r1 + 0.3, '#cfcac0')
+    }
     if (cen) {
       // Marco a lo largo del hueco (v = x local): slope() corre por v
       const o = T.W(0, 0)
